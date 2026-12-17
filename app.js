@@ -1,0 +1,1446 @@
+{
+'use strict';
+const API = 'https://api.tcgdex.net/v2/en';
+const LS = {open:'pot.openings.v1', draft:'pot.draft.v2', set:'pot.settings.v1', cache:'pot.cards.v2', rate:'pot.rate.v1', live:'pot.live.v3', rar:'pot.rar.v1', img:'pot.img.v1', owned:'pot.owned.v1'};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const fmtK = new Intl.NumberFormat('cs-CZ', {style:'currency', currency:'CZK', maximumFractionDigits:0});
+const kc = n => fmtK.format(Math.round(n || 0));
+const kcs = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtK.format(Math.abs(Math.round(n || 0)));
+const dec = (n, d = 1) => Number(n).toLocaleString('cs-CZ', {maximumFractionDigits:d});
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const fmtDate = s => { if (!s) return ''; const [y, m, d] = String(s).split('-').map(Number); return `${d}. ${m}. ${y}`; };
+const plural = (n, a, b, c) => n === 1 ? a : (n >= 2 && n <= 4) ? b : c;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const RM = matchMedia('(prefers-reduced-motion: reduce)');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const LANGS = [
+  {k:'en', c:'EN', n:'Angličtina', f:1.00}, {k:'ja', c:'JP', n:'Japonština', f:0.75}, {k:'de', c:'DE', n:'Němčina', f:0.80},
+  {k:'fr', c:'FR', n:'Francouzština', f:0.80}, {k:'it', c:'IT', n:'Italština', f:0.70}, {k:'es', c:'ES', n:'Španělština', f:0.70},
+  {k:'pt', c:'PT', n:'Portugalština', f:0.65}, {k:'ko', c:'KR', n:'Korejština', f:0.45}, {k:'zh', c:'CN', n:'Čínština', f:0.40},
+];
+const PRODUCTS = [
+  {k:'pack', n:'Booster', p:1, cz:130}, {k:'sleeved', n:'Sleeved booster', p:1, cz:140}, {k:'blister3', n:'3-pack blister', p:3, cz:450},
+  {k:'checklane', n:'Checklane blister', p:1, cz:170}, {k:'bundle', n:'Booster Bundle', p:6, cz:800}, {k:'etb', n:'Elite Trainer Box', p:9, cz:1400},
+  {k:'pcetb', n:'Pokémon Center ETB', p:11, cz:2300}, {k:'box', n:'Booster Box', p:36, cz:4200}, {k:'minitin', n:'Mini tin', p:2, cz:330},
+  {k:'tin', n:'Tin', p:4, cz:600}, {k:'collection', n:'Kolekce / box', p:4, cz:750}, {k:'premium', n:'Premium Collection', p:6, cz:1300},
+  {k:'upc', n:'Ultra Premium Collection', p:16, cz:3600}, {k:'other', n:'Jiné', p:1, cz:0},
+];
+const JP_PRODUCTS = {pack:{p:1, cz:70}, box:{p:30, cz:2400}};
+const RAR = {
+  'Common':['Common',0], 'Uncommon':['Uncommon',0], 'Rare':['Rare',1], 'Rare Holo':['Holo Rare',1], 'Holo Rare':['Holo Rare',1], 'Promo':['Promo',1],
+  'Double rare':['Double Rare',2], 'ACE SPEC Rare':['ACE SPEC',2], 'Radiant Rare':['Radiant',2], 'Holo Rare V':['V',2], 'Futuristic Rare':['Futuristic',2],
+  'Ultra Rare':['Ultra Rare',3], 'Illustration rare':['Illustration Rare',3], 'Shiny rare':['Shiny Rare',3], 'Classic Collection':['Classic Collection',3],
+  'Holo Rare VMAX':['VMAX',3], 'Holo Rare VSTAR':['VSTAR',3], 'Amazing Rare':['Amazing Rare',3], 'Full Art Trainer':['Full Art Trainer',3],
+  'Rare Holo LV.X':['LV.X',3], 'Rare PRIME':['Prime',3], 'LEGEND':['LEGEND',3], 'Shiny rare V':['Shiny V',3], 'Pikachu Rare':['Pikachu Rare',3],
+  'Shiny Ultra Rare':['Shiny Ultra Rare',4], 'Secret Rare':['Secret Rare',4], 'Shiny rare VMAX':['Shiny VMAX',4], 'Mega Attack Rare':['Mega Attack Rare',4],
+  'Special illustration rare':['Special Illustration Rare',5], 'Hyper rare':['Hyper Rare',5], 'Black White Rare':['Black White Rare',5], 'Crown':['Crown',5],
+  'Mega Hyper Rare':['Mega Hyper Rare',6], 'RGB Rare':['RGB Rare',6], 'Radiant Collection':['Radiant Collection',2],
+};
+const HIT_RARS = Object.keys(RAR).filter(r => RAR[r][1] >= 2);
+const ALL_RARS = Object.keys(RAR).filter(r => r !== 'Radiant Collection');
+// subsets that are pulled from the same packs as the main set (TCGdex keeps them as separate sets)
+const SUBSETS = {'30th':['30th-c'], 'swsh12.5':['swsh12.5gg'], 'swsh12':['swsh12tg'], 'swsh11':['swsh11tg'], 'swsh10':['swsh10tg'], 'swsh9':['swsh9tg'], 'cel25':['cel25cc'], 'swsh4.5':['swsh4.5sv'], 'sm115':['sma'], 'bw11':['rc']};
+const PARENT = Object.fromEntries(Object.entries(SUBSETS).flatMap(([p, l]) => l.map(c => [c, p])));
+const POCKET = /^(tcgp|A\d|B\d|P-A|P-B)/i;
+const CHASE_RARS = Object.keys(RAR).filter(r => RAR[r][1] >= 4);
+const rarL = r => (RAR[r] || [r || '?'])[0];
+const rarT = r => (RAR[r] || [0, 1])[1];
+const TTL = 12 * 3600e3;
+const VINTAGE_SER = new Set(['base', 'gym', 'neo', 'lc', 'ecard', 'ex', 'pop', 'dp', 'pl', 'hgss', 'col', 'tk', 'np', 'misc']);
+const STEPS = ['Jazyk', 'Kolekce', 'Produkt', 'Hity', 'Výsledek'];
+const SLIDE_BG = [
+  'linear-gradient(130deg,#ff2d55 0%,#ff6a00 55%,#ffc400 100%)',
+  'linear-gradient(130deg,#2f6bff 0%,#00c2ff 60%,#5cffd0 100%)',
+  'linear-gradient(130deg,#b0136e 0%,#ff3b6b 50%,#ff9d3c 100%)',
+];
+
+// ---------------- state ----------------
+const DEF_SETTINGS = {bulk:6, coef:{}, rateManual:null, gradeCost:25};
+let settings = Object.assign({}, DEF_SETTINGS, load(LS.set, {}));
+let openings = load(LS.open, []);
+let rateInfo = load(LS.rate, {rate:24.5, date:null});
+let cardCache = load(LS.cache, {});
+let live = load(LS.live, null);
+const blankDraft = () => ({id:null, step:0, lang:'en', setId:null, setName:'', setLogo:'', product:'etb', packs:9, price:1400, priceTouched:false, date:todayStr(), place:'', hits:[], extra:0, createdAt:null});
+let draft = Object.assign(blankDraft(), load(LS.draft, {}));
+let sets = [], setsErr = null, seriesOf = {};
+let setQuery = '', eraFilter = 'all';
+const setCards = {};
+let hitQuery = '', hitScope = 'set', rarFilter = 'all', globalRes = [], globalLoading = false, globalQ = '';
+let histQuery = '', histSort = 'date', colSort = 'value';
+let view = 'domu', undoFn = null, toastTimer = null, installEvt = null, slideTimer = null;
+
+const rate = () => settings.rateManual || rateInfo.rate || 24.5;
+const coef = lang => { const v = settings.coef[lang]; return typeof v === 'number' ? v : (LANGS.find(l => l.k === lang) || LANGS[0]).f; };
+const langOf = k => LANGS.find(l => l.k === k) || LANGS[0];
+const prodOf = k => PRODUCTS.find(p => p.k === k) || PRODUCTS[PRODUCTS.length - 1];
+const prodDefaults = (k, lang) => { const p = prodOf(k), j = lang === 'ja' && JP_PRODUCTS[k]; return {p: j ? j.p : p.p, cz: j ? j.cz : p.cz}; };
+const saveDraft = () => save(LS.draft, draft);
+const persistOpenings = () => { if (!save(LS.open, openings)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); };
+const setIdOf = cardId => String(cardId).slice(0, String(cardId).lastIndexOf('-'));
+
+// ---------------- network ----------------
+async function getJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(r.status + ' ' + url); return r.json(); }
+const Q = []; let active = 0;
+function queue(fn) { return new Promise((res, rej) => { Q.push({fn, res, rej}); pump(); }); }
+function pump() { while (active < 6 && Q.length) { const j = Q.shift(); active++; j.fn().then(j.res, j.rej).finally(() => { active--; pump(); }); } }
+function pickEur(cm) {
+  if (!cm) return null;
+  for (const k of ['trend', 'avg7', 'avg30', 'avg', 'low', 'trend-holo', 'avg7-holo', 'avg30-holo', 'avg-holo', 'low-holo']) { const v = cm[k]; if (typeof v === 'number' && v > 0) return v; }
+  return null;
+}
+const num = v => typeof v === 'number' && v > 0 ? v : null;
+const inflight = {};
+function cardInfo(id, force) {
+  const c = cardCache[id];
+  if (!force && c && Date.now() - c.t < TTL) return Promise.resolve(c);
+  if (inflight[id]) return inflight[id];
+  return inflight[id] = queue(() => getJSON(`${API}/cards/${encodeURIComponent(id)}`)).then(d => {
+    const cm = d.pricing && d.pricing.cardmarket;
+    const v = {t:Date.now(), r:d.rarity && d.rarity !== 'None' ? d.rarity : null, e:pickEur(cm), e7:cm && (num(cm.avg7) || num(cm['avg7-holo'])), e30:cm && (num(cm.avg30) || num(cm['avg30-holo'])), lo:cm && (num(cm.low) || num(cm['low-holo'])), n:d.name, img:d.image || null, s:d.set && d.set.name, sid:d.set && d.set.id, l:d.localId, il:d.illustrator || null};
+    cardCache[id] = v; delete inflight[id]; persistCache(); return v;
+  }).catch(err => { delete inflight[id]; throw err; });
+}
+let cacheT = null;
+function persistCache() {
+  clearTimeout(cacheT);
+  cacheT = setTimeout(() => {
+    const keys = Object.keys(cardCache);
+    if (keys.length > 3000) keys.sort((a, b) => cardCache[a].t - cardCache[b].t).slice(0, keys.length - 2500).forEach(k => delete cardCache[k]);
+    save(LS.cache, cardCache);
+  }, 500);
+}
+async function loadRate() {
+  if (rateInfo.date === todayStr()) return;
+  try {
+    const d = await getJSON('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=CZK');
+    if (d.rates && d.rates.CZK) { rateInfo = {rate:d.rates.CZK, date:todayStr(), src:d.date}; save(LS.rate, rateInfo); render(); }
+  } catch {}
+}
+async function loadSets() {
+  try {
+    sets = (await getJSON(`${API}/sets?sort:field=releaseDate&sort:order=DESC`)).filter(s => !POCKET.test(s.id) && !/pocket/i.test(s.name));
+    setsErr = null;
+  } catch { setsErr = 'Nepodařilo se načíst kolekce. Zkontroluj internet.'; }
+  if (view === 'novy') renderWizard();
+  loadLive();
+  try {
+    const ser = (await getJSON(`${API}/series`)).filter(s => !/pocket/i.test(s.name) && s.id !== 'tcgp');
+    const det = await Promise.all(ser.map(s => getJSON(`${API}/series/${encodeURIComponent(s.id)}`).catch(() => null)));
+    det.forEach(d => d && (d.sets || []).forEach(x => seriesOf[x.id] = {id:d.id, name:d.name}));
+    if (view === 'novy' && draft.step === 1) renderSetGrid(true);
+  } catch {}
+}
+// ---- image fallback: TCGdex lacks pictures for some cards (RGB Mews, Classic Collection…) -> pokemontcg.io
+let imgStore = load(LS.img, {});
+// prebuilt map of pictures TCGdex is missing (Shiny Vault, Trainer/Galarian Gallery, Classic Collection, RGB Mews…)
+let imgStatic = {};
+const staticImg = id => { const v = imgStatic[id]; return !v ? null : v.startsWith('p:') ? `https://images.pokemontcg.io/${v.slice(2)}.png` : v.startsWith('http') ? v : `https://images.scrydex.com/pokemon/${v}/small`; };
+let ptcgSets = null, ptcgSetsP = null;
+const PTCG = 'https://api.pokemontcg.io/v2';
+async function retry(fn, n = 5) { for (let i = 0; ; i++) { try { return await fn(); } catch (e) { if (i >= n - 1) throw e; await sleep(900 * (i + 1)); } } }
+const toks = x => new Set(norm(x).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean));
+function bestPtcgSet(name, date) {
+  const a = toks(name), d = String(date || '').replace(/-/g, '/');
+  let best = null, bs = 0;
+  for (const p of ptcgSets || []) {
+    const b = toks(p.name); let inter = 0; a.forEach(t => b.has(t) && inter++);
+    let sc = 2 * inter / (a.size + b.size - inter || 1);
+    if (d && p.releaseDate === d) sc += 0.5;
+    if (sc > bs) { bs = sc; best = p; }
+  }
+  return bs >= 1 ? best : null;
+}
+const noZero = x => String(x || '').replace(/^0+(?=.)/, '').toLowerCase();
+async function fillImages(name, date, cards) {
+  let changed = false;
+  cards.forEach(c => { if (!c.image && imgStore[c.id]) { c.image = imgStore[c.id]; changed = true; } });
+  const need = cards.filter(c => !c.image);
+  if (!need.length) return changed;
+  try {
+    if (!ptcgSets) { ptcgSetsP = ptcgSetsP || retry(() => getJSON(`${PTCG}/sets?select=id,name,releaseDate&pageSize=250`)).then(d => d.data || []).catch(e => { ptcgSetsP = null; throw e; }); ptcgSets = await ptcgSetsP; }
+    const ps = bestPtcgSet(name, date); if (!ps) return changed;
+    const list = (await retry(() => getJSON(`${PTCG}/cards?q=set.id:${encodeURIComponent(ps.id)}&select=id,name,number,images&pageSize=250`))).data || [];
+    need.forEach(c => {
+      const same = list.filter(x => norm(x.name) === norm(c.name));
+      const m = (same.length === 1 ? same[0] : null) || same.find(x => noZero(x.number) === noZero(c.localId)) || list.find(x => noZero(x.number) === noZero(c.localId) && norm(x.name).split(' ')[0] === norm(c.name).split(' ')[0]);
+      if (m && m.images && m.images.small) { c.image = imgStore[c.id] = m.images.small; changed = true; }
+    });
+    save(LS.img, imgStore);
+  } catch {}
+  return changed;
+}
+const fixing = {};
+function fixImage(id) {
+  if (fixing[id]) return fixing[id];
+  const sid = setIdOf(id);
+  const known = (setCards[PARENT[sid] || sid] || {cards:[]}).cards.find(c => c.id === id) || (cardCache[id] && {name:cardCache[id].n, localId:cardCache[id].l});
+  return fixing[id] = (async () => {
+    const det = await getJSON(`${API}/sets/${encodeURIComponent(sid)}`).catch(() => null);
+    if (!det) return;
+    const br = (det.cards || []).filter(c => c.id === id).map(c => ({id, name:c.name, localId:c.localId, image:null}));
+    if (!br.length && known) br.push({id, name:known.name, localId:known.localId, image:null});
+    delete imgStore[id];
+    if (!(await fillImages(det.name, det.releaseDate, br)) || !br[0].image) return;
+    document.querySelectorAll(`img[data-cid="${CSS.escape(id)}"]`).forEach(im => { im.src = imgSrc(br[0].image, im.dataset.q || 'low'); im.style.visibility = ''; });
+    Object.values(setCards).forEach(e => e.cards && e.cards.forEach(c => { if (c.id === id) c.image = br[0].image; }));
+  })().catch(() => {});
+}
+let rarStore = load(LS.rar, {});
+async function setRarities(sid) {
+  const c = rarStore[sid];
+  if (c && Date.now() - c.t < 30 * 24 * 3600e3) return c.m;
+  const lists = await Promise.all(ALL_RARS.map(r => getJSON(`${API}/cards?set.id=eq:${encodeURIComponent(sid)}&rarity=eq:${encodeURIComponent(r)}`).then(l => [r, l]).catch(() => [r, null])));
+  const m = {};
+  lists.forEach(([r, l]) => Array.isArray(l) && l.forEach(x => m[x.id] = r));
+  if (lists.every(([, l]) => l !== null)) { rarStore[sid] = {t:Date.now(), m}; const ks = Object.keys(rarStore); if (ks.length > 60) delete rarStore[ks.sort((a, b) => rarStore[a].t - rarStore[b].t)[0]]; save(LS.rar, rarStore); }
+  return m;
+}
+// a card with no rarity inside a special subset gets the subset's own label
+const subsetRarity = name => /classic collection/i.test(name) ? 'Classic Collection' : /radiant collection/i.test(name) ? 'Radiant Collection' : null;
+async function ensureSetCards(id) {
+  if (!id || (setCards[id] && !setCards[id].err)) return;
+  const e = setCards[id] = {cards:[], rar:{}, subs:[], ready:false, err:null};
+  try {
+    const ids = [id, ...(SUBSETS[id] || [])];
+    const parts = await Promise.all(ids.map(async (sid, i) => {
+      const [s, m] = await Promise.all([getJSON(`${API}/sets/${encodeURIComponent(sid)}`), setRarities(sid)]);
+      return {sid, main:i === 0, s, m};
+    }));
+    parts.forEach(({sid, main, s, m}) => {
+      const nm = String(s.name || sid), cut = nm.replace((parts[0].s.name || '') + ' ', '').trim();
+      const short = main ? null : cut !== nm ? cut : subsetRarity(nm) || nm;
+      if (!main) e.subs.push({id:sid, name:short});
+      const fb = subsetRarity(s.name || '');
+      const mine = [];
+      (s.cards || []).forEach(c => {
+        const o = main ? c : Object.assign({}, c, {_sub:sid, _subName:short});
+        if (staticImg(o.id)) o.image = staticImg(o.id); else if (!o.image && imgStore[o.id]) o.image = imgStore[o.id];
+        e.cards.push(o); mine.push(o);
+        const r = m[c.id] || fb; if (r) e.rar[c.id] = r;
+      });
+      if (mine.some(c => !c.image)) fillImages(nm, s.releaseDate, mine).then(ch => { if (ch && view === 'novy' && draft.step === 3) renderGallery(); });
+    });
+    e.ready = true;
+  } catch { e.err = 'Karty této sady se nepodařilo načíst. Zkontroluj internet a otevři krok znovu.'; }
+  if (view === 'novy' && draft.step === 3) renderHitsStep();
+}
+// live banner data: chase cards of the newest sets
+async function loadLive() {
+  if (live && Date.now() - live.t < TTL && live.sets && live.sets.length) { if (view === 'domu') renderLiveParts(); return; }
+  const cand = sets.filter(s => !/promo|energy|classic|trainer kit|mcdonald|black star/i.test(s.name)).slice(0, 3);
+  if (!cand.length) return;
+  try {
+    const out = [];
+    for (const s of cand) {
+      const lists = await Promise.all(CHASE_RARS.map(r => getJSON(`${API}/cards?set.id=eq:${encodeURIComponent(s.id)}&rarity=eq:${encodeURIComponent(r)}`).catch(() => [])));
+      let cards = lists.flat().filter(Boolean);
+      if (cards.length < 3) cards = cards.concat((await getJSON(`${API}/cards?set.id=eq:${encodeURIComponent(s.id)}&rarity=eq:Ultra%20Rare`).catch(() => [])) || []);
+      cards = cards.slice(0, 24);
+      const infos = await Promise.all(cards.map(c => cardInfo(c.id).then(i => ({id:c.id, n:c.name, img:staticImg(c.id) || imgStore[c.id] || c.image || i.img, e:i.e, e7:i.e7, e30:i.e30, r:i.r})).catch(() => null)));
+      const top = infos.filter(x => x && x.e).sort((a, b) => b.e - a.e).slice(0, 8);
+      if (top.some(c => !c.img)) {
+        const det = await getJSON(`${API}/sets/${encodeURIComponent(s.id)}`).catch(() => null);
+        const br = top.filter(c => !c.img).map(c => ({id:c.id, name:c.n, localId:c.id.slice(c.id.lastIndexOf('-') + 1), image:null}));
+        if (det) await fillImages(det.name, det.releaseDate, br);
+        br.forEach(b => { const t = top.find(c => c.id === b.id); if (t && b.image) t.img = b.image; });
+      }
+      out.push({id:s.id, name:s.name, logo:s.logo || null, total:s.cardCount && s.cardCount.total, top});
+    }
+    live = {t:Date.now(), sets:out};
+    save(LS.live, live);
+    if (view === 'domu') renderLiveParts();
+  } catch {}
+}
+
+// ---------------- grading & scoring ----------------
+function graded(eur, setId) {
+  if (!eur) return null;
+  const ser = (seriesOf[setId] || {}).id;
+  const vint = VINTAGE_SER.has(ser) || /^(base|gym|neo|ecard|ex\d|pop|dp\d|pl\d|hgss|col|lc|si1|np|bog|basep)/.test(setId || '');
+  let m = 1.8 + 6 / (1 + eur / 4);
+  if (vint) m *= 3;
+  const psa10 = Math.max(12, eur * m);
+  const psa9 = Math.max(eur * 1.05, psa10 * (vint ? 0.3 : 0.38));
+  const gem = vint ? 0.15 : 0.5;
+  const ev = gem * psa10 + (0.95 - gem) * psa9 + 0.05 * eur * 0.9;
+  return {psa10, psa9, bgs10:psa10 * 1.6, cgc10:psa10 * 0.65, vint, gem, gradeProfit: ev - eur - (Number(settings.gradeCost) || 0), psa10Profit: psa10 - eur - (Number(settings.gradeCost) || 0)};
+}
+const hitEurAdj = (h, lang) => (h.eur || 0) * coef(lang);
+function hitValue(h, lang) { if (h.override != null && h.override !== '') return Number(h.override) || 0; return hitEurAdj(h, lang) * rate(); }
+function evaluate(o) {
+  const packs = Math.max(0, Number(o.packs) || 0), hits = o.hits || [];
+  const hitsV = hits.reduce((a, h) => a + hitValue(h, o.lang) * (h.qty || 1), 0);
+  const bulkV = packs * (Number(settings.bulk) || 0), extra = Number(o.extra) || 0;
+  const value = hitsV + bulkV + extra;
+  let price = Number(o.price) || 0, assumed = false;
+  if (!price) { price = prodDefaults(o.product, o.lang).cz || packs * 130; assumed = true; }
+  const R = price > 0 ? value / price : 0;
+  const why = [];
+  let s = 5 + 2.8 * Math.log2(Math.max(R, 0.01) / 0.7);
+  const roi = Math.round(R * 100);
+  why.push({k: R >= 1 ? 'p' : R >= 0.7 ? 'n' : 'm', t:`Hodnota ${kc(value)} proti ceně ${kc(price)}${assumed ? ' (běžná cena, svou jsi nezadal)' : ''} – návratnost ${roi} %.`});
+  const nHits = hits.reduce((a, h) => a + (rarT(h.rarity) >= 2 ? (h.qty || 1) : 0), 0);
+  const exp = packs * (o.lang === 'ja' ? 0.3 : 0.33);
+  if (packs > 0) {
+    s += exp > 0 ? Math.max(-0.8, Math.min(0.8, (nHits - exp) / Math.max(1, exp) * 0.6)) : 0;
+    why.push({k: nHits > exp + 0.5 ? 'p' : nHits < exp - 0.5 ? 'm' : 'n', t:`${nHits} ${plural(nHits, 'hit', 'hity', 'hitů')} z ${packs} ${plural(packs, 'balíčku', 'balíčků', 'balíčků')} – průměr bývá ${exp < 1 ? 'méně než 1' : 'zhruba ' + Math.round(exp)}.`});
+  }
+  const top = hits.slice().sort((a, b) => hitValue(b, o.lang) - hitValue(a, o.lang))[0];
+  if (top) {
+    const tv = hitValue(top, o.lang), share = value ? Math.round(tv * (top.qty || 1) / value * 100) : 0;
+    why.push({k: tv >= price * 0.5 ? 'p' : 'n', t:`Nejcennější karta: ${top.name} (${rarL(top.rarity)}) za ${kc(tv)} – ${share} % celé hodnoty.`});
+    const maxT = Math.max(...hits.map(h => rarT(h.rarity)));
+    if (maxT >= 5) { s += 0.4; const ch = hits.find(h => rarT(h.rarity) === maxT); why.push({k:'p', t:`Top rarita: ${rarL(ch.rarity)}. Takové padají zhruba jednou za 80+ balíčků.`}); }
+    if (tv >= price) { s += 0.3; why.push({k:'p', t:`${top.name} sama zaplatila celý produkt.`}); }
+  } else why.push({k:'m', t:'Žádný hit – jen bulk (běžné karty a reverse holo).'});
+  if (bulkV > 0) why.push({k:'n', t:`Bulk počítán ${kc(settings.bulk)} za balíček (${kc(bulkV)}).`});
+  if (o.lang !== 'en') why.push({k:'n', t:`${langOf(o.lang).n}: ceny jsou odhad – ${dec(coef(o.lang), 2)}× anglická cena na Cardmarketu.`});
+  if (hits.some(h => (h.override == null || h.override === '') && !h.eur)) why.push({k:'n', t:'U některých karet chybí cena na Cardmarketu – doplň ji ručně.'});
+  s = Math.max(1, Math.min(10, s));
+  return {value, hitsV, bulkV, extra, price, assumed, profit:value - price, roi, score:Math.round(s * 2) / 2, why, nHits, top};
+}
+const VERD = [[9, 'Legendární', 'Tohle se vypráví u každého openingu.'], [7.5, 'Parádní', 'Takové openingy chceš.'], [6, 'Povedený', 'Lepší než průměr.'], [4.5, 'Průměr', 'Běžný výsledek – sealed obvykle ztrácí.'], [3, 'Slabší', 'Tentokrát to nevyšlo.'], [0, 'Bolest', 'Příště to bude lepší.']];
+const verdict = s => VERD.find(v => s >= v[0]);
+const scoreCol = s => s >= 9 ? ['#ffd400', '#ff6bcb'] : s >= 7 ? ['#3d8bff', '#33e0ff'] : s >= 4.5 ? ['#ff7a1a', '#ffc400'] : ['#ff2d55', '#ff7a1a'];
+const scoreBg = s => { const [a, b] = scoreCol(s); return `linear-gradient(135deg,${a},${b})`; };
+
+// ---------------- UI atoms ----------------
+const ICON = {
+  search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  arrow:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  cam:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
+};
+const imgOf = h => (h && (staticImg(h.id) || imgStore[h.id] || h.image)) || null;
+const imgSrc = (base, q = 'low') => !base ? '' : /^https:\/\/images\.(scrydex|pokemontcg)/.test(base) ? (q === 'high' ? base.replace(/\/small$/, '/large').replace(/\.png$/, '_hires.png') : base) : `${base}/${q}.webp`;
+function cardTile(c, o) {
+  // c: {id,name,localId,image,rarity,eur,setId,setName}, o: {picked, lang, showGr, info, extra}
+  o = o || {};
+  const lang = o.lang || 'en';
+  const t = rarT(c.rarity);
+  const eur = c.eur;
+  const czk = c.override != null && c.override !== '' ? Number(c.override) : eur ? eur * coef(lang) * rate() : null;
+  const g = eur ? graded(eur * coef(lang), c.setId || setIdOf(c.id)) : null;
+  return `<div class="ct t${t}${o.picked ? ' on' : ''}" data-tilt>
+    ${o.picked ? `<span class="q">${o.picked}</span>` : ''}
+    <button type="button" class="cimg" ${o.act ? `data-${o.act}="${esc(o.key ?? c.id)}"` : ''} aria-label="${esc(c.name)} #${esc(c.localId)}">${imgOf(c) ? `<img src="${esc(imgSrc(imgOf(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" decoding="async">` : `<span class="ph" data-cid-miss="${esc(c.id)}">${esc(c.name)}</span>`}</button>
+    ${o.info ? `<button type="button" class="inf" data-cinfo="${esc(c.id)}" aria-label="Detail karty ${esc(c.name)}">i</button>` : ''}
+    <div class="nm">${esc(c.name)}${o.qty > 1 ? ` ×${o.qty}` : ''}</div>
+    <div class="mt"><span>#${esc(c.localId || '')}${o.setLabel ? ' · ' + esc(o.setLabel) : ''}</span><span class="pr">${czk != null ? kc(czk) : (o.loading ? '…' : '—')}</span></div>
+    ${c.rarity ? `<span class="rp r${t}">${esc(rarL(c.rarity))}</span>` : o.loading ? '<span class="rp">…</span>' : ''}
+    ${g ? `<div class="gr"><span>PSA 10 <b>~${kc(g.psa10 * rate())}</b></span><span>BGS 10 <b>~${kc(g.bgs10 * rate())}</b></span></div>` : ''}
+    ${o.extra || ''}
+  </div>`;
+}
+const whyHTML = why => `<ul class="why">${why.map((w, i) => `<li class="${w.k}" style="animation-delay:${i * 70}ms"><i>${w.k === 'p' ? '+' : w.k === 'm' ? '−' : '·'}</i><span>${esc(w.t)}</span></li>`).join('')}</ul>`;
+function ringSVG(score, id) {
+  const c = 2 * Math.PI * 42, [a, b] = scoreCol(score);
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="rg${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><circle cx="50" cy="50" r="42" fill="none" stroke="rgb(255 255 255/.08)" stroke-width="9"/>${score > 0 ? `<circle class="arc" data-arc="${(c * score / 10).toFixed(1)}" cx="50" cy="50" r="42" fill="none" stroke="url(#rg${id})" stroke-width="9" stroke-linecap="round" stroke-dasharray="0 ${c.toFixed(1)}"/>` : ''}</svg>`;
+}
+function animateIn(root) {
+  root = root || document;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    root.querySelectorAll('.arc[data-arc]').forEach(a => { const c = 2 * Math.PI * 42; a.setAttribute('stroke-dasharray', `${a.dataset.arc} ${c.toFixed(1)}`); });
+    root.querySelectorAll('[data-count]').forEach(el => countUp(el));
+  }));
+}
+function countUp(el) {
+  const to = Number(el.dataset.count), kind = el.dataset.kind || 'kc';
+  const f = v => kind === 'kcs' ? kcs(v) : kind === 'score' ? dec(Math.round(v * 2) / 2) : kind === 'int' ? String(Math.round(v)) : kc(v);
+  if (RM.matches || !isFinite(to)) { el.textContent = f(to); return; }
+  const dur = 1100, t0 = performance.now();
+  const step = now => { const p = Math.min(1, (now - t0) / dur), e = 1 - (1 - p) ** 3; el.textContent = f(to * e); if (p < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+const cnt = (v, kind, cls) => `<span class="num${cls ? ' ' + cls : ''}" data-count="${v}" data-kind="${kind || 'kc'}">${kind === 'kcs' ? kcs(0) : kind === 'int' ? '0' : kind === 'score' ? '0' : kc(0)}</span>`;
+
+// ---------------- HOME ----------------
+function totals() {
+  const ev = openings.map(o => ({o, e:evaluate(o)}));
+  const spent = ev.reduce((a, x) => a + x.e.price, 0), val = ev.reduce((a, x) => a + x.e.value, 0);
+  const packs = openings.reduce((a, o) => a + (Number(o.packs) || 0), 0);
+  const hits = ev.reduce((a, x) => a + x.e.nHits, 0);
+  const avg = ev.length ? ev.reduce((a, x) => a + x.e.score, 0) / ev.length : 0;
+  return {ev, spent, val, packs, hits, avg, bal:val - spent};
+}
+function renderHome() {
+  const T = totals();
+  const recent = T.ev.slice().sort((a, b) => (b.o.date || '').localeCompare(a.o.date || '') || (b.o.createdAt || 0) - (a.o.createdAt || 0)).slice(0, 8);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  $('v-domu').innerHTML = `
+    <div class="hero">
+      <svg class="ball" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44" fill="none" stroke="#fff" stroke-width="7"/><path d="M6 50h30M64 50h30" stroke="#fff" stroke-width="7"/><circle cx="50" cy="50" r="13" fill="none" stroke="#fff" stroke-width="7"/></svg>
+      <div class="lbl">${openings.length ? 'Celková bilance openingů' : 'Vítej v deníku openingů'}</div>
+      <div class="bal ${T.bal >= 0 ? '' : ''}">${openings.length ? cnt(T.bal, 'kcs') : 'Otevři první pack'}</div>
+      <div class="row">${openings.length ? `<span>Utraceno <b>${kc(T.spent)}</b></span><span>Hodnota karet <b>${kc(T.val)}</b></span><span>Průměr <b>${dec(T.avg)} / 10</b></span>` : '<span>Zapiš, co jsi otevřel, a uvidíš hodnotu karet podle Cardmarketu, odhad PSA 10 a hodnocení 1–10.</span>'}</div>
+      <div class="acts"><a class="btn fire" href="#novy">+ Nový opening</a>${openings.length ? '<a class="btn ghost" href="#statistiky">Statistiky</a>' : ''}</div>
+    </div>
+    ${openings.length ? `<div class="kpis">
+      <div class="kpi"><span>Openingy</span><b>${cnt(openings.length, 'int')}</b></div>
+      <div class="kpi"><span>Balíčky</span><b>${cnt(T.packs, 'int')}</b></div>
+      <div class="kpi"><span>Hity</span><b>${cnt(T.hits, 'int')}</b></div>
+      <div class="kpi"><span>Hit rate</span><b>${T.packs ? `1 : ${dec(T.packs / Math.max(1, T.hits))}` : '–'}</b></div>
+    </div>` : ''}
+    ${!standalone ? `<div class="install" id="installBox"><svg viewBox="0 0 24 24" fill="none" stroke="#ff7a1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><p><b>Měj appku na ploše telefonu</b>${ios ? 'V Safari klepni na Sdílet a pak na Přidat na plochu.' : installEvt ? 'Nainstaluj si ji jedním klepnutím.' : 'V prohlížeči v telefonu zvol Přidat na plochu / Nainstalovat aplikaci.'}</p>${installEvt ? '<button type="button" class="btn sm fire" id="installBtn">Nainstalovat</button>' : ''}</div>` : ''}
+    <div class="sh"><h2>Živě z Cardmarketu</h2><span class="mute" style="font-size:13px" id="liveNote"></span></div>
+    <div id="liveBox"><div class="load"><span class="spin"></span>Načítám nejnovější kolekce…</div></div>
+    <div class="sh"><h2>Poslední openingy</h2>${openings.length ? '<a href="#historie">Vše</a>' : ''}</div>
+    ${recent.length ? `<div class="hrow">${recent.map(x => openingCard(x.o, x.e)).join('')}</div>` : `<div class="emptyb"><h3>Zatím prázdno</h3><p>Tvoje openingy se ukážou tady.</p><a class="btn fire" href="#novy">Zapsat opening</a></div>`}
+    ${bestPullsHTML(6)}`;
+  renderLiveParts();
+  animateIn($('v-domu'));
+}
+function renderLiveParts() {
+  const box = $('liveBox'); if (!box) return;
+  if (!live || !live.sets || !live.sets.length) return;
+  const all = live.sets.flatMap(s => s.top.map(c => Object.assign({}, c, {set:s.name}))).sort((a, b) => b.e - a.e).slice(0, 16);
+  const tick = all.map(c => { const ch = c.e7 && c.e30 ? (c.e7 - c.e30) / c.e30 * 100 : null; return `<span class="ti"><b>${esc(c.n)}</b><span class="mute">${esc(c.set)}</span><span>${kc(c.e * rate())}</span>${ch != null && Math.abs(ch) >= 0.5 ? `<em class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</em>` : ''}</span>`; }).join('');
+  box.innerHTML = `<div class="live" id="slides">${live.sets.map((s, i) => `<div class="slide" data-slide="${i}">
+      <div class="bg" style="background:${SLIDE_BG[i % 3]}"></div>
+      <div><span class="tag"><i></i>${i === 0 ? 'Nejnovější kolekce' : 'Nedávno vyšlo'}</span>
+        <h3>${esc(s.name)}</h3>
+        <p>${s.top[0] ? `Nejdražší karta: ${esc(s.top[0].n)} za ${kc(s.top[0].e * rate())}` : 'Ceny se načítají'}${s.total ? ` · ${s.total} karet` : ''}</p>
+        ${s.logo ? `<img class="logo" src="${esc(s.logo)}.webp" alt="" loading="lazy">` : ''}
+        <div style="margin-top:14px"><button type="button" class="btn sm" style="background:rgb(0 0 0/.3);color:#fff" data-quickset="${esc(s.id)}">Otevřel jsem tuhle sadu</button></div>
+      </div>
+      <div class="fan3">${s.top.slice(0, 3).map(c => (staticImg(c.id) || imgStore[c.id] || c.img) ? `<img src="${esc(imgSrc(staticImg(c.id) || imgStore[c.id] || c.img))}" data-cid="${esc(c.id)}" alt="${esc(c.n)}" loading="lazy">` : '').join('')}</div>
+    </div>`).join('')}</div>
+    <div class="dots" id="dots">${live.sets.map((s, i) => `<button type="button" data-dot="${i}" aria-label="Snímek ${i + 1}" aria-current="${i === 0}"></button>`).join('')}</div>
+    ${all.length ? `<div class="ticker"><div class="tl"><i></i>Top karty teď</div><div class="tt">${tick}${tick}</div></div>` : ''}`;
+  $('liveNote') && ($('liveNote').textContent = `Aktualizováno ${new Date(live.t).toLocaleString('cs-CZ', {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'})}`);
+  const sl = $('slides');
+  sl.addEventListener('scroll', () => { const i = slideIdx(sl); document.querySelectorAll('#dots button').forEach((d, j) => d.setAttribute('aria-current', i === j)); }, {passive:true});
+  clearInterval(slideTimer);
+  if (!RM.matches) slideTimer = setInterval(() => { const s = $('slides'); if (!s || s.matches(':hover')) return; slideTo(s, (slideIdx(s) + 1) % s.children.length); }, 6000);
+}
+const slideIdx = s => { let best = 0, bd = Infinity; [...s.children].forEach((c, i) => { const dd = Math.abs(c.offsetLeft - s.firstElementChild.offsetLeft - s.scrollLeft); if (dd < bd) { bd = dd; best = i; } }); return best; };
+const slideTo = (s, i) => { if (s && s.children[i]) s.scrollTo({left:s.children[i].offsetLeft - s.firstElementChild.offsetLeft, behavior:RM.matches ? 'auto' : 'smooth'}); };
+function openingCard(o, e) {
+  e = e || evaluate(o);
+  const hs = (o.hits || []).slice().sort((a, b) => hitValue(b, o.lang) - hitValue(a, o.lang));
+  return `<button type="button" class="oc" data-open="${esc(o.id)}">
+    <div class="hd"><div class="t"><b>${esc(o.setName)}</b><small>${esc(prodOf(o.product).n)} · ${esc(langOf(o.lang).c)} · ${esc(fmtDate(o.date))}</small></div><span class="sb${e.score >= 9 ? ' leg' : ''}" style="${e.score >= 9 ? '' : `background:${scoreBg(e.score)}`}">${dec(e.score)}</span></div>
+    <div class="fan">${hs.length ? hs.slice(0, 3).map(h => imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="" loading="lazy">` : '<div class="ni"></div>').join('') + (hs.length > 3 ? `<span class="more">+${hs.length - 3}</span>` : '') : '<span class="nohit">Bez hitů</span>'}</div>
+    <div class="ft"><span>Cena<b>${kc(e.price)}</b></span><span>Hodnota<b>${kc(e.value)}</b></span><span>Bilance<b class="${e.profit >= 0 ? 'pos' : 'neg'}">${kcs(e.profit)}</b></span></div>
+  </button>`;
+}
+function allPulls() {
+  const out = [];
+  openings.forEach(o => (o.hits || []).forEach(h => out.push({h, o, v:hitValue(h, o.lang)})));
+  return out;
+}
+function bestPullsHTML(n) {
+  const p = allPulls().sort((a, b) => b.v - a.v).slice(0, n);
+  if (!p.length) return '';
+  return `<div class="sh"><h2>Nejcennější pully</h2><a href="#sbirka">Sbírka</a></div><div class="cgrid">${p.map(({h, o}) => cardTile(h, {lang:o.lang, act:'pull', setLabel:o.setName, qty:h.qty}).replace(`data-pull="${esc(h.id)}"`, `data-pull="${esc(o.id)}|${esc(h.id)}"`)).join('')}</div>`;
+}
+
+// ---------------- WIZARD ----------------
+function canGo(step) {
+  if (step <= 1) return true;
+  if (step >= 2 && !draft.setId) return false;
+  return true;
+}
+function liveScorePill() {
+  if (!draft.setId) return '';
+  const e = evaluate(draft);
+  return `<span class="lsc"><i style="background:${scoreBg(e.score)}">${dec(e.score)}</i>${kc(e.value)}</span>`;
+}
+function renderWizard() {
+  const st = draft.step;
+  $('v-novy').innerHTML = `<div class="wiz">
+    <div class="whead"><h1>${draft.id ? 'Úprava openingu' : 'Nový opening'}</h1><span id="lsc">${liveScorePill()}</span></div>
+    <div class="prog">${STEPS.map((s, i) => `<button type="button" data-step="${i}" class="${i < st ? 'done' : ''}${i === st ? ' cur' : ''}" ${canGo(i) ? '' : 'disabled'}>${s}</button>`).join('')}</div>
+    <div class="stepb" id="stepb"></div>
+    <div class="wfoot" id="wfoot"></div>
+  </div>`;
+  ({0:renderLangStep, 1:renderSetStep, 2:renderProdStep, 3:renderHitsStep, 4:renderResultStep})[st]();
+  renderFoot();
+}
+function renderFoot() {
+  const st = draft.step, f = $('wfoot'); if (!f) return;
+  const e = draft.setId ? evaluate(draft) : null;
+  const back = st > 0 ? `<button type="button" class="btn ghost" data-go="${st - 1}" aria-label="Zpět">${ICON.back}</button>` : '';
+  let main = '';
+  if (st === 0) main = `<button type="button" class="btn fire" data-go="1">Pokračovat ${ICON.arrow}</button>`;
+  else if (st === 1) main = draft.setId ? `<button type="button" class="btn fire" data-go="2">Pokračovat s ${esc(draft.setName)} ${ICON.arrow}</button>` : `<div class="info"><b>Vyber kolekci</b>Klepni na sadu, kterou jsi otevřel</div>`;
+  else if (st === 2) main = `<button type="button" class="btn fire" data-go="3">Vybrat hity ${ICON.arrow}</button>`;
+  else if (st === 3) main = `<div class="info"><b>${draft.hits.reduce((a, h) => a + h.qty, 0)} ${plural(draft.hits.reduce((a, h) => a + h.qty, 0), 'karta', 'karty', 'karet')} · ${kc(e ? e.hitsV : 0)}</b>${draft.hits.length ? 'Klepni na další kartu, nebo vyhodnoť' : 'Klepni na karty, které jsi vytáhl'}</div><button type="button" class="btn fire" data-go="4">Vyhodnotit ${ICON.arrow}</button>`;
+  else main = `<button type="button" class="btn fire" id="saveBtn">${draft.id ? 'Uložit změny' : 'Uložit do historie'}</button>`;
+  f.innerHTML = back + main;
+}
+function goStep(i) {
+  i = Math.max(0, Math.min(4, i));
+  if (!canGo(i)) { i = 1; toast('Nejdřív vyber kolekci.'); }
+  draft.step = i; saveDraft();
+  if (i === 3) ensureSetCards(draft.setId);
+  renderWizard();
+  scrollTo({top:0, behavior: RM.matches ? 'auto' : 'smooth'});
+}
+function renderLangStep() {
+  $('stepb').innerHTML = `<h2>V jakém jazyce otevíráš?</h2><p class="sub">Ceny karet se podle jazyka liší. Neanglické ceny počítám koeficientem z anglické ceny (upravíš v Nastavení).</p>
+   <div class="ltiles">${LANGS.map(l => `<button type="button" class="lt" data-lang="${l.k}" aria-pressed="${draft.lang === l.k}"><b>${l.c}</b><span>${l.n}</span><small>${l.k === 'en' ? 'Cardmarket cena' : dec(coef(l.k), 2) + '× EN cena'}</small></button>`).join('')}</div>`;
+}
+function renderSetStep() {
+  $('stepb').innerHTML = `<h2>Jakou kolekci jsi otevřel?</h2><p class="sub">${sets.length ? `${sets.length} kolekcí, nejnovější nahoře.` : 'Načítám kolekce…'}</p>
+    <div class="srch">${ICON.search}<input type="search" id="setQ" placeholder="Hledej… 30th, Prismatic, 151, Surging" value="${esc(setQuery)}" autocomplete="off" enterkeyhint="search"></div>
+    <div class="chips" id="eras" style="margin-top:12px"></div>
+    <div class="sgrid" id="sgrid"></div>`;
+  renderSetGrid(true);
+}
+function renderSetGrid(withEras) {
+  const g = $('sgrid'); if (!g) return;
+  if (withEras && $('eras')) {
+    const eras = [];
+    for (const s of sets) { const se = seriesOf[s.id]; if (se && !eras.find(e => e.id === se.id)) eras.push(se); }
+    $('eras').innerHTML = eras.length ? `<button type="button" class="chip" data-era="all" aria-pressed="${eraFilter === 'all'}">Vše</button>` + eras.slice(0, 10).map(e => `<button type="button" class="chip" data-era="${esc(e.id)}" aria-pressed="${eraFilter === e.id}">${esc(e.name)}</button>`).join('') : '';
+  }
+  if (setsErr) { g.innerHTML = `<div class="err">${esc(setsErr)}</div>`; return; }
+  if (!sets.length) { g.innerHTML = `<div class="load"><span class="spin"></span>Načítám kolekce…</div>`; return; }
+  const q = norm(setQuery);
+  let list = sets.filter(s => !q || norm(s.name).includes(q) || norm(s.id).includes(q));
+  if (eraFilter !== 'all') list = list.filter(s => (seriesOf[s.id] || {}).id === eraFilter);
+  const newest = sets.slice(0, 4).map(s => s.id);
+  g.innerHTML = list.length ? list.slice(0, 240).map(s => `<button type="button" class="sc" data-set="${esc(s.id)}" aria-pressed="${draft.setId === s.id}">${newest.includes(s.id) ? '<span class="new">NOVÉ</span>' : ''}<div class="lg">${s.logo ? `<img src="${esc(s.logo)}.webp" alt="${esc(s.name)}" loading="lazy">` : `<span class="tx">${esc(s.name)}</span>`}</div><b>${esc(s.name)}</b><small>${PARENT[s.id] ? `součást ${esc((sets.find(x => x.id === PARENT[s.id]) || {}).name || '')}` : esc((seriesOf[s.id] || {}).name || '')}${s.cardCount ? ` · ${s.cardCount.total} karet` : ''}${SUBSETS[s.id] ? ' + ' + SUBSETS[s.id].map(x => (sets.find(y => y.id === x) || {cardCount:{total:0}}).cardCount.total).reduce((a, b) => a + b, 0) : ''}</small></button>`).join('') : `<div class="empty">Nic pro „${esc(setQuery)}“.</div>`;
+}
+function renderProdStep() {
+  $('stepb').innerHTML = `<h2>Co jsi otevřel a za kolik?</h2><p class="sub">${esc(draft.setName)} · ${esc(langOf(draft.lang).n)}. Cena rozhoduje o hodnocení – stejné hity za nižší cenu = lepší skóre.</p>
+    <div class="ptiles">${PRODUCTS.map(p => { const d = prodDefaults(p.k, draft.lang); return `<button type="button" class="pt" data-prod="${p.k}" aria-pressed="${draft.product === p.k}"><b>${esc(p.n)}</b><small>${p.k === 'other' ? 'vlastní' : `${d.p} ${plural(d.p, 'balíček', 'balíčky', 'balíčků')} · běžně ${kc(d.cz)}`}</small></button>`; }).join('')}</div>
+    <div class="frow">
+      <div class="field money big" style="grid-column:1/-1"><label for="fPrice">Za kolik jsi to koupil</label><input type="number" id="fPrice" min="0" step="1" inputmode="numeric" value="${esc(draft.price)}"></div>
+      <div class="field"><label for="fPacks">Počet balíčků</label><input type="number" id="fPacks" min="0" step="1" inputmode="numeric" value="${esc(draft.packs)}"></div>
+      <div class="field"><label for="fDate">Datum</label><input type="date" id="fDate" value="${esc(draft.date || todayStr())}"></div>
+      <div class="field" style="grid-column:1/-1"><label for="fPlace">Kde koupeno (nepovinné)</label><input type="text" id="fPlace" placeholder="Alza, Smarty, burza, kamarád…" value="${esc(draft.place)}"></div>
+    </div>`;
+}
+function hitFromBrief(c, rar) {
+  const i = cardCache[c.id];
+  return {id:c.id, name:c.name || (i && i.n) || '', localId:c.localId || (i && i.l) || '', image:staticImg(c.id) || imgStore[c.id] || c.image || (i && i.img) || null, rarity:(i && i.r && i.r !== 'None' && i.r) || rar || c._r || null, eur:i ? i.e : null, setId:setIdOf(c.id), setName:c._set || (i && i.s) || draft.setName};
+}
+function renderHitsStep() {
+  const e = setCards[draft.setId];
+  const rars = e && e.ready ? [...new Set(e.cards.filter(c => !c._sub).map(c => e.rar[c.id]).filter(r => r && rarT(r) >= 1))].sort((a, b) => rarT(b) - rarT(a)) : [];
+  const subs = e && e.ready ? e.subs : [];
+  $('stepb').innerHTML = `<h2>Jaké hity jsi vytáhl?</h2><p class="sub">Napiš jen jméno Pokémona – nabídnu všechny jeho verze z ${esc(draft.setName)}. Bez hledání vidíš hity seřazené od nejdražších.</p>
+    <div id="pickedBox"></div>
+    <div class="htools"><div class="srch">${ICON.search}<input type="search" id="hitQ" placeholder="${hitScope === 'set' ? 'Eevee, Pikachu, Charizard…' : 'Hledej ve všech sadách (promo karty)…'}" value="${esc(hitQuery)}" autocomplete="off" enterkeyhint="search"></div>
+      <div class="seg" role="group" aria-label="Kde hledat"><button type="button" data-scope="set" aria-pressed="${hitScope === 'set'}">Tahle sada</button><button type="button" data-scope="all" aria-pressed="${hitScope === 'all'}">Všechny sady</button></div></div>
+    ${e && e.err ? `<div class="err">${esc(e.err)}</div>` : ''}
+    <div class="chips" id="rfil" style="margin-bottom:14px">${hitScope === 'set' && e && e.ready ? `<button type="button" class="chip" data-rar="all" aria-pressed="${rarFilter === 'all'}">Všechny hity</button>${subs.map(x => `<button type="button" class="chip" data-rar="sub:${esc(x.id)}" aria-pressed="${rarFilter === 'sub:' + x.id}">${esc(x.name)}</button>`).join('')}${rars.map(r => `<button type="button" class="chip" data-rar="${esc(r)}" aria-pressed="${rarFilter === r}">${esc(rarL(r))}</button>`).join('')}<button type="button" class="chip" data-rar="every" aria-pressed="${rarFilter === 'every'}">Celá sada (${e.cards.length})</button>` : ''}</div>
+    <div class="cgrid" id="cgal"></div>
+    <div class="field money" style="margin-top:22px;max-width:360px"><label for="fExtra">Další hodnota – promo karty, bonusy (nepovinné)</label><input type="number" id="fExtra" min="0" step="1" value="${esc(draft.extra || '')}" placeholder="0"></div>`;
+  renderPicked(); renderGallery();
+}
+function renderPicked() {
+  const b = $('pickedBox'); if (!b) return;
+  if (!draft.hits.length) { b.innerHTML = ''; return; }
+  b.innerHTML = `<div class="ptitle"><b>Tvoje karty</b><span class="mute" style="font-size:13px">Klepni na kartu pro počet a vlastní cenu</span></div>
+    <div class="picked">${draft.hits.map((h, i) => `<button type="button" class="pk" data-pedit="${i}">${h.qty > 1 ? `<span class="q">${h.qty}</span>` : ''}${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">` : '<div class="ni"></div>'}<span>${esc(h.name)}</span><em>${kc(hitValue(h, draft.lang))}</em></button>`).join('')}</div>`;
+}
+function galleryList() {
+  if (hitScope === 'all') return globalLoading ? null : globalRes;
+  const e = setCards[draft.setId];
+  if (!e || !e.ready) return e && e.err ? [] : null;
+  const q = norm(hitQuery);
+  let list = e.cards.map(c => Object.assign({}, c, {_r:e.rar[c.id] || (cardCache[c.id] && cardCache[c.id].r), _set:c._subName || c._set}));
+  if (q) list = list.filter(c => norm(c.name).includes(q));
+  else if (rarFilter === 'every') {}
+  else if (rarFilter.startsWith('sub:')) list = list.filter(c => c._sub === rarFilter.slice(4));
+  else if (rarFilter !== 'all') list = list.filter(c => c._r === rarFilter && !c._sub);
+  else {
+    const isHit = c => rarT(c._r) >= 2 || !!c._sub;
+    let hits = list.filter(isHit);
+    // older sets: holo rares are the hits
+    if (hits.filter(c => !c._sub).length < 8) hits = list.filter(c => isHit(c) || rarT(c._r) >= 1);
+    list = hits.length ? hits : list;
+  }
+  list.sort((a, b) => {
+    const pa = (cardCache[a.id] || {}).e || 0, pb = (cardCache[b.id] || {}).e || 0;
+    if (!q && pb !== pa) return pb - pa;
+    return rarT(b._r) - rarT(a._r) || String(a.localId).localeCompare(String(b.localId), undefined, {numeric:true});
+  });
+  return list;
+}
+let galT = null;
+function renderGallery() {
+  const g = $('cgal'); if (!g) return;
+  const list = galleryList();
+  if (list === null) { g.innerHTML = `<div class="load"><span class="spin"></span>${hitScope === 'all' ? 'Hledám ve všech sadách…' : 'Načítám karty sady…'}</div>`; return; }
+  if (!list.length) { g.innerHTML = `<div class="empty">${hitScope === 'all' ? (norm(hitQuery).length < 2 ? 'Napiš aspoň 2 písmena.' : 'Nic nenalezeno.') : hitQuery ? `V téhle sadě není „${esc(hitQuery)}“. Zkus Všechny sady (promo karty z boxů).` : 'Žádné hity.'}</div>`; return; }
+  const shown = list.slice(0, 320);
+  g.innerHTML = shown.map(c => {
+    const h = hitFromBrief(c, c._r), p = draft.hits.find(x => x.id === c.id);
+    return cardTile(h, {lang:draft.lang, act:'card', info:true, picked:p && p.qty, setLabel:c._set, loading:!cardCache[c.id]});
+  }).join('');
+  shown.slice(0, 90).filter(c => !cardCache[c.id] || Date.now() - cardCache[c.id].t >= TTL).forEach(c => cardInfo(c.id).then(() => { clearTimeout(galT); galT = setTimeout(() => { renderGallery(); }, 250); }).catch(() => {}));
+}
+let gT = null;
+function searchGlobal(q) {
+  clearTimeout(gT);
+  if (norm(q).length < 2) { globalRes = []; globalLoading = false; renderGallery(); return; }
+  globalLoading = true; renderGallery();
+  gT = setTimeout(async () => {
+    globalQ = q;
+    try {
+      const l = await getJSON(`${API}/cards?name=${encodeURIComponent(q)}&sort:field=updated&sort:order=DESC&pagination:itemsPerPage=60`);
+      if (globalQ !== q) return;
+      const nm = Object.fromEntries(sets.map(s => [s.id, s.name]));
+      globalRes = l.filter(c => !POCKET.test(c.id)).map(c => Object.assign({}, c, {_set:nm[setIdOf(c.id)] || setIdOf(c.id)}));
+    } catch { globalRes = []; }
+    globalLoading = false; renderGallery();
+  }, 350);
+}
+async function addHit(id) {
+  const ex = draft.hits.find(h => h.id === id);
+  if (ex) ex.qty++;
+  else {
+    const src = (globalRes || []).find(c => c.id === id) || ((setCards[draft.setId] || {}).cards || []).find(c => c.id === id) || {id};
+    const h = Object.assign(hitFromBrief(src, (setCards[draft.setId] || {rar:{}}).rar[id]), {qty:1, override:null});
+    draft.hits.push(h);
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch {}
+    cardInfo(id).then(i => { Object.assign(h, {rarity:i.r || h.rarity, eur:i.e, name:h.name || i.n, image:h.image || i.img, localId:h.localId || i.l, setName:i.s || h.setName}); saveDraft(); if (draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } }).catch(() => {});
+  }
+  saveDraft(); renderPicked(); renderGallery(); renderFoot(); updLsc();
+}
+const updLsc = () => { const l = $('lsc'); if (l) l.innerHTML = liveScorePill(); };
+function renderResultStep() {
+  const e = evaluate(draft), v = verdict(e.score), [c1, c2] = scoreCol(e.score);
+  const hs = draft.hits.slice().sort((a, b) => hitValue(b, draft.lang) - hitValue(a, draft.lang));
+  const topG = hs[0] && hs[0].eur ? graded(hitEurAdj(hs[0], draft.lang), hs[0].setId) : null;
+  $('stepb').innerHTML = `<div class="res">
+    <div><div class="scard" style="--c1:${c1};--c2:${c2}">
+      <div class="lab">${esc(draft.setName)} · ${esc(prodOf(draft.product).n)}</div>
+      <div class="ring">${ringSVG(e.score, 'r')}<div class="v"><div><b>${cnt(e.score, 'score')}</b><small>z 10</small></div></div></div>
+      <div class="verd">${v[1]}</div><p>${v[2]}</p>
+      <div class="nums"><div><span>Zaplaceno</span><b>${kc(e.price)}</b></div><div><span>Hodnota</span><b>${cnt(e.value)}</b></div>
+      <div><span>Bilance</span><b class="${e.profit >= 0 ? 'pos' : 'neg'}">${cnt(e.profit, 'kcs')}</b></div><div><span>Návratnost</span><b>${e.roi} %</b></div></div>
+    </div></div>
+    <div>
+      <div class="panel"><h3>Proč ${dec(e.score)} z 10</h3>${whyHTML(e.why)}
+      ${topG ? `<div class="gpot"><div><small>Kdyby ${esc(hs[0].name)} dostala PSA 10</small><b>~${kc(topG.psa10 * rate())}</b><small>BGS 10 ~${kc(topG.bgs10 * rate())} · odhad</small></div></div>` : ''}</div>
+      ${hs.length ? `<div class="sh" style="margin-top:22px"><h2>Tvoje hity</h2></div><div class="cgrid reveal">${hs.map((h, i) => cardTile(h, {lang:draft.lang, act:'hitd', qty:h.qty}).replace('<div class="ct', `<div style="animation-delay:${i * 120}ms" class="ct`)).join('')}</div>` : ''}
+    </div></div>`;
+  animateIn($('stepb'));
+}
+function saveOpening() {
+  if (!draft.setId) return;
+  const o = JSON.parse(JSON.stringify(draft));
+  delete o.step; delete o.priceTouched;
+  o.price = Number(o.price) || 0; o.packs = Number(o.packs) || 0; o.extra = Number(o.extra) || 0;
+  o.rate = rate(); o.coef = coef(o.lang);
+  const isEdit = !!o.id;
+  if (!o.id) { o.id = uid(); o.createdAt = Date.now(); }
+  o.updatedAt = Date.now();
+  const i = openings.findIndex(x => x.id === o.id);
+  if (i >= 0) openings[i] = o; else openings.push(o);
+  persistOpenings();
+  const sc = evaluate(o).score;
+  const keep = {lang:draft.lang, product:draft.product};
+  const d = prodDefaults(keep.product, keep.lang);
+  draft = Object.assign(blankDraft(), keep, {packs:d.p, price:d.cz}); hitQuery = ''; rarFilter = 'all';
+  saveDraft();
+  if (sc >= 7.5) confetti();
+  toast(isEdit ? 'Změny uloženy.' : 'Opening uložen do historie.');
+  location.hash = 'historie';
+  setTimeout(() => openDetail(o.id), 80);
+}
+
+// ---------------- HISTORY ----------------
+function renderHistory() {
+  const q = norm(histQuery);
+  let list = openings.map(o => ({o, e:evaluate(o)}));
+  if (q) list = list.filter(({o}) => norm(o.setName + ' ' + prodOf(o.product).n + ' ' + (o.place || '') + ' ' + (o.hits || []).map(h => h.name).join(' ')).includes(q));
+  list.sort((a, b) => histSort === 'score' ? b.e.score - a.e.score : histSort === 'profit' ? b.e.profit - a.e.profit : histSort === 'value' ? b.e.value - a.e.value : (b.o.date || '').localeCompare(a.o.date || '') || (b.o.createdAt || 0) - (a.o.createdAt || 0));
+  $('v-historie').innerHTML = `<div class="hhead"><h1>Historie</h1><a class="btn fire sm" href="#novy">+ Nový</a></div>
+    ${openings.length ? `<div class="htools"><div class="srch">${ICON.search}<input type="search" id="histQ" placeholder="Hledej sadu, kartu, obchod…" value="${esc(histQuery)}"></div>
+    <select id="histSort" aria-label="Řazení" style="width:auto;flex:none">${[['date', 'Nejnovější'], ['score', 'Nejlepší skóre'], ['profit', 'Největší zisk'], ['value', 'Nejvyšší hodnota']].map(([k, n]) => `<option value="${k}" ${histSort === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div class="hlist" id="hlist">${list.length ? list.map(x => openingCard(x.o, x.e)).join('') : '<div class="empty">Nic nenalezeno.</div>'}</div>` :
+    `<div class="emptyb"><h3>Historie je prázdná</h3><p>Každý uložený opening se tu objeví a zůstane uložený v zařízení.</p><a class="btn fire" href="#novy">Zapsat první opening</a></div>`}`;
+}
+function openDetail(id) {
+  const o = openings.find(x => x.id === id); if (!o) return;
+  const e = evaluate(o), v = verdict(e.score), [c1, c2] = scoreCol(e.score);
+  const hs = (o.hits || []).slice().sort((a, b) => hitValue(b, o.lang) - hitValue(a, o.lang));
+  sheet(`<div class="shd"><span class="grab"></span><h3>${esc(o.setName)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd">
+     <div class="scard" style="--c1:${c1};--c2:${c2};display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center;text-align:left">
+       <div class="ring" style="width:120px;height:120px;margin:0">${ringSVG(e.score, 'd')}<div class="v"><div><b style="font-size:38px">${dec(e.score)}</b><small>z 10</small></div></div></div>
+       <div><div class="verd" style="font-size:22px">${v[1]}</div><p class="mute" style="margin:4px 0 0;font-size:14px">${esc(prodOf(o.product).n)} · ${esc(langOf(o.lang).n)} · ${esc(fmtDate(o.date))}${o.place ? ' · ' + esc(o.place) : ''}</p></div>
+     </div>
+     <div class="kv" style="margin-top:14px"><div><span>Zaplaceno</span><b>${kc(e.price)}</b></div><div><span>Hodnota dnes</span><b>${kc(e.value)}</b></div><div><span>Bilance</span><b class="${e.profit >= 0 ? 'pos' : 'neg'}">${kcs(e.profit)}</b></div><div><span>Balíčků</span><b>${esc(o.packs)}</b></div></div>
+     <div class="panel" style="margin-top:14px;padding:16px">${whyHTML(e.why)}</div>
+     ${hs.length ? `<div class="sh" style="margin-top:20px"><h2 style="font-size:18px">Hity</h2></div><div class="cgrid">${hs.map(h => cardTile(h, {lang:o.lang, act:'ohit', qty:h.qty}).replace(`data-ohit="${esc(h.id)}"`, `data-ohit="${esc(o.id)}|${esc(h.id)}"`)).join('')}</div>` : '<p class="mute">Bez hitů.</p>'}
+   </div>
+   <div class="sft"><button type="button" class="btn sm" data-edit="${esc(o.id)}">Upravit</button><button type="button" class="btn sm" data-refresh="${esc(o.id)}">Aktualizovat ceny</button><span class="sp"></span><button type="button" class="btn sm ghost" data-del="${esc(o.id)}" style="color:var(--bad)">Smazat</button></div>`);
+  animateIn($('dlg'));
+}
+function editOpening(id) {
+  const o = openings.find(x => x.id === id); if (!o) return;
+  draft = Object.assign(blankDraft(), JSON.parse(JSON.stringify(o)), {priceTouched:true, step:3});
+  saveDraft(); ensureSetCards(o.setId); closeSheet(); location.hash = 'novy'; if (view === 'novy') renderWizard();
+}
+function deleteOpening(id) {
+  const i = openings.findIndex(x => x.id === id); if (i < 0) return;
+  const [o] = openings.splice(i, 1); persistOpenings(); closeSheet(); render();
+  toast(`Smazáno: ${o.setName}`, () => { openings.splice(i, 0, o); persistOpenings(); render(); });
+}
+async function refreshPrices(list) {
+  const ids = [...new Set(list.flatMap(o => (o.hits || []).map(h => h.id)).filter(Boolean))];
+  toast(`Aktualizuji ceny ${ids.length} karet…`);
+  await Promise.all(ids.map(id => cardInfo(id, true).catch(() => null)));
+  list.forEach(o => (o.hits || []).forEach(h => { const c = cardCache[h.id]; if (c && c.e) h.eur = c.e; if (c && c.r && !h.rarity) h.rarity = c.r; }));
+  persistOpenings(); render();
+  toast('Ceny aktualizovány podle Cardmarketu.');
+}
+
+// ---------------- card detail ----------------
+async function openCard(h, lang, ctx) {
+  lang = lang || 'en';
+  const draw = info => {
+    const eurRaw = (info && info.e) || h.eur, adj = (eurRaw || 0) * coef(lang);
+    const g = eurRaw ? graded(adj, h.setId || setIdOf(h.id)) : null;
+    const R = rate();
+    const ch = info && info.e7 && info.e30 ? (info.e7 - info.e30) / info.e30 * 100 : null;
+    const q = encodeURIComponent(`${h.name} ${h.localId || ''}`.trim());
+    sheet(`<div class="shd"><span class="grab"></span><h3>${esc(h.name)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+     <div class="sbd"><div class="cdet">
+       <div><div class="ct t${rarT(h.rarity)}" data-tilt><div class="cimg">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h), 'high'))}" data-cid="${esc(h.id)}" data-q="high" alt="${esc(h.name)}">` : `<span class="ph">${esc(h.name)}</span>`}</div></div></div>
+       <div>
+         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="rp r${rarT(h.rarity)}">${esc(rarL(h.rarity))}</span><span class="mute" style="font-size:14px">#${esc(h.localId || '')} · ${esc(h.setName || (info && info.s) || '')}${info && info.il ? ' · ilustrace ' + esc(info.il) : ''}</span></div>
+         <div class="kv" style="margin-top:14px">
+           <div><span>Raw (${esc(langOf(lang).c)}) – trend</span><b>${eurRaw ? kc(adj * R) : '—'}</b></div>
+           <div><span>Průměr 7 dní</span><b>${info && info.e7 ? kc(info.e7 * coef(lang) * R) : '—'}</b></div>
+           <div><span>Průměr 30 dní</span><b>${info && info.e30 ? kc(info.e30 * coef(lang) * R) : '—'}</b></div>
+           <div><span>Nejlevnější nabídka</span><b>${info && info.lo ? kc(info.lo * coef(lang) * R) : '—'}</b></div>
+         </div>
+         ${ch != null ? `<p style="margin:10px 0 0;font-size:14px">Trend za týden: <b class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</b> proti 30dennímu průměru</p>` : ''}
+         ${g ? `<h3 style="font-size:16px;margin-top:18px">Gradované (odhad)</h3>
+         <div class="gtable"><div class="gt psa"><span>PSA 10</span><b>~${kc(g.psa10 * R)}</b></div><div class="gt bgs"><span>BGS 10 Pristine</span><b>~${kc(g.bgs10 * R)}</b></div><div class="gt cgc"><span>CGC 10</span><b>~${kc(g.cgc10 * R)}</b></div><div class="gt"><span>PSA 9</span><b>~${kc(g.psa9 * R)}</b></div></div>
+         <div class="verdict-g ${g.psa10Profit > 0 && g.gradeProfit > -((Number(settings.gradeCost) || 0) * 0.3) ? 'y' : 'n'}">${g.psa10Profit > 0 && g.gradeProfit > -((Number(settings.gradeCost) || 0) * 0.3)
+           ? `Gradování dává smysl: s PSA 10 vyděláš ~${kc(g.psa10Profit * R)} po odečtení ${kc((Number(settings.gradeCost) || 0) * R)} za grading. Ale jen u karty bez vad – centrování, rohy, hrany.`
+           : `Gradovat se spíš nevyplatí: rozdíl proti raw ceně nepokryje ${kc((Number(settings.gradeCost) || 0) * R)} za grading, pokud to nebude PSA 10.`}</div>` : '<p class="mute">Bez ceny na Cardmarketu nejde graded hodnotu odhadnout.</p>'}
+         <div class="links"><a href="https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(h.name)}" target="_blank" rel="noopener">Cardmarket</a><a href="https://www.pricecharting.com/search-products?type=prices&q=${q}" target="_blank" rel="noopener">PriceCharting (PSA)</a><a href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(h.name + ' ' + (h.localId || '') + ' PSA 10')}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">eBay prodané PSA 10</a></div>
+         <p class="note">Graded ceny nejsou v žádném veřejném API zdarma, proto je odhaduji z ceny raw karty podle typické přirážky (levné karty mají vyšší násobek, vintage mnohem vyšší). Pro prodej si ověř skutečné prodeje přes odkazy.</p>
+         ${ctx && ctx.edit != null ? editBlock(ctx.edit) : ctx && ctx.own ? ownBlock(ctx.own) : ''}
+       </div></div></div>
+     ${ctx && ctx.edit != null ? `<div class="sft"><button type="button" class="btn sm ghost" data-prm="${ctx.edit}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.own ? `<div class="sft"><button type="button" class="btn sm ghost" data-orm="${esc(ctx.own)}" style="color:var(--bad)">Odebrat ze sbírky</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.back ? `<div class="sft"><button type="button" class="btn sm ghost" data-${ctx.back}>Zpět</button><span class="sp"></span><button type="button" class="btn fire" data-${ctx.back}="${esc(h.id)}">Přidat do sbírky</button></div>` : ctx && ctx.add ? `<div class="sft"><span class="sp"></span><button type="button" class="btn fire" data-addclose="${esc(h.id)}">Přidat do openingu</button></div>` : ''}`);
+  };
+  draw(cardCache[h.id]);
+  if (h.id && (!cardCache[h.id] || Date.now() - cardCache[h.id].t >= TTL)) { try { const i = await cardInfo(h.id); if ($('dlg').open) draw(i); } catch {} }
+}
+function editBlock(i) {
+  const h = draft.hits[i]; if (!h) return '';
+  const auto = hitEurAdj(h, draft.lang) * rate();
+  return `<h3 style="font-size:16px;margin-top:18px">V tomhle openingu</h3><div class="frow" style="margin-top:10px;align-items:end">
+    <div class="field"><span class="lab">Počet kusů</span><div class="qty"><button type="button" data-pdec="${i}" aria-label="Ubrat">−</button><span id="pq">${h.qty}</span><button type="button" data-pinc="${i}" aria-label="Přidat">+</button></div></div>
+    <div class="field money"><label for="pOvr">Vlastní cena za kus</label><input type="number" id="pOvr" data-ovr="${i}" min="0" step="1" placeholder="${Math.round(auto)}" value="${h.override ?? ''}"></div></div>`;
+}
+
+// ---------------- COLLECTION ----------------
+// owned = cards the user already had (added by hand or scanned) – kept apart from openings, so balance/stats stay honest
+let owned = load(LS.owned, []);
+const persistOwned = () => { if (!save(LS.owned, owned)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); };
+let colSrc = 'all', addQ = '', addSet = '', ownLang = settings.ownLang || 'en', lastAdd = null;
+const kk = s => norm(s).replace(/[^a-z0-9]+/g, ' ').trim();
+const numKey = x => String(x || '').toUpperCase().replace(/^([A-Z]*)0+(?=\d)/, '$1');
+const setNm = sid => (sets.find(s => s.id === sid) || {}).name || '';
+
+// full English card index (~21k cards) for instant search and scan matching, cached in IndexedDB for a week
+let cardIdx = null, cardIdxP = null;
+const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open('denik', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const idbDo = (mode, fn) => idbOpen().then(db => new Promise((res, rej) => { const tx = db.transaction('kv', mode), q = fn(tx.objectStore('kv')); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }));
+function loadIndex() {
+  if (cardIdx) return Promise.resolve(cardIdx);
+  return cardIdxP = cardIdxP || (async () => {
+    let raw = null;
+    try { const c = await idbDo('readonly', s => s.get('cards')); if (c && Date.now() - c.t < 7 * 864e5) raw = c.d; } catch {}
+    if (!raw) {
+      const l = await getJSON(`${API}/cards`);
+      raw = l.filter(c => !POCKET.test(c.id)).map(c => [c.id, c.localId, c.name, c.image || '']);
+      try { await idbDo('readwrite', s => s.put({t:Date.now(), d:raw}, 'cards')); } catch {}
+    }
+    const cards = raw.map(([id, l, n, img]) => ({id, localId:l, name:n, image:img || null, sid:setIdOf(id), k:kk(n), num:numKey(l)}));
+    const byK = new Map(); cards.forEach(c => { if (!byK.has(c.k)) byK.set(c.k, []); byK.get(c.k).push(c); });
+    const names = [...byK.keys()].map(k => ({k, w:k.split(' ').length, c:k.replace(/ /g, '')}));
+    return cardIdx = {cards, byK, names, byId:new Map(cards.map(c => [c.id, c]))};
+  })().catch(e => { cardIdxP = null; throw e; });
+}
+const setRank = () => { const m = {}; sets.forEach((s, i) => m[s.id] = i); return m; };
+const officialOf = sid => { const s = sets.find(x => x.id === sid); return s && s.cardCount ? (s.cardCount.official || s.cardCount.total) : null; };
+function fromIdx(c) {
+  const i = cardCache[c.id];
+  return {id:c.id, name:c.name || (i && i.n) || '', localId:c.localId || (i && i.l) || '', image:staticImg(c.id) || imgStore[c.id] || c.image || (i && i.img) || null, rarity:(i && i.r) || null, eur:i ? i.e : null, setId:c.sid || setIdOf(c.id), setName:setNm(c.sid || setIdOf(c.id)) || (i && i.s) || ''};
+}
+// "pikachu 25/102", "charizard tg05", "4"
+function parseQ(q) {
+  let name = [], num = null, total = null;
+  norm(q).replace(/\s*\/\s*/g, ' / ').replace(/[^a-z0-9/]+/g, ' ').trim().split(' ').forEach((w, i, a) => {
+    if (w === '/') return;
+    if (/\d/.test(w) && /^[a-z]{0,3}\d{1,3}[a-z]?$/.test(w)) { if (a[i - 1] === '/' && num) total = numKey(w).replace(/^[A-Z]+/, ''); else if (!num) num = numKey(w); else name.push(w); }
+    else name.push(w);
+  });
+  return {name:name.join(' '), num, total};
+}
+function searchIdx(q, setId) {
+  const {name, num, total} = parseQ(q);
+  let l = cardIdx.cards;
+  if (setId) l = l.filter(c => c.sid === setId || PARENT[c.sid] === setId);
+  if (name) l = l.filter(c => c.k.includes(name));
+  if (num) l = l.filter(c => c.num === num);
+  if (total) l = l.filter(c => String(officialOf(c.sid)) === total);
+  const R = setRank();
+  return l.slice().sort((a, b) => (b.k === name) - (a.k === name) || (b.k.startsWith(name)) - (a.k.startsWith(name)) || (setId ? String(a.localId).localeCompare(String(b.localId), undefined, {numeric:true}) : (R[a.sid] ?? 999) - (R[b.sid] ?? 999)));
+}
+const ownedQty = (id, lang) => owned.filter(x => x.id === id && x.lang === lang).reduce((a, x) => a + x.qty, 0);
+function addOwned(id, lang, src) {
+  lang = lang || ownLang;
+  let x = owned.find(o => o.id === id && o.lang === lang && (o.override == null || o.override === ''));
+  if (x) x.qty++;
+  else {
+    const c = (cardIdx && cardIdx.byId.get(id)) || {id};
+    x = Object.assign(fromIdx(c), {uid:uid(), lang, qty:1, override:null, added:todayStr(), src:src || 'manual'});
+    owned.unshift(x);
+    cardInfo(id).then(i => { Object.assign(x, {rarity:i.r || x.rarity, eur:i.e, name:x.name || i.n, image:x.image || i.img, localId:x.localId || i.l, setName:x.setName || i.s}); persistOwned(); if (view === 'sbirka' && !$('dlg').open) renderCollection(); if ($('addRes')) renderAddRes(); }).catch(() => {});
+  }
+  persistOwned();
+  if (navigator.vibrate) try { navigator.vibrate(12); } catch {}
+  lastAdd = x.uid;
+  return x;
+}
+function undoAdd(u) { const x = owned.find(o => o.uid === u); if (!x) return; if (x.qty > 1) x.qty--; else owned.splice(owned.indexOf(x), 1); persistOwned(); }
+
+function renderCollection() {
+  const items = [];
+  if (colSrc !== 'own') {
+    const map = new Map();
+    allPulls().forEach(({h, o, v}) => {
+      const k = h.id + '|' + o.lang + '|' + (h.override ?? '');
+      const x = map.get(k) || {h:Object.assign({}, h, {qty:0}), o, v, date:o.date, key:`${o.id}|${h.id}`, act:'pull'};
+      x.h.qty += h.qty || 1; if ((o.date || '') > (x.date || '')) x.date = o.date;
+      map.set(k, x);
+    });
+    items.push(...map.values());
+  }
+  if (colSrc !== 'open') owned.forEach(x => items.push({h:x, o:{lang:x.lang, setName:x.setName}, v:hitValue(x, x.lang), date:x.added, key:x.uid, act:'own'}));
+  const nOpen = allPulls().length, nOwn = owned.length;
+  const tot = items.reduce((a, x) => a + x.v * x.h.qty, 0);
+  const psaOf = x => x.h.eur ? graded(hitEurAdj(x.h, x.o.lang), x.h.setId).psa10 * rate() : 0;
+  const psa = items.reduce((a, x) => a + (psaOf(x) || x.v) * x.h.qty, 0);
+  items.sort((a, b) => colSort === 'psa' ? psaOf(b) - psaOf(a) : colSort === 'date' ? (b.date || '').localeCompare(a.date || '') : colSort === 'rarity' ? rarT(b.h.rarity) - rarT(a.h.rarity) || b.v - a.v : b.v - a.v);
+  const any = nOpen + nOwn > 0;
+  $('v-sbirka').innerHTML = `<div class="hhead"><h1>Sbírka</h1>${any ? `<button type="button" class="btn sm ghost" data-addopen>+ Přidat kartu</button><button type="button" class="btn sm fire" data-scan>${ICON.cam} Skenovat</button>` : ''}</div>
+    ${any ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Karet</span><b>${cnt(items.reduce((a, x) => a + x.h.qty, 0), 'int')}</b></div><div class="kpi"><span>Hodnota raw</span><b>${cnt(tot)}</b></div><div class="kpi"><span>Kdyby vše PSA 10</span><b>${cnt(psa)}</b></div></div>
+    ${nOpen && nOwn ? `<div class="chips" style="margin-bottom:10px">${[['all', 'Všechno'], ['open', 'Z openingů'], ['own', 'Přidané']].map(([k, n]) => `<button type="button" class="chip" data-csrc="${k}" aria-pressed="${colSrc === k}">${n}</button>`).join('')}</div>` : ''}
+    <div class="chips" style="margin-bottom:14px">${[['value', 'Nejcennější'], ['psa', 'PSA 10'], ['rarity', 'Rarita'], ['date', 'Nejnovější']].map(([k, n]) => `<button type="button" class="chip" data-csort="${k}" aria-pressed="${colSort === k}">${n}</button>`).join('')}</div>
+    ${items.length ? `<div class="cgrid">${items.map(x => cardTile(x.h, {lang:x.o.lang, act:x.act, key:x.key, setLabel:x.o.setName + (x.o.lang !== 'en' ? ' · ' + langOf(x.o.lang).c : ''), qty:x.h.qty})).join('')}</div>` : '<div class="empty">Tady zatím nic není.</div>'}` :
+    `<div class="emptyb"><h3>Sbírka je prázdná</h3><p>Přidej karty, které už máš – vyfoť je telefonem, nebo je najdi podle jména. Hity z openingů se sem přidají samy.</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button type="button" class="btn fire" data-scan>${ICON.cam} Naskenovat kartu</button><button type="button" class="btn ghost" data-addopen>Najít podle jména</button></div></div>`}`;
+  animateIn($('v-sbirka'));
+}
+function ownBlock(u) {
+  const x = owned.find(o => o.uid === u); if (!x) return '';
+  return `<h3 style="font-size:16px;margin-top:18px">Ve sbírce</h3><div class="frow" style="margin-top:10px;align-items:end">
+    <div class="field"><span class="lab">Počet kusů</span><div class="qty"><button type="button" data-odec="${esc(u)}" aria-label="Ubrat">−</button><span id="oq">${x.qty}</span><button type="button" data-oinc="${esc(u)}" aria-label="Přidat">+</button></div></div>
+    <div class="field"><label for="oLang">Jazyk karty</label><select id="oLang" data-olang="${esc(u)}">${LANGS.map(l => `<option value="${l.k}"${l.k === x.lang ? ' selected' : ''}>${l.c} – ${l.n}</option>`).join('')}</select></div>
+    <div class="field money"><label for="oOvr">Vlastní cena za kus</label><input type="number" id="oOvr" data-oovr="${esc(u)}" min="0" step="1" placeholder="${Math.round(hitEurAdj(x, x.lang) * rate())}" value="${x.override ?? ''}"></div></div>
+    <p class="note">Přidáno ${esc(fmtDate(x.added))}${x.src === 'scan' ? ' skenem' : ''}.</p>`;
+}
+
+// ---- add by name ----
+function openAddSheet(q) {
+  if (q != null) addQ = q;
+  sheet(`<div class="shd"><span class="grab"></span><h3>Přidat kartu do sbírky</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd">
+     <div class="srch">${ICON.search}<input type="search" id="addQ" placeholder="Jméno – třeba Charizard, nebo Pikachu 25/102" value="${esc(addQ)}" autocomplete="off" enterkeyhint="search"></div>
+     <div class="frow" style="margin-top:10px">
+       <div class="field"><label for="addSet">Sada</label><select id="addSet"><option value="">Všechny sady</option>${sets.map(s => `<option value="${esc(s.id)}"${s.id === addSet ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+       <div class="field"><label for="addLang">Jazyk karty</label><select id="addLang">${LANGS.map(l => `<option value="${l.k}"${l.k === ownLang ? ' selected' : ''}>${l.c} – ${l.n}</option>`).join('')}</select></div>
+     </div>
+     <div id="addMsg" class="amsg" hidden></div>
+     <div class="cgrid" id="addRes" style="margin-top:16px"></div>
+   </div>
+   <div class="sft"><button type="button" class="btn sm ghost" data-scan>${ICON.cam} Skenovat</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>`);
+  renderAddRes();
+  if (matchMedia('(pointer:fine)').matches) setTimeout(() => { const i = $('addQ'); if (i) i.focus(); }, 60);
+}
+let addT = null;
+function renderAddRes() {
+  const g = $('addRes'); if (!g) return;
+  if (!cardIdx) {
+    g.innerHTML = '<div class="load"><span class="spin"></span>Načítám databázi karet…</div>';
+    loadIndex().then(renderAddRes).catch(() => { if ($('addRes')) $('addRes').innerHTML = '<div class="err" style="grid-column:1/-1">Databázi karet se nepodařilo načíst. Zkontroluj internet.</div>'; });
+    return;
+  }
+  if (kk(addQ).length < 2 && !addSet && !parseQ(addQ).num) { g.innerHTML = '<div class="empty">Napiš jméno Pokémona (stačí část), případně i číslo karty. Nebo vyber sadu.</div>'; return; }
+  const list = searchIdx(addQ, addSet);
+  if (!list.length) { g.innerHTML = `<div class="empty">Nic nenalezeno${addSet ? ' v téhle sadě' : ''}.</div>`; return; }
+  const shown = list.slice(0, 120);
+  g.innerHTML = (list.length > shown.length ? `<p class="mute" style="grid-column:1/-1;margin:0;font-size:13px">Zobrazuji ${shown.length} z ${list.length} – upřesni hledání nebo vyber sadu.</p>` : '') +
+    shown.map(c => cardTile(fromIdx(c), {lang:ownLang, act:'oadd', info:true, picked:ownedQty(c.id, ownLang), setLabel:setNm(c.sid), loading:!cardCache[c.id]})).join('');
+  shown.slice(0, 48).filter(c => !cardCache[c.id] || Date.now() - cardCache[c.id].t >= TTL).forEach(c => cardInfo(c.id).then(() => { clearTimeout(addT); addT = setTimeout(renderAddRes, 300); }).catch(() => {}));
+}
+function addMsg(x) {
+  const m = $('addMsg') || $('scanMsg'); if (!m) return toast(`Přidáno do sbírky: ${x.name}`, () => { undoAdd(x.uid); render(); });
+  m.hidden = false;
+  m.innerHTML = `<span>✓ <b>${esc(x.name)}</b> ${esc(langOf(x.lang).c)} přidána${x.qty > 1 ? ` – máš ${x.qty}×` : ''}</span><button type="button" data-oundo="${esc(x.uid)}">Vrátit</button>`;
+  m.classList.remove('pop'); void m.offsetWidth; m.classList.add('pop');
+}
+
+// ---------------- SCANNER ----------------
+// photo -> OCR (Tesseract, runs on the phone) -> name + collector number -> best matches in the card index
+let ocrP = null, ocrLog = null, camStream = null, scanLang = settings.ownLang || 'en', scanBusy = false;
+function loadOCR() {
+  return ocrP = ocrP || (async () => {
+    if (!window.Tesseract) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js'; s.onload = res; s.onerror = () => rej(new Error('ocr')); document.head.appendChild(s); });
+    return Tesseract.createWorker('eng', 1, {logger:m => ocrLog && ocrLog(m)});
+  })().catch(e => { ocrP = null; throw e; });
+}
+function stopCam() { if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
+function openScanner() {
+  stopCam();
+  sheet(`<div class="shd"><span class="grab"></span><h3>Skenovat kartu</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd">
+     <div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>
+       <label class="camfb" for="scanF"><b>${ICON.cam}</b><span>Vyfotit kartu</span><small>Karta přes celou fotku, rovně, bez odlesku</small></label></div>
+     <div class="scanbar">
+       <select id="scanLang" aria-label="Jazyk karty">${LANGS.map(l => `<option value="${l.k}"${l.k === scanLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select>
+       <button type="button" class="shutter" id="shot" aria-label="Vyfotit" disabled></button>
+       <label class="btn sm ghost" for="scanF">Fotka</label><input type="file" id="scanF" accept="image/*" capture="environment" hidden>
+     </div>
+     <div id="scanMsg" class="amsg" hidden></div>
+     <div id="scanOut"></div>
+   </div>`);
+  loadIndex().catch(() => {}); loadOCR().catch(() => {});
+  startCam();
+}
+async function startCam() {
+  const box = $('cam'); if (!box) return;
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || !isSecureContext) return;
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1440}}, audio:false});
+    const v = $('camV');
+    if (!$('dlg').open || !v) { st.getTracks().forEach(t => t.stop()); return; }
+    camStream = st; v.srcObject = st; await v.play().catch(() => {});
+    box.classList.add('on'); $('shot').disabled = false;
+  } catch {}
+}
+// crop exactly what is inside the on-screen frame
+function grabFrame() {
+  const v = $('camV'), fr = document.querySelector('#cam .frame i');
+  const vr = v.getBoundingClientRect(), r = fr.getBoundingClientRect(), vw = v.videoWidth, vh = v.videoHeight;
+  const sc = Math.max(vr.width / vw, vr.height / vh), ox = (vr.width - vw * sc) / 2, oy = (vr.height - vh * sc) / 2;
+  const sx = Math.max(0, (r.left - vr.left - ox) / sc), sy = Math.max(0, (r.top - vr.top - oy) / sc);
+  const sw = Math.min(vw - sx, r.width / sc), sh = Math.min(vh - sy, r.height / sc);
+  const cv = document.createElement('canvas'); cv.width = Math.round(sw); cv.height = Math.round(sh);
+  cv.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+  return cv;
+}
+async function fileCanvas(f) {
+  const url = URL.createObjectURL(f);
+  try {
+    const im = new Image(); im.src = url; await im.decode();
+    const k = Math.min(1, 2200 / Math.max(im.naturalWidth, im.naturalHeight));
+    const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+    return cv;
+  } finally { URL.revokeObjectURL(url); }
+}
+// region of a canvas -> grayscale, contrast-stretched, scaled so text is big enough for OCR
+function region(src, x, y, w, h, targetW, inv) {
+  const sx = Math.round(src.width * x), sy = Math.round(src.height * y), sw = Math.round(src.width * w), sh = Math.round(src.height * h);
+  const k = Math.min(3, Math.max(0.4, targetW / sw));
+  const cv = document.createElement('canvas'); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+  const ctx = cv.getContext('2d', {willReadFrequently:true}); ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+  const d = ctx.getImageData(0, 0, cv.width, cv.height), p = d.data, hist = new Uint32Array(256);
+  for (let i = 0; i < p.length; i += 4) { const g = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) | 0; p[i] = g; hist[g]++; }
+  let lo = 0, hi = 255, acc = 0; const n = p.length / 4;
+  for (; lo < 255 && (acc += hist[lo]) < n * 0.02; lo++); acc = 0;
+  for (; hi > 0 && (acc += hist[hi]) < n * 0.02; hi--);
+  const span = Math.max(1, hi - lo);
+  let sum = 0;
+  for (let i = 0; i < p.length; i += 4) { const g = Math.max(0, Math.min(255, (p[i] - lo) * 255 / span)); p[i] = g; sum += g; }
+  const flip = inv && sum / n < 120;
+  for (let i = 0; i < p.length; i += 4) { const g = flip ? 255 - p[i] : p[i]; p[i] = p[i + 1] = p[i + 2] = g; }
+  ctx.putImageData(d, 0, 0);
+  return cv;
+}
+const LV1 = new Uint16Array(122), LV2 = new Uint16Array(122);
+function lev(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length; if (!m || !n) return m || n;
+  if (n > 120) { a = a.slice(0, 120); b = b.slice(0, 120); return lev(a, b); }
+  let prev = LV1, cur = LV2;
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) { cur[0] = i; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); [prev, cur] = [cur, prev]; }
+  return prev[n];
+}
+const NOISE = new Set(['hp', 'basic', 'stage', 'stage1', 'stage2', 'evolves', 'from', 'pokemon', 'trainer', 'item', 'supporter', 'stadium', 'tool', 'energy', 'ability', 'weakness', 'resistance', 'retreat', 'illus', 'ex', 'v', 'gx']);
+// lines: [{t, w}] -> Map(nameKey -> score 0..1)
+function nameScores(lines) {
+  const out = new Map();
+  lines.forEach(({t, w}) => {
+    const evo = /evolves|from|entwickelt/i.test(t);
+    t = t.replace(/(\w)\s*[€£8]\s*[xX]\b/g, '$1 ex').replace(/@/g, 'c');
+    const words = kk(t).split(' ').filter(x => x && !/^\d+$/.test(x));
+    // name line often comes glued together ("JUmbreonVaaxe") – slide every name over the letters
+    if (w >= 0.9 && !evo) {
+      const flat = norm(t).replace(/[^a-z]/g, '').slice(0, 40);
+      for (const nm of cardIdx.names) {
+        const c = nm.c; if (c.length < 4 || /\d/.test(c)) continue;
+        let bs = 0;
+        for (let L = c.length - 1; L <= c.length + 1; L++) for (let i = 0; i + L <= flat.length; i++) { const v = 1 - lev(flat.substr(i, L), c) / Math.max(L, c.length); if (v > bs) bs = v; }
+        if (bs >= 0.8) { const v = bs * w * 0.97 + 0.01 * nm.w; if (v > (out.get(nm.k) || 0)) out.set(nm.k, v); }
+      }
+    }
+    for (let k = 1; k <= 4; k++) for (let i = 0; i + k <= words.length; i++) {
+      const ph = words.slice(i, i + k).join(' ');
+      if (ph.replace(/ /g, '').length < 3 || (k === 1 && NOISE.has(ph))) continue;
+      for (const nm of cardIdx.names) {
+        if (nm.w !== k || Math.abs(nm.k.length - ph.length) > Math.max(2, ph.length * 0.3)) continue;
+        const s = 1 - lev(ph, nm.k) / Math.max(ph.length, nm.k.length);
+        if (s < 0.72) continue;
+        const v = s * w * (evo ? 0.45 : 1) + (k > 1 ? 0.02 * k : 0);
+        if (v > (out.get(nm.k) || 0)) out.set(nm.k, v);
+      }
+    }
+  });
+  // "Charizard" read -> also Charizard ex / V / VMAX / GX…, their logos are rarely readable
+  [...out.entries()].forEach(([k, v]) => { if (v < 0.75) return; cardIdx.names.forEach(nm => { if (nm.k.length > k.length && nm.k.startsWith(k + ' ') && /^(ex|v|vmax|vstar|gx|ex δ|lv x|break|prime|legend|star|δ|v union|tag team gx|mega ex|m ex)$/.test(nm.k.slice(k.length + 1)) && (out.get(nm.k) || 0) < v * 0.98) out.set(nm.k, v * 0.98); }); });
+  return out;
+}
+const DIG = {O:'0', D:'0', Q:'0', I:'1', L:'1', T:'1', Z:'2', S:'5', B:'8', G:'6', A:'4'};
+const PREF = ['SWSH', 'SV', 'TG', 'GG', 'RC', 'SH', 'H'];
+function fixNum(tok) {
+  tok = tok.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const p = PREF.find(x => tok.startsWith(x) && /\d/.test(tok.slice(x.length, x.length + 1)));
+  const body = (p ? tok.slice(p.length) : tok).replace(/[A-Z]/g, c => DIG[c] || '');
+  if (!/^\d{1,3}$/.test(body)) return null;
+  return (p || '') + String(Number(body));
+}
+function parseNums(text) {
+  const out = [], t = text.replace(/[|\\]/g, '/').replace(/\s*\/[\s,.'`]*/g, '/').replace(/[,.'`]+\//g, '/');
+  const re = /([A-Za-z0-9]{1,6})\/([A-Za-z0-9]{1,6})/g; let m;
+  while ((m = re.exec(t))) {
+    const a = fixNum(m[1].slice(-5)), b = fixNum(m[2].slice(0, 5));
+    if (a && b && Number(b.replace(/^[A-Z]+/, '')) >= 5) out.push({num:a, total:b.replace(/^[A-Z]+/, '')});
+  }
+  return out;
+}
+function rankCards(names, nums) {
+  const R = setRank(), sc = new Map();
+  const bump = (c, v) => sc.set(c, (sc.get(c) || 0) + v), numHit = new Set();
+  const topNames = [...names.entries()].sort((a, b) => b[1] - a[1]).filter((x, i, a) => i < 5 || x[1] >= a[0][1] * 0.95).slice(0, 14);
+  topNames.forEach(([k, s]) => (cardIdx.byK.get(k) || []).forEach(c => bump(c, s * 3)));
+  const seen = new Set();
+  nums.forEach(({num, total}) => {
+    const key = num + '/' + total; if (seen.has(key)) return; seen.add(key);
+    cardIdx.cards.forEach(c => {
+      if (c.num !== num) return;
+      const off = officialOf(c.sid), tot = off != null && String(off) === total;
+      if (sc.has(c)) { bump(c, tot ? 3 : 1.2); numHit.add(c); }
+      else if (tot) { bump(c, 2.2); numHit.add(c); }
+    });
+  });
+  return [...sc.entries()].map(([c, s]) => ({c, s, n:numHit.has(c)})).sort((a, b) => b.s - a.s || (R[a.c.sid] ?? 999) - (R[b.c.sid] ?? 999));
+}
+// find the card in a free photo: pixels that differ from the background around the edges
+function findCard(cv) {
+  const k = 360 / Math.max(cv.width, cv.height), w = Math.round(cv.width * k), h = Math.round(cv.height * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', {willReadFrequently:true}); x.drawImage(cv, 0, 0, w, h);
+  const p = x.getImageData(0, 0, w, h).data, px = (i, j) => (j * w + i) * 4;
+  const b = Math.max(2, Math.round(Math.min(w, h) * 0.03)), samp = [];
+  for (let t = 0; t < 40; t++) {
+    const f = t / 40, pts = [[f * (w - 1), b / 2], [f * (w - 1), h - 1 - b / 2], [b / 2, f * (h - 1)], [w - 1 - b / 2, f * (h - 1)]];
+    pts.forEach(([i, j]) => { const q = px(i | 0, j | 0); samp.push([p[q], p[q + 1], p[q + 2]]); });
+  }
+  const dist = (q, s) => Math.hypot(p[q] - s[0], p[q + 1] - s[1], p[q + 2] - s[2]);
+  const fg = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = px(i, j); let m = 1e9; for (const s of samp) { const d = dist(q, s); if (d < m) { m = d; if (m < 34) break; } } fg[j * w + i] = m >= 34 ? 1 : 0; }
+  // longest stretch of rows/columns that are mostly card, small gaps allowed (silver borders look like the table)
+  const run = (cnt, n) => { const mx = Math.max(...cnt), th = mx * 0.3, gap = Math.round(n * 0.04); let best = [0, -1], st = -1, last = -1; for (let i = 0; i <= n; i++) { if (i < n && cnt[i] >= th) { if (st < 0) st = i; last = i; } else if (st >= 0 && (i === n || i - last > gap)) { if (last + 1 - st > best[1] - best[0]) best = [st, last + 1]; st = -1; } } return best; };
+  const rows = new Array(h).fill(0), cols = new Array(w).fill(0);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (fg[j * w + i]) { rows[j]++; cols[i]++; }
+  let [y0, y1] = run(rows, h), [x0, x1] = run(cols, w);
+  let bw = x1 - x0, bh = y1 - y0; const ar = bh / bw;
+  if (bw < w * 0.25 || bh < h * 0.25 || ar < 1.15 || ar > 1.65 || (bw > w * 0.97 && bh > h * 0.97)) return null;
+  // borders that blended in got trimmed – grow back to a card's 63:88 shape
+  if (ar < 1.397) { const nh = bw * 1.397, d = (nh - bh) / 2; y0 = Math.max(0, y0 - d); y1 = Math.min(h, y1 + d); }
+  else { const nw = bh / 1.397, d = (nw - bw) / 2; x0 = Math.max(0, x0 - d); x1 = Math.min(w, x1 + d); }
+  bw = x1 - x0; bh = y1 - y0;
+  const out = document.createElement('canvas'), sx = x0 / k, sy = y0 / k, sw = bw / k, sh = bh / k;
+  out.width = Math.round(sw); out.height = Math.round(sh);
+  out.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, out.width, out.height);
+  return out;
+}
+// tiny colour thumbnail of the artwork, normalised – compares a photo with database pictures
+function artDesc(src) {
+  const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
+  const a = document.createElement('canvas'); a.width = 48; a.height = 36;
+  const ax = a.getContext('2d', {willReadFrequently:true}); ax.imageSmoothingQuality = 'high';
+  ax.drawImage(src, W * 0.08, H * 0.1, W * 0.84, H * 0.45, 0, 0, 48, 36);
+  const s = document.createElement('canvas'); s.width = 16; s.height = 12;
+  const sx = s.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'high'; sx.drawImage(a, 0, 0, 16, 12);
+  const d = sx.getImageData(0, 0, 16, 12).data, v = new Float32Array(16 * 12 * 3);
+  for (let i = 0, j = 0; i < d.length; i += 4) { v[j++] = d[i]; v[j++] = d[i + 1]; v[j++] = d[i + 2]; }
+  let m = 0; v.forEach(x => m += x); m /= v.length; let sd = 0; v.forEach(x => sd += (x - m) ** 2); sd = Math.sqrt(sd / v.length) || 1;
+  for (let i = 0; i < v.length; i++) v[i] = (v[i] - m) / sd;
+  return v;
+}
+const corr = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s / a.length; };
+const descCache = new Map();
+function imgDesc(c) {
+  if (descCache.has(c.id)) return descCache.get(c.id);
+  const url = imgSrc(imgOf(fromIdx(c)));
+  const pr = !url || /pokemontcg\.io/.test(url) ? Promise.resolve(null) : new Promise(res => {
+    const im = new Image(); im.crossOrigin = 'anonymous'; const to = setTimeout(() => res(null), 8000);
+    im.onload = () => { clearTimeout(to); try { res(artDesc(im)); } catch { res(null); } };
+    im.onerror = () => { clearTimeout(to); res(null); };
+    im.src = url;
+  });
+  descCache.set(c.id, pr); return pr;
+}
+async function scanCanvas(cv, cropped) {
+  if (scanBusy) return; scanBusy = true;
+  const card = cropped ? (findCard(cv) || cv) : findCard(cv), src = card || cv;
+  const thumb = src.toDataURL('image/jpeg', 0.7);
+  const stage = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><span class="spin"></span><b>${t}</b><div class="pbar"><i id="ocrP"></i></div></div></div>`; };
+  stage('Připravuji čtení karty…');
+  ocrLog = m => { const b = $('ocrP'); if (b && m && typeof m.progress === 'number') b.style.width = Math.round(m.progress * 100) + '%'; if (m && /loading|initializ/i.test(m.status || '') && $('scanOut')) { const s = $('scanOut').querySelector('b'); if (s && m.progress < 1) s.textContent = 'Stahuji rozpoznávání textu (jen poprvé, ~4 MB)…'; } };
+  try {
+    const [w] = await Promise.all([loadOCR(), loadIndex()]);
+    stage('Čtu jméno a číslo karty…');
+    const lines = [], texts = [];
+    const read = async (c, psm, wt) => {
+      await w.setParameters({tessedit_pageseg_mode:String(psm)});
+      const {data} = await w.recognize(c);
+      texts.push(data.text || '');
+      (data.text || '').split('\n').map(s => s.trim()).filter(s => s.length > 2).forEach((t, i) => lines.push({t, w:wt(i)}));
+    };
+    if (card) {
+      await read(region(card, 0.02, 0.015, 0.8, 0.13, 900), 6, () => 1);
+      // collector number: bottom corners, big, light-on-dark flipped, only number characters
+      await w.setParameters({tessedit_char_whitelist:'0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZ'});
+      for (const [x0, y0] of [[0, 0.895], [0.5, 0.895], [0, 0.875]]) {
+        await read(region(card, x0, y0, 0.5, 0.1, 1300, true), 6, () => 0.3);
+        if (parseNums(texts.join('\n')).length) break;
+      }
+      await w.setParameters({tessedit_char_whitelist:''});
+      if (!parseNums(texts.join('\n')).length) await read(region(card, 0, 0.86, 1, 0.14, 1500), 11, () => 0.6);
+    }
+    let names = nameScores(lines), nums = parseNums(texts.join('\n'));
+    let best = rankCards(names, nums);
+    if (!card || !best.length || best[0].s < 2.6) {
+      stage('Čtu celou kartu…');
+      const k = Math.min(1, 1600 / Math.max(src.width, src.height));
+      await read(region(src, 0, 0, 1, 1, src.width * k), 11, i => Math.max(0.55, 0.95 - i * 0.03));
+      names = nameScores(lines); nums = parseNums(texts.join('\n'));
+      best = rankCards(names, nums);
+    }
+    // the picture decides between versions with the same name (30 Charizards…)
+    if (card && best.length > 1) {
+      stage('Porovnávám obrázek s databází…');
+      const me = artDesc(card), pool = [], inP = new Set(), per = {};
+      const addP = x => { if (pool.length < 110 && !inP.has(x)) { inP.add(x); pool.push(x); } };
+      best.filter(x => x.n).forEach(addP);
+      const g0 = best[0].c.k;
+      best.forEach(x => { per[x.c.k] = (per[x.c.k] || 0) + 1; if (per[x.c.k] <= (x.c.k === g0 ? 45 : 18)) addP(x); });
+      const ds = await Promise.all(pool.map(x => imgDesc(x.c)));
+      pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : null; x.s += x.v != null ? Math.max(0, x.v - 0.3) * 6 : 0; });
+      best = pool.sort((a, b) => b.s - a.s).concat(best.filter(x => !inP.has(x)));
+    }
+    if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2)])};
+    scanResult(thumb, best, names, nums);
+  } catch (e) {
+    const o = $('scanOut'); if (o) o.innerHTML = `<div class="err">${navigator.onLine === false ? 'Poprvé je potřeba internet – stáhne se databáze karet a rozpoznávání textu.' : 'Kartu se nepodařilo přečíst. Zkus to znovu.'}</div>`;
+  } finally { scanBusy = false; ocrLog = null; }
+}
+let scanCands = [];
+function scanResult(thumb, best, names, nums) {
+  const o = $('scanOut'); if (!o) return;
+  const top = best[0], sure = top && top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2), nameK = [...names.entries()].sort((a, b) => b[1] - a[1])[0];
+  const read = [nameK ? (cardIdx.byK.get(nameK[0]) || [{name:nameK[0]}])[0].name : null, nums[0] ? `${nums[0].num}/${nums[0].total}` : null].filter(Boolean).join(' · ');
+  scanCands = best.slice(0, 12).map(x => x.c);
+  if (!top) {
+    o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><b>Kartu jsem nepoznal</b><p class="mute" style="margin:4px 0 0;font-size:14px">${read ? `Přečetl jsem jen „${esc(read)}“. ` : ''}Zkus víc světla a kartu rovně přes celý rámeček – nebo ji najdi podle jména.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-addopen>Najít podle jména</button></div></div>`;
+    return;
+  }
+  const tile = (c, i) => cardTile(fromIdx(c), {lang:scanLang, act:'sadd', info:true, picked:ownedQty(c.id, scanLang), setLabel:setNm(c.sid), loading:!cardCache[c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
+  o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(top.c.name)}</b><span class="mute" style="font-size:13px">${esc(setNm(top.c.sid))} · #${esc(top.c.localId)}${read ? ` · přečteno „${esc(read)}“` : ''}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? 'Našel jsem ji – klepni pro přidání.' : best.length > 1 ? 'Klepni na tu správnou verzi.' : 'Je to ona? Klepni pro přidání.'}</span></div></div>
+    <div class="cgrid">${scanCands.map(tile).join('')}</div>
+    <p class="note">Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(nameK ? (cardIdx.byK.get(nameK[0]) || [{name:''}])[0].name : '')}">Hledat podle jména</button></p>`;
+  scanCands.slice(0, 12).filter(c => !cardCache[c.id]).forEach(c => cardInfo(c.id).then(() => { if (!$('scanOut') || !scanCands.includes(c)) return; clearTimeout(addT); addT = setTimeout(() => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanCands.map(tile).join(''); }, 300); }).catch(() => {}));
+}
+
+// ---------------- STATS ----------------
+function renderStats() {
+  const T = totals();
+  if (!openings.length) { $('v-statistiky').innerHTML = `<div class="hhead"><h1>Statistiky</h1></div><div class="emptyb"><h3>Zatím nic k měření</h3><p>Po prvních openingách tu uvidíš vývoj bilance, utrácení po měsících a nejvýnosnější sady.</p><a class="btn fire" href="#novy">Zapsat opening</a></div>`; return; }
+  const bySet = {}, byProd = {}, byMonth = {};
+  T.ev.forEach(({o, e}) => {
+    const s = bySet[o.setName] = bySet[o.setName] || {spent:0, val:0, n:0}; s.spent += e.price; s.val += e.value; s.n++;
+    const p = byProd[o.product] = byProd[o.product] || {sc:0, n:0, val:0, spent:0}; p.sc += e.score; p.n++; p.val += e.value; p.spent += e.price;
+    const m = (o.date || '').slice(0, 7); if (m) byMonth[m] = (byMonth[m] || 0) + e.price;
+  });
+  const sets_ = Object.entries(bySet).map(([n, s]) => ({n, roi:s.val / Math.max(1, s.spent), bal:s.val - s.spent, cnt:s.n})).sort((a, b) => b.roi - a.roi);
+  const maxRoi = Math.max(1.2, ...sets_.map(s => s.roi));
+  const months = [];
+  const now = new Date();
+  for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
+  const maxM = Math.max(1, ...months.map(m => byMonth[m] || 0));
+  const sorted = T.ev.slice().sort((a, b) => b.e.score - a.e.score);
+  const prods = Object.entries(byProd).map(([k, p]) => ({n:prodOf(k).n, avg:p.sc / p.n, cnt:p.n})).sort((a, b) => b.avg - a.avg);
+  $('v-statistiky').innerHTML = `<div class="hhead"><h1>Statistiky</h1></div>
+    <div class="kpis" style="margin:0 0 16px">
+      <div class="kpi"><span>Bilance</span><b class="${T.bal >= 0 ? 'pos' : 'neg'}">${cnt(T.bal, 'kcs')}</b></div>
+      <div class="kpi"><span>Návratnost</span><b>${Math.round(T.val / Math.max(1, T.spent) * 100)} %</b></div>
+      <div class="kpi"><span>Za balíček</span><b>${kc(T.spent / Math.max(1, T.packs))}</b></div>
+      <div class="kpi"><span>Hodnota / balíček</span><b>${kc(T.val / Math.max(1, T.packs))}</b></div>
+    </div>
+    <div class="panel"><h3>Vývoj bilance</h3><svg class="chart" id="balChart" role="img" aria-label="Vývoj kumulativní bilance"></svg></div>
+    <div class="g2" style="margin-top:16px">
+      <div class="panel"><h3>Utraceno po měsících</h3><div class="mbars">${months.map(m => `<div title="${kc(byMonth[m] || 0)}"><i style="height:${Math.max(2, (byMonth[m] || 0) / maxM * 100)}%;${byMonth[m] ? '' : 'background:var(--s3)'}"></i>${Number(m.slice(5))}.</div>`).join('')}</div></div>
+      <div class="panel"><h3>Návratnost podle sady</h3><div class="bars">${sets_.slice(0, 8).map(s => `<div class="bar"><span title="${esc(s.n)}">${esc(s.n)}</span><div class="tr"><i class="${s.roi < 1 ? 'neg' : ''}" style="width:${Math.min(100, s.roi / maxRoi * 100)}%"></i></div><b class="${s.bal >= 0 ? 'pos' : 'neg'}">${Math.round(s.roi * 100)} %</b></div>`).join('')}</div></div>
+      <div class="panel"><h3>Průměrné skóre podle produktu</h3><div class="bars">${prods.map(p => `<div class="bar"><span>${esc(p.n)}</span><div class="tr"><i style="width:${p.avg * 10}%"></i></div><b>${dec(p.avg)}</b></div>`).join('')}</div></div>
+      <div class="panel"><h3>Nejlepší a nejhorší</h3><div style="display:grid;gap:12px">${openingCard(sorted[0].o, sorted[0].e)}${sorted.length > 1 ? openingCard(sorted[sorted.length - 1].o, sorted[sorted.length - 1].e) : ''}</div></div>
+    </div>`;
+  animateIn($('v-statistiky'));
+  drawChart(T.ev);
+}
+let chartRO = null;
+function drawChart(ev) {
+  const svg = $('balChart'); if (!svg) return;
+  const pts = ev.slice().sort((a, b) => (a.o.date || '').localeCompare(b.o.date || '') || (a.o.createdAt || 0) - (b.o.createdAt || 0));
+  let acc = 0; const data = [{v:0, d:''}].concat(pts.map(x => ({v:acc += x.e.profit, d:x.o.date, n:x.o.setName})));
+  const draw = () => {
+    const W = svg.clientWidth || 600, H = svg.clientHeight || 240, pad = {l:8, r:8, t:20, b:24};
+    const min = Math.min(0, ...data.map(d => d.v)), max = Math.max(0, ...data.map(d => d.v)), span = max - min || 1;
+    const x = i => pad.l + (data.length < 2 ? 0 : i / (data.length - 1)) * (W - pad.l - pad.r);
+    const y = v => pad.t + (1 - (v - min) / span) * (H - pad.t - pad.b);
+    const line = data.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(d.v).toFixed(1)}`).join('');
+    const area = `${line}L${x(data.length - 1).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(0).toFixed(1)}Z`;
+    const last = data[data.length - 1];
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = `<defs><linearGradient id="cl" x1="0" x2="1"><stop offset="0" stop-color="#ff2d55"/><stop offset=".5" stop-color="#ff7a1a"/><stop offset="1" stop-color="#ffc400"/></linearGradient><linearGradient id="ca" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ff7a1a" stop-opacity=".35"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></linearGradient></defs>
+      <line x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}" stroke="rgb(255 255 255/.15)" stroke-dasharray="4 5"/>
+      <text x="${W - pad.r}" y="${y(0) - 6}" fill="#a19bad" font-size="11" text-anchor="end">0 Kč</text>
+      <path d="${area}" fill="url(#ca)"/><path d="${line}" fill="none" stroke="url(#cl)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+      ${data.map((d, i) => i ? `<circle cx="${x(i)}" cy="${y(d.v)}" r="4" fill="#0b0a10" stroke="#ff7a1a" stroke-width="2"><title>${esc(fmtDate(d.d))} · ${esc(d.n)} · ${kcs(d.v)}</title></circle>` : '').join('')}
+      <text x="${x(data.length - 1) - 6}" y="${Math.max(14, y(last.v) - 10)}" fill="#f6f4f8" font-size="13" font-weight="700" text-anchor="end">${esc(kcs(last.v))}</text>`;
+  };
+  if (chartRO) chartRO.disconnect();
+  chartRO = new ResizeObserver(draw); chartRO.observe(svg);
+}
+
+// ---------------- settings ----------------
+function openSettings() {
+  sheet(`<div class="shd"><span class="grab"></span><h3>Nastavení</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd settings">
+    <h3 style="font-size:16px">Záloha historie</h3><p class="mute" style="font-size:14px;margin:6px 0 10px">Historie je uložená v tomto zařízení (${openings.length} ${plural(openings.length, 'opening', 'openingy', 'openingů')}). Zálohou ji přeneseš do jiného telefonu nebo prohlížeče.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm fire" id="exportBtn">Zálohovat</button><label class="btn sm" for="importF" style="cursor:pointer">Obnovit ze zálohy</label><input type="file" id="importF" accept="application/json,.json" hidden></div>
+    <h3 style="font-size:16px;margin-top:22px">Koeficient ceny podle jazyka</h3><p class="mute" style="font-size:14px;margin:6px 0 0">Cena anglické karty × koeficient. Uprav podle toho, co vidíš na Cardmarketu.</p>
+    <div class="frow">${LANGS.filter(l => l.k !== 'en').map(l => `<div class="field"><label for="co_${l.k}">${l.n}</label><input type="number" step="0.05" min="0" id="co_${l.k}" value="${coef(l.k)}"></div>`).join('')}</div>
+    <h3 style="font-size:16px;margin-top:22px">Výpočty</h3>
+    <div class="frow">
+      <div class="field money"><label for="sBulk">Bulk za balíček</label><input type="number" id="sBulk" min="0" step="1" value="${settings.bulk}"></div>
+      <div class="field"><label for="sGrade">Cena gradingu za kartu (EUR)</label><input type="number" id="sGrade" min="0" step="1" value="${settings.gradeCost}"></div>
+      <div class="field"><label for="sRate">Kurz Kč/EUR (prázdné = ECB ${dec(rateInfo.rate, 3)})</label><input type="number" id="sRate" min="0" step="0.01" value="${settings.rateManual || ''}"></div>
+    </div>
+   </div>
+   <div class="sft"><button type="button" class="btn sm ghost" id="sReset">Výchozí</button><span class="sp"></span><button type="button" class="btn sm fire" id="sSave">Uložit</button></div>`);
+}
+async function exportData() {
+  const json = JSON.stringify({app:'denik-openingu', v:3, exported:new Date().toISOString(), openings, owned, settings}, null, 2);
+  const name = `openingy-${todayStr()}.json`;
+  try {
+    const file = new File([json], name, {type:'application/json'});
+    if (navigator.canShare && navigator.canShare({files:[file]}) && /iphone|ipad|android/i.test(navigator.userAgent)) { await navigator.share({files:[file], title:'Záloha openingů'}); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = Object.assign(document.createElement('a'), {href:URL.createObjectURL(new Blob([json], {type:'application/json'})), download:name});
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  toast('Záloha stažena.');
+}
+
+// ---------------- sheet, toast, confetti, tilt ----------------
+function sheet(html) { const d = $('dlg'); d.innerHTML = html; if (!d.open) d.showModal(); }
+function closeSheet() { const d = $('dlg'); if (d.open) d.close(); }
+function toast(t, undo) {
+  $('toastT').textContent = t; undoFn = undo || null; $('toastU').hidden = !undo;
+  const el = $('toast'); el.hidden = true; void el.offsetWidth; el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, undo ? 6000 : 3000);
+}
+function confetti() {
+  if (RM.matches) return;
+  const cv = $('confetti'), ctx = cv.getContext('2d'), dpr = devicePixelRatio || 1;
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; ctx.scale(dpr, dpr);
+  const cols = ['#ff2d55', '#ff7a1a', '#ffc400', '#33e0ff', '#6bff95', '#ff6bcb', '#ffffff'];
+  const P = Array.from({length:160}, () => ({x:innerWidth / 2 + (Math.random() - .5) * 120, y:innerHeight * .45, vx:(Math.random() - .5) * 16, vy:-Math.random() * 16 - 6, s:Math.random() * 7 + 4, r:Math.random() * 6, vr:(Math.random() - .5) * .4, c:cols[Math.random() * cols.length | 0]}));
+  const t0 = performance.now();
+  const f = now => {
+    const t = now - t0; ctx.clearRect(0, 0, innerWidth, innerHeight);
+    P.forEach(p => { p.vy += .45; p.vx *= .99; p.x += p.vx; p.y += p.vy; p.r += p.vr; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.globalAlpha = Math.max(0, 1 - t / 2400); ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore(); });
+    if (t < 2400) requestAnimationFrame(f); else ctx.clearRect(0, 0, innerWidth, innerHeight);
+  };
+  requestAnimationFrame(f);
+}
+if (matchMedia('(hover:hover) and (pointer:fine)').matches && !RM.matches) {
+  document.addEventListener('pointermove', e => {
+    const ct = e.target.closest && e.target.closest('[data-tilt]'); if (!ct) return;
+    const im = ct.querySelector('.cimg'); if (!im) return;
+    const r = im.getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+    im.style.setProperty('--rx', `${(px - .5) * 18}deg`); im.style.setProperty('--ry', `${(.5 - py) * 18}deg`);
+    im.style.setProperty('--px', `${px * 100}%`); im.style.setProperty('--py', `${py * 100}%`);
+  }, {passive:true});
+  document.addEventListener('pointerout', e => {
+    const ct = e.target.closest && e.target.closest('[data-tilt]'); if (!ct || ct.contains(e.relatedTarget)) return;
+    const im = ct.querySelector('.cimg'); if (im) { im.style.setProperty('--rx', '0deg'); im.style.setProperty('--ry', '0deg'); }
+  });
+}
+document.addEventListener('error', e => {
+  const im = e.target; if (!(im instanceof HTMLImageElement)) return;
+  if (im.closest('.lg')) { const s = document.createElement('span'); s.className = 'tx'; s.textContent = im.alt || ''; im.replaceWith(s); }
+  else if (im.classList.contains('logo')) im.remove();
+  else { im.style.visibility = 'hidden'; if (im.dataset.cid && !im.dataset.fb) { im.dataset.fb = 1; fixImage(im.dataset.cid); } }
+}, true);
+
+// ---------------- events ----------------
+const findHit = key => { const [oid, hid] = String(key).split('|'); const o = openings.find(x => x.id === oid); return o && {o, h:(o.hits || []).find(h => h.id === hid)}; };
+document.addEventListener('click', ev => {
+  const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
+  const d = t.dataset;
+  if (d.lang) { draft.lang = d.lang; const p = prodDefaults(draft.product, draft.lang); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); goStep(1); }
+  else if (d.set) { const s = sets.find(x => x.id === d.set); if (!s) return; if (draft.setId !== s.id) { rarFilter = 'all'; hitQuery = ''; } Object.assign(draft, {setId:s.id, setName:s.name, setLogo:s.logo || ''}); hitScope = 'set'; saveDraft(); ensureSetCards(s.id); goStep(2); }
+  else if (d.quickset) { const s = (sets.find(x => x.id === d.quickset)) || (live.sets.find(x => x.id === d.quickset)); if (!s) return; Object.assign(draft, blankDraft(), {lang:draft.lang || 'en', setId:s.id, setName:s.name, setLogo:s.logo || '', step:2}); saveDraft(); ensureSetCards(s.id); location.hash = 'novy'; if (view === 'novy') renderWizard(); }
+  else if (d.era) { eraFilter = d.era; renderSetGrid(true); }
+  else if (d.step != null) goStep(+d.step);
+  else if (d.go != null) goStep(+d.go);
+  else if (d.prod) { draft.product = d.prod; const p = prodDefaults(d.prod, draft.lang); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); renderProdStep(); updLsc(); }
+  else if (d.scope) { hitScope = d.scope; if (hitScope === 'all') searchGlobal(hitQuery); renderHitsStep(); }
+  else if (d.rar) { rarFilter = d.rar; document.querySelectorAll('#rfil .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.rar === rarFilter)); renderGallery(); }
+  else if (d.card) addHit(d.card);
+  else if (d.cinfo && ($('addRes') || $('scanOut'))) { const back = $('addRes') ? 'oaddback' : 'saddback'; const c = (cardIdx && cardIdx.byId.get(d.cinfo)) || {id:d.cinfo}; stopCam(); openCard(fromIdx(c), $('addRes') ? ownLang : scanLang, {back}); }
+  else if (d.oaddback !== undefined) { if (d.oaddback) addOwned(d.oaddback, ownLang, 'manual'); openAddSheet(); if (d.oaddback) { const x = owned.find(o => o.uid === lastAdd); if (x) addMsg(x); } }
+  else if (d.saddback !== undefined) { if (d.saddback) addOwned(d.saddback, scanLang, 'scan'); openScanner(); if (d.saddback) { const x = owned.find(o => o.uid === lastAdd); if (x) addMsg(x); } }
+  else if (d.cinfo) { const src = (globalRes || []).find(c => c.id === d.cinfo) || ((setCards[draft.setId] || {}).cards || []).find(c => c.id === d.cinfo) || {id:d.cinfo}; openCard(hitFromBrief(src, (setCards[draft.setId] || {rar:{}}).rar[d.cinfo]), draft.lang, {add:true}); }
+  else if (d.addclose) { addHit(d.addclose); closeSheet(); }
+  else if (d.pedit != null) { const h = draft.hits[+d.pedit]; if (h) openCard(h, draft.lang, {edit:+d.pedit}); }
+  else if (d.hitd) { const h = draft.hits.find(x => x.id === d.hitd); if (h) openCard(h, draft.lang); }
+  else if (d.pinc != null) { const h = draft.hits[+d.pinc]; h.qty++; saveDraft(); $('pq').textContent = h.qty; renderPicked(); renderGallery(); renderFoot(); updLsc(); }
+  else if (d.pdec != null) { const h = draft.hits[+d.pdec]; if (h.qty > 1) { h.qty--; $('pq').textContent = h.qty; } saveDraft(); renderPicked(); renderGallery(); renderFoot(); updLsc(); }
+  else if (d.prm != null) { const i = +d.prm, [h] = draft.hits.splice(i, 1); saveDraft(); closeSheet(); renderPicked(); renderGallery(); renderFoot(); updLsc(); toast(`Odebráno: ${h.name}`, () => { draft.hits.splice(i, 0, h); saveDraft(); if (draft.step === 3) renderHitsStep(); renderFoot(); updLsc(); }); }
+  else if (t.id === 'saveBtn') saveOpening();
+  else if (d.open) openDetail(d.open);
+  else if (d.ohit || d.pull) { const x = findHit(d.ohit || d.pull); if (x && x.h) openCard(x.h, x.o.lang); }
+  else if (d.close !== undefined) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } }
+  else if (d.edit) editOpening(d.edit);
+  else if (d.del) deleteOpening(d.del);
+  else if (d.refresh) { const o = openings.find(x => x.id === d.refresh); refreshPrices([o]).then(() => openDetail(o.id)); }
+  else if (d.csort) { colSort = d.csort; renderCollection(); }
+  else if (d.csrc) { colSrc = d.csrc; renderCollection(); }
+  else if (d.addopen !== undefined) openAddSheet(d.addopen || null);
+  else if (d.scan !== undefined) openScanner();
+  else if (d.oadd) { addMsg(addOwned(d.oadd, ownLang, 'manual')); renderAddRes(); }
+  else if (d.sadd) { addMsg(addOwned(d.sadd, scanLang, 'scan')); const o = $('scanOut'); if (o) o.innerHTML = ''; const b = document.querySelector('#dlg .sbd'); if (b) b.scrollTo({top:0, behavior:'smooth'}); }
+  else if (d.oundo) { undoAdd(d.oundo); const m = $('addMsg') || $('scanMsg'); if (m) m.hidden = true; renderAddRes(); }
+  else if (d.own) { const x = owned.find(o => o.uid === d.own); if (x) openCard(x, x.lang, {own:x.uid}); }
+  else if (d.oinc) { const x = owned.find(o => o.uid === d.oinc); if (x) { x.qty++; persistOwned(); $('oq').textContent = x.qty; } }
+  else if (d.odec) { const x = owned.find(o => o.uid === d.odec); if (x && x.qty > 1) { x.qty--; persistOwned(); $('oq').textContent = x.qty; } }
+  else if (d.orm) { const i = owned.findIndex(o => o.uid === d.orm); if (i < 0) return; const [x] = owned.splice(i, 1); persistOwned(); closeSheet(); renderCollection(); toast(`Odebráno ze sbírky: ${x.name}`, () => { owned.splice(i, 0, x); persistOwned(); renderCollection(); }); }
+  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) scanCanvas(grabFrame(), true); }
+  else if (d.dot != null) slideTo($('slides'), +d.dot);
+  else if (t.id === 'setBtn') openSettings();
+  else if (t.id === 'exportBtn') exportData();
+  else if (t.id === 'installBtn' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; render(); }); }
+  else if (t.id === 'sSave') {
+    LANGS.forEach(l => { const i = $('co_' + l.k); if (i) { const v = parseFloat(i.value); if (!isNaN(v)) settings.coef[l.k] = v; } });
+    settings.bulk = Math.max(0, parseFloat($('sBulk').value) || 0);
+    settings.gradeCost = Math.max(0, parseFloat($('sGrade').value) || 0);
+    const r = parseFloat($('sRate').value); settings.rateManual = r > 0 ? r : null;
+    save(LS.set, settings); closeSheet(); render(); toast('Nastavení uloženo.');
+  }
+  else if (t.id === 'sReset') { settings = Object.assign({}, DEF_SETTINGS, {coef:{}}); save(LS.set, settings); openSettings(); render(); }
+  else if (t.id === 'toastU') { if (undoFn) undoFn(); undoFn = null; $('toast').hidden = true; }
+});
+$('dlg').addEventListener('click', e => { if (e.target === $('dlg')) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } } });
+$('dlg').addEventListener('close', () => { stopCam(); if (view === 'sbirka') renderCollection(); });
+$('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
+document.addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.id === 'setQ') { setQuery = t.value; renderSetGrid(false); }
+  else if (t.id === 'hitQ') { hitQuery = t.value; if (hitScope === 'all') searchGlobal(hitQuery); else { const rf = $('rfil'); if (rf) rf.style.display = hitQuery ? 'none' : ''; renderGallery(); } }
+  else if (t.id === 'histQ') { histQuery = t.value; const keep = t.selectionStart; renderHistory(); const n = $('histQ'); n.focus(); n.setSelectionRange(keep, keep); }
+  else if (t.id === 'fPrice') { draft.price = t.value === '' ? '' : Number(t.value); draft.priceTouched = true; saveDraft(); updLsc(); }
+  else if (t.id === 'fPacks') { draft.packs = t.value === '' ? '' : Number(t.value); saveDraft(); updLsc(); }
+  else if (t.id === 'fDate') { draft.date = t.value; saveDraft(); }
+  else if (t.id === 'fPlace') { draft.place = t.value; saveDraft(); }
+  else if (t.id === 'fExtra') { draft.extra = t.value === '' ? 0 : Number(t.value); saveDraft(); renderFoot(); updLsc(); }
+  else if (t.id === 'addQ') { addQ = t.value; renderAddRes(); }
+  else if (t.dataset.oovr != null) { const x = owned.find(o => o.uid === t.dataset.oovr); if (x) { x.override = t.value === '' ? null : Number(t.value); persistOwned(); } }
+  else if (t.dataset.ovr != null) { const h = draft.hits[+t.dataset.ovr]; if (h) { h.override = t.value === '' ? null : Number(t.value); saveDraft(); updLsc(); } }
+});
+document.addEventListener('change', async ev => {
+  const t = ev.target;
+  if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
+  else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
+  else if (t.id === 'addLang' || t.id === 'scanLang') { if (t.id === 'addLang') ownLang = t.value; else scanLang = t.value; settings.ownLang = t.value; save(LS.set, settings); renderAddRes(); }
+  else if (t.dataset.olang) { const x = owned.find(o => o.uid === t.dataset.olang); if (x) { x.lang = t.value; persistOwned(); openCard(x, x.lang, {own:x.uid}); } }
+  else if (t.id === 'scanF') { const f = t.files[0]; t.value = ''; if (!f) return; try { const cv = await fileCanvas(f); scanCanvas(cv, false); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
+  else if (t.id === 'importF') {
+    const f = t.files[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text()); const list = Array.isArray(d) ? d : d.openings;
+      if (!Array.isArray(list)) throw 0;
+      let no = 0;
+      if (Array.isArray(d.owned)) { const us = new Set(owned.map(x => x.uid)); d.owned.forEach(x => { if (x && x.uid && x.id && !us.has(x.uid)) { owned.push(x); no++; } }); persistOwned(); }
+      const ids = new Set(openings.map(o => o.id)); let n = 0;
+      list.forEach(o => { if (o && o.id && o.setName && !ids.has(o.id)) { openings.push(Object.assign({hits:[]}, o)); n++; } });
+      if (d.settings && typeof d.settings === 'object') { settings = Object.assign({}, DEF_SETTINGS, settings, d.settings); save(LS.set, settings); }
+      persistOpenings(); closeSheet(); render(); toast(`Načteno ${n} ${plural(n, 'opening', 'openingy', 'openingů')}${no ? ` a ${no} ${plural(no, 'karta', 'karty', 'karet')} sbírky` : ''} ze zálohy.`);
+    } catch { toast('Soubor není platná záloha.'); }
+    t.value = '';
+  }
+});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (view === 'domu') renderHome(); });
+
+// ---------------- routing ----------------
+const VIEWS = ['domu', 'novy', 'historie', 'sbirka', 'statistiky'];
+function render() {
+  if (view === 'domu') renderHome();
+  else if (view === 'novy') renderWizard();
+  else if (view === 'historie') renderHistory();
+  else if (view === 'sbirka') renderCollection();
+  else if (view === 'statistiky') renderStats();
+}
+function route() {
+  const h = location.hash.slice(1);
+  const nv = VIEWS.includes(h) ? h : 'domu';
+  const changed = nv !== view; view = nv;
+  VIEWS.forEach(v => { const el = $('v-' + v); el.hidden = v !== view; });
+  document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  if (view !== 'domu') clearInterval(slideTimer);
+  if (view === 'novy' && draft.setId) ensureSetCards(draft.setId);
+  render();
+  if (changed) scrollTo(0, 0);
+  const el = $('v-' + view); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+}
+addEventListener('hashchange', route);
+
+// ---------------- boot ----------------
+view = '';
+route();
+loadSets(); loadRate();
+Promise.resolve(window.IMG_FALLBACK || {}).then(d => {
+  imgStatic = d || {};
+  Object.values(setCards).forEach(e => e.cards && e.cards.forEach(c => { const u = staticImg(c.id); if (u) c.image = u; }));
+  if (view === 'novy' && draft.step === 3) renderGallery(); else if (view !== 'novy') render();
+}).catch(() => {});
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
