@@ -1276,10 +1276,20 @@ async function addJa(jid, src, lang = 'ja') {
   return x;
 }
 // Japanese ranking: species from the read name, the number (Japanese numbering!) and the picture
-function rankJa(names, nums) {
+function rankJa(names, nums, raw = '') {
   const sc = new Map(), base = k => k.replace(/ (ex|v|vmax|vstar|gx|ex δ|lv x|break|prime|legend|star|δ|v union|tag team gx|mega ex|m ex)$/, '');
   const top = [...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30);
   top.forEach(([k, s]) => (jaIdx.bySp.get(base(k)) || []).forEach(c => { const v = (names.get(c.ek) || s * 0.85) * 3; if (v > (sc.get(c) || 0)) sc.set(c, v); }));
+  // the exact printed name beats longer ones ("アローラ ナッシー" is not "アローラ ナッシーex")
+  // (the suffix decides: name followed by "ex"/"V"/"GX"… only for those prints)
+  const rl = String(raw).normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[一－—―‐ｰ\-](?=[\u30a0-\u30ff]|$)|(?<=[\u30a0-\u30ff])[一－—―‐ｰ\-]/g, 'ー');
+  if (cjkNorm(rl).length >= 2) sc.forEach((v, c) => {
+    if (!c.core || c.core.length < 2) return;
+    const base = cjkNorm(c.n.replace(JA_SFX, '')), sx = (c.sfx0 || '').toLowerCase().replace(/\s+/g, '');
+    let i = rl.indexOf(base), hit = 0;
+    while (i >= 0) { const f = rl.slice(i + base.length, i + base.length + 6); hit = Math.max(hit, sx ? (f.startsWith(sx) ? 2 : 1) : (/^(vmax|vstar|v|gx|ex|break)/.test(f) ? 1 : 2)); i = rl.indexOf(base, i + 1); }
+    if (hit === 2) sc.set(c, v + 0.6 + 0.05 * Math.min(12, base.length)); else if (hit === 1) sc.set(c, v - 0.8);
+  });
   const numHit = new Set(), seen = new Set();
   nums.forEach(({num, total}) => {
     const key = num + '/' + total; if (seen.has(key)) return; seen.add(key);
@@ -1292,12 +1302,13 @@ function rankJa(names, nums) {
   });
   return [...sc.entries()].map(([c, s]) => ({c, s, n:numHit.has(c)})).sort((a, b) => b.s - a.s || b.c.ord - a.c.ord);
 }
-// visual index of all Japanese prints (8×6 colour fingerprint of the artwork, built by the GitHub Action)
-let jaVis = null, jaVisP = null;
-const loadJaVis = () => jaVis ? Promise.resolve(jaVis) : (jaVisP = jaVisP || getJSON('data/ja_vis.json').then(d => {
+// visual indexes (8×6 colour fingerprint of every card's artwork, built by the GitHub Action):
+// 'ja' = Japanese prints (also Korean/Chinese), 'en' = English ids (European prints share the artwork)
+const visIdx = {}, visP = {};
+const loadVis = k => visIdx[k] ? Promise.resolve(visIdx[k]) : (visP[k] = visP[k] || getJSON(`data/${k}_vis.json`).then(d => {
   const b = atob(d.v), v = new Int8Array(b.length); for (let i = 0; i < b.length; i++) v[i] = (b.charCodeAt(i) << 24) >> 24;
-  return jaVis = {ids:d.ids, v, n:d.n || 144};
-}).catch(e => { jaVisP = null; throw e; }));
+  return visIdx[k] = {ids:d.ids, v, n:d.n || 144};
+}).catch(e => { delete visP[k]; throw e; }));
 function desc8(v16) {
   const q = new Float32Array(144);
   for (let y = 0; y < 6; y++) for (let x = 0; x < 8; x++) for (let k = 0; k < 3; k++) {
@@ -1308,8 +1319,8 @@ function desc8(v16) {
   for (let i = 0; i < 144; i++) q[i] = (q[i] - m) / sd;
   return q;
 }
-function visTop(me16, k) {
-  const q = desc8(me16), {ids, v, n} = jaVis, out = [];
+function visTop(vis, me16, k) {
+  const q = desc8(me16), {ids, v, n} = vis, out = [];
   for (let i = 0; i < ids.length; i++) {
     let s = 0; const o = i * n; for (let j = 0; j < n; j++) s += q[j] * v[o + j];
     s /= n * 40;
@@ -1345,6 +1356,38 @@ function loadOCR(lang) {
     if (!window.Tesseract) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js'; s.onload = res; s.onerror = () => rej(new Error('ocr')); document.head.appendChild(s); });
     return Tesseract.createWorker(code.split('+'), 1, {logger:m => ocrLog && ocrLog(m)});
   })().catch(e => { ocrP = null; throw e; });
+}
+// PaddleOCR (PP-OCRv5 text-line recogniser, ONNX, runs on the phone): reads Japanese/Chinese and Korean far better
+// than Tesseract. No text detector needed – the card's name and number sit in known strips, we read several of them.
+const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const PADDLE = {ja:'cjk', zh:'cjk', ko:'ko'}, padP = {};
+const loadPaddle = lang => {
+  const k = PADDLE[lang]; if (!k) return Promise.reject(new Error('no model'));
+  return padP[k] = padP[k] || (async () => {
+    if (!window.ort) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = ORT + 'ort.wasm.min.js'; s.onload = res; s.onerror = () => rej(new Error('ort')); document.head.appendChild(s); });
+    ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1;
+    const [sess, txt] = await Promise.all([ort.InferenceSession.create(`ocr/${k}.onnx`, {executionProviders:['wasm']}), fetch(`ocr/${k}.txt`).then(r => r.text())]);
+    // the dictionary file starts with a placeholder line ("#") that is not a class; class 0 is the CTC blank
+    const dict = txt.split('\n').slice(1); if (dict[dict.length - 1] === '') dict.pop();
+    return {sess, dict};
+  })().catch(e => { delete padP[k]; throw e; });
+};
+async function padRead(P, src, x, y, w, h) {
+  const W = src.width, H = src.height, sw = W * w, sh = H * h, th = 48, tw = Math.min(1280, Math.max(48, Math.round(sw * th / sh / 8) * 8));
+  const c = document.createElement('canvas'); c.width = tw; c.height = th;
+  const g = c.getContext('2d', {willReadFrequently:true}); g.imageSmoothingQuality = 'high';
+  g.drawImage(src, W * x, H * y, sw, sh, 0, 0, tw, th);
+  const d = g.getImageData(0, 0, tw, th).data, n = tw * th, f = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) { f[i] = d[i * 4 + 2] / 127.5 - 1; f[n + i] = d[i * 4 + 1] / 127.5 - 1; f[2 * n + i] = d[i * 4] / 127.5 - 1; }
+  const out = await P.sess.run({[P.sess.inputNames[0]]:new ort.Tensor('float32', f, [1, 3, th, tw])});
+  const o = out[P.sess.outputNames[0]], [, T, C] = o.dims, a = o.data;
+  let t = '', last = 0, cs = 0, cn = 0;
+  for (let i = 0; i < T; i++) {
+    let mi = 0, mv = -1; for (let k = 0, b = i * C; k < C; k++) if (a[b + k] > mv) { mv = a[b + k]; mi = k; }
+    if (mi && mi !== last) { t += P.dict[mi - 1] ?? ''; cs += mv; cn++; }
+    last = mi;
+  }
+  return {t:t.trim(), c:cn ? cs / cn : 0};
 }
 // Pokémon names in other languages -> English card names (PokeAPI species names, data/names.json)
 const NAME_COLS = {de:1, fr:2, es:3, it:4, ja:5, ko:6, zh:[7, 8]};
@@ -1388,12 +1431,29 @@ function cjkScores(lines, lang, out) {
   });
   return out;
 }
-function stopCam() { if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
+// flashlight: the camera's torch (Chrome on Android, Safari on iOS 18+)
+let torchOn = false;
+async function toggleTorch() {
+  const t = camStream && camStream.getVideoTracks()[0], b = $('torchB'); if (!t) return;
+  const on = !torchOn;
+  try {
+    const caps = (t.getCapabilities && t.getCapabilities()) || {};
+    await t.applyConstraints({advanced:[{torch:on}]});
+    // "advanced" constraints are best-effort: make sure the torch really switched
+    const st = (t.getSettings && t.getSettings()) || {};
+    if (!('torch' in caps) && st.torch !== on) throw new Error('no torch');
+    torchOn = on; if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  } catch {
+    const m = $('scanMsg'); if (m) { m.hidden = false; m.innerHTML = '<span>Tenhle telefon nebo prohlížeč nedovolí zapnout blesk z webové stránky. Posviť si lampičkou, nebo vyfoť kartu fotoaparátem a nahraj ji přes „Fotka“.</span>'; }
+  }
+}
+function stopCam() { torchOn = false; if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
 function openScanner() {
   stopCam();
   sheet(`<div class="shd"><span class="grab"></span><h3>Skenovat kartu</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">
      <div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>
+       <button type="button" class="torch" id="torchB" aria-label="Blesk" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg></button>
        <label class="camfb" for="scanF"><b>${ICON.cam}</b><span>Vyfotit kartu</span><small>Karta přes celou fotku, rovně, bez odlesku</small></label></div>
      <div class="scanbar">
        <select id="scanLang" aria-label="Jazyk karty">${LANGS.map(l => `<option value="${l.k}"${l.k === scanLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select>
@@ -1569,14 +1629,15 @@ function findCard(cv) {
   const out = document.createElement('canvas'), sx = x0 / k, sy = y0 / k, sw = bw / k, sh = bh / k;
   out.width = Math.round(sw); out.height = Math.round(sh);
   out.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, out.width, out.height);
+  out._r = [sx, sy, sw, sh];
   return out;
 }
 // tiny colour thumbnail of the artwork, normalised – compares a photo with database pictures
-function artDesc(src) {
-  const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
+function artDesc(src, R) {
+  const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height, [X, Y, w, h] = R || [0, 0, W, H];
   const a = document.createElement('canvas'); a.width = 48; a.height = 36;
   const ax = a.getContext('2d', {willReadFrequently:true}); ax.imageSmoothingQuality = 'high';
-  ax.drawImage(src, W * 0.08, H * 0.1, W * 0.84, H * 0.45, 0, 0, 48, 36);
+  ax.drawImage(src, X + w * 0.08, Y + h * 0.1, w * 0.84, h * 0.45, 0, 0, 48, 36);
   const s = document.createElement('canvas'); s.width = 16; s.height = 12;
   const sx = s.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'high'; sx.drawImage(a, 0, 0, 16, 12);
   const d = sx.getImageData(0, 0, 16, 12).data, v = new Float32Array(16 * 12 * 3);
@@ -1598,16 +1659,53 @@ function imgDesc(c) {
   });
   descCache.set(c.id, pr); return pr;
 }
+// where exactly is the card? Try the detected box and card-shaped boxes of several sizes/offsets (sleeves, toploaders,
+// margins of the on-screen frame) and keep the one whose artwork looks most like a real card in the visual index
+function pickCrop(cv, det, detRect, cropped, vis) {
+  const W = cv.width, H = cv.height, rects = [];
+  const fit = (bx, by, bw, bh) => { const w = Math.min(bw, bh / 1.397), h = w * 1.397; return [bx + (bw - w) / 2, by + (bh - h) / 2, w, h]; };
+  const bases = [];
+  if (detRect) bases.push(detRect);
+  bases.push(fit(0, 0, W, H));
+  bases.forEach(([bx, by, bw, bh], bi) => {
+    for (const sc of bi === 0 && detRect ? [1.06, 1, 0.95, 0.9] : [1, 0.95, 0.9, 0.85, 0.8, 0.74, 0.66, 0.58])
+      for (const dx of [-0.035, 0, 0.035]) for (const dy of [-0.025, 0, 0.025]) {
+        const w = bw * sc, h = bh * sc, x = bx + (bw - w) / 2 + dx * bw, y = by + (bh - h) / 2 + dy * bh;
+        if (x < -w * 0.02 || y < -h * 0.02 || x + w > W + w * 0.02 || y + h > H + h * 0.02) continue;
+        rects.push({r:[Math.max(0, x), Math.max(0, y), Math.min(w, W - Math.max(0, x)), Math.min(h, H - Math.max(0, y))], p:bi === 0 && detRect && sc === 1 && !dx && !dy ? 0.02 : 0});
+      }
+  });
+  // score on a small copy (fast)
+  const k = Math.min(1, 700 / Math.max(W, H)), sm = document.createElement('canvas'); sm.width = Math.round(W * k); sm.height = Math.round(H * k);
+  sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height);
+  let best = null;
+  rects.forEach(({r, p}) => {
+    const t = visTop(vis, artDesc(sm, r.map(v => v * k)), 1)[0], s = t ? t.s + p : 0;
+    if (!best || s > best.s) best = {r, s, id:t && t.id};
+  });
+  if (!best) return null;
+  const [x, y, w, h] = best.r, out = document.createElement('canvas'); out.width = Math.round(w); out.height = Math.round(h);
+  out.getContext('2d').drawImage(cv, x, y, w, h, 0, 0, out.width, out.height);
+  return {c:out, s:best.s};
+}
 async function scanCanvas(cv, cropped) {
   if (scanBusy) return; scanBusy = true;
-  const card = cropped ? (findCard(cv) || cv) : findCard(cv), src = card || cv;
-  const thumb = src.toDataURL('image/jpeg', 0.7);
+  const det = findCard(cv), detOk = det && (!cropped || det.width >= cv.width * 0.6);
+  let card = detOk ? det : cropped ? cv : null, src = card || cv;
+  let thumb = src.toDataURL('image/jpeg', 0.7);
   const stage = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><span class="spin"></span><b>${t}</b><div class="pbar"><i id="ocrP"></i></div></div></div>`; };
   stage('Připravuji čtení karty…');
   ocrLog = m => { const b = $('ocrP'); if (b && m && typeof m.progress === 'number') b.style.width = Math.round(m.progress * 100) + '%'; if (m && /loading|initializ/i.test(m.status || '') && $('scanOut')) { const s = $('scanOut').querySelector('b'); if (s && m.progress < 1) s.textContent = `Stahuji čtení textu${scanLang !== 'en' ? ' pro ' + langOf(scanLang).n.toLowerCase() : ''} (jen poprvé, ${CJK(scanLang) ? '~10' : '~4'} MB)…`; } };
   try {
     const lang = scanLang, asian = CJK(lang);
-    const [w] = await Promise.all([loadOCR(lang), loadIndex(), lang !== 'en' ? loadNames().catch(() => null) : null]);
+    if (asian && !padP[PADDLE[lang]]) stage(`Stahuji čtení textu pro ${({ja:'japonštinu', zh:'čínštinu', ko:'korejštinu'})[lang]} (jen poprvé, ~${lang === 'ko' ? 14 : 17} MB)…`);
+    const P = asian ? await loadPaddle(lang).catch(() => null) : null;
+    const [w, , , vis] = await Promise.all([P ? null : loadOCR(lang), loadIndex(), lang !== 'en' ? loadNames().catch(() => null) : null, loadVis(asian ? 'ja' : 'en').catch(() => null)]);
+    if (vis) {
+      stage('Hledám kartu na fotce…');
+      const p = pickCrop(cv, det, detOk ? det._r : null, cropped || !det, vis);
+      if (p && (p.s >= 0.45 || !card)) { card = src = p.c; thumb = src.toDataURL('image/jpeg', 0.7); }
+    }
     stage('Čtu jméno a číslo karty…');
     const lines = [], texts = [];
     const read = async (c, psm, wt) => {
@@ -1616,7 +1714,30 @@ async function scanCanvas(cv, cropped) {
       texts.push(data.text || '');
       (data.text || '').split('\n').map(s => s.trim()).filter(s => s.length > 2).forEach((t, i) => lines.push({t, w:wt(i)}));
     };
-    if (card && asian) {
+    if (card && P) {
+      // name: strips across the top of the card (the crop may be a bit off), number: strips at the bottom left
+      const strips = async cc => {
+        for (let y = 0; y <= 0.15; y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
+          const r = await padRead(P, cc, x0, y, ww, 0.055);
+          if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); }
+        }
+        for (let y = 0.84; y <= 0.975; y += 0.0125) {
+          const r = await padRead(P, cc, 0, y, 0.7, 0.04);
+          if (!r.t || r.c < 0.5 || !/\d/.test(r.t)) continue;
+          // "104103" → 104/103; "120/013/172" (damage + number) → both readings, the set total decides
+          const t1 = r.t.replace(/(?<!\d)(\d{3})(\d{3})(?!\d)/, '$1/$2'), ms = [...t1.matchAll(/(?=(?<!\d)(\d{1,3})\/(\d{2,3})(?!\d))/g)].map(m => m[1] + '/' + m[2]);
+          texts.push(...(ms.length ? ms : [t1]));
+        }
+      };
+      await strips(card);
+      // nothing readable: the box was probably only the artwork – try the whole photo as the card
+      if (!nameScores(lines, lang).size && card !== cv) {
+        const W = cv.width, H = cv.height, w2 = Math.min(W, H / 1.397), h2 = w2 * 1.397, c2 = document.createElement('canvas');
+        c2.width = Math.round(w2); c2.height = Math.round(h2); c2.getContext('2d').drawImage(cv, (W - w2) / 2, (H - h2) / 2, w2, h2, 0, 0, c2.width, c2.height);
+        const n0 = texts.length; await strips(c2);
+        if (nameScores(lines, lang).size) { card = src = c2; thumb = src.toDataURL('image/jpeg', 0.7); } else texts.length = n0;
+      }
+    } else if (card && asian) {
       // name bar: wide and tight crops, Asian scripts need a bigger picture
       await read(region(card, 0.02, 0.015, 0.8, 0.13, 1400), 6, () => 0.85);
       await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 7, () => 1);
@@ -1646,7 +1767,11 @@ async function scanCanvas(cv, cropped) {
     const numsOf = () => asian ? [] : parseNums(texts.join('\n'));
     let names = nameScores(lines, lang), nums = numsOf();
     let best = rankCards(names, nums);
-    if (!card || !best.length || best[0].s < 2.6) {
+    if (P && !card) {
+      stage('Čtu celou kartu…');
+      for (let y = 0; y < 0.98; y += 0.03) { const r = await padRead(P, src, 0, y, 1, 0.06); if (r.t && r.c > 0.6) { texts.push(r.t); lines.push({t:r.t, w:Math.min(0.9, r.c)}); } }
+      names = nameScores(lines, lang); best = rankCards(names, nums);
+    } else if (!P && (!card || !best.length || best[0].s < 2.6)) {
       stage('Čtu celou kartu…');
       const k = Math.min(1, 1600 / Math.max(src.width, src.height));
       await read(region(src, 0, 0, 1, 1, src.width * k), 11, i => Math.max(0.55, 0.95 - i * 0.03));
@@ -1657,20 +1782,21 @@ async function scanCanvas(cv, cropped) {
     if (asian) {
       try {
         stage(`Hledám ${lang === 'ja' ? 'japonskou' : lang === 'ko' ? 'korejskou' : 'čínskou'} verzi…`);
-        const [, vis] = await Promise.all([loadJa(), card ? loadJaVis().catch(() => null) : null]);
-        let jb = rankJa(names, parseNums(texts.join('\n')));
+        await loadJa();
+        let jb = rankJa(names, parseNums(texts.join('\n')), texts.join(' '));
         const me = card ? artDesc(card) : null, vtop = [];
         // the picture alone: closest artworks among all Japanese cards (works even when the name is unreadable)
         if (me && vis) {
           const have = new Map(jb.map(x => [x.c, x]));
-          visTop(me, 40).forEach(({id}) => { const c = jaIdx.byId.get(id); if (!c) return; let x = have.get(c); if (!x) { x = {c, s:0, n:false}; have.set(c, x); jb.push(x); } vtop.push(x); });
+          visTop(vis, me, 40).forEach(({id}) => { const c = jaIdx.byId.get(id); if (!c) return; let x = have.get(c); if (!x) { x = {c, s:0, n:false}; have.set(c, x); jb.push(x); } vtop.push(x); });
         }
         if (jb.length) {
           if (card && jb.length > 1) {
             stage('Porovnávám obrázek s japonskými kartami…');
             const withImg = jb.filter(x => x.c.img), pool = [...new Set(withImg.filter(x => x.n).concat(vtop.filter(x => x.c.img), withImg.filter(x => !x.n).sort((a, b) => b.s - a.s)))].slice(0, 120);
             const ds = await Promise.all(pool.map(x => urlDesc('ja:' + x.c.id, x.c.img)));
-            pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : null; x.s += x.v != null ? Math.max(0, x.v - 0.3) * 6 : 0; });
+            // same name and number unknown: even a weak picture match should decide
+            pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : null; x.s += x.v != null ? Math.max(-0.6, (x.v - 0.3) * 6) : -0.3; });
             jb = pool.sort((a, b) => b.s - a.s).concat(jb.filter(x => !pool.includes(x)));
           }
           if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, ja:true, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:jb.slice(0, 5).map(x => [x.c.id, x.c.n, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
@@ -1680,15 +1806,22 @@ async function scanCanvas(cv, cropped) {
       } catch {}
     }
     // the picture decides between versions with the same name (30 Charizards…)
+    const vtopE = new Map();
+    if (card && vis && !asian) {
+      const have = new Map(best.map(x => [x.c, x]));
+      visTop(vis, artDesc(card), 40).forEach(({id, s}) => { const c = cardIdx.byId.get(id); if (!c) return; let x = have.get(c); if (!x) { x = {c, s:0, n:false}; have.set(c, x); best.push(x); } vtopE.set(x, s); });
+    }
     if (card && best.length > 1) {
       stage('Porovnávám obrázek s databází…');
       const me = artDesc(card), pool = [], inP = new Set(), per = {};
-      const addP = x => { if (pool.length < (asian ? 160 : 110) && !inP.has(x)) { inP.add(x); pool.push(x); } };
+      const addP = x => { if (pool.length < (asian ? 160 : 150) && !inP.has(x)) { inP.add(x); pool.push(x); } };
       best.filter(x => x.n).forEach(addP);
+      vtopE.forEach((s, x) => addP(x));
       const g0 = best[0].c.k;
       best.forEach(x => { per[x.c.k] = (per[x.c.k] || 0) + 1; if (per[x.c.k] <= (x.c.k === g0 ? 45 : asian ? 30 : 18)) addP(x); });
       const ds = await Promise.all(pool.map(x => imgDesc(x.c)));
-      pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : null; x.s += x.v != null ? Math.max(0, x.v - 0.3) * 6 : 0; });
+      // pictures we cannot load in the browser (CORS) still have their fingerprint from the index
+      pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : vtopE.has(x) ? vtopE.get(x) - 0.05 : null; x.s += x.v != null ? Math.max(-0.6, (x.v - 0.3) * 6) : 0; });
       best = pool.sort((a, b) => b.s - a.s).concat(best.filter(x => !inP.has(x)));
     }
     if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
@@ -1697,6 +1830,7 @@ async function scanCanvas(cv, cropped) {
     const o = $('scanOut'); if (o) o.innerHTML = `<div class="err">${navigator.onLine === false ? 'Poprvé je potřeba internet – stáhne se databáze karet a rozpoznávání textu.' : 'Kartu se nepodařilo přečíst. Zkus to znovu.'}</div>`;
   } finally { scanBusy = false; ocrLog = null; }
 }
+if (location.hostname === 'localhost') window.__scanCanvas = (c, k) => scanCanvas(c, k);
 let scanCands = [], scanJa = [];
 function scanResultJa(thumb, best, lang = 'ja') {
   const o = $('scanOut'); if (!o) return;
@@ -1912,6 +2046,7 @@ document.addEventListener('click', ev => {
   else if (d.oinc) { const x = owned.find(o => o.uid === d.oinc); if (x) { x.qty++; persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.odec) { const x = owned.find(o => o.uid === d.odec); if (x && x.qty > 1) { x.qty--; persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.orm) { const i = owned.findIndex(o => o.uid === d.orm); if (i < 0) return; const [x] = owned.splice(i, 1); persistOwned(); closeSheet(); renderCollection(); toast(`Odebráno ze sbírky: ${x.name}`, () => { owned.splice(i, 0, x); persistOwned(); renderCollection(); }); }
+  else if (t.closest && t.closest('#torchB')) toggleTorch();
   else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) scanCanvas(grabFrame(), true); }
   else if (d.dot != null) slideTo($('slides'), +d.dot);
   else if (t.id === 'setBtn') openSettings();

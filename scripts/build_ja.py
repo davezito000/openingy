@@ -68,7 +68,12 @@ def main():
             out[i][3] = 's:' + code if ok else ('' if ok is False else '?')
     for c in out:
         if c[3] == '': c.pop()
-    order = {s['id']: i for i, s in enumerate(sets)}
+    # newest first: series rank (Mega > Scarlet&Violet > Sword&Shield > Sun&Moon > …), then the API order
+    def srank(sid):
+        for r, pat in ((9, r'^M(\d|C|-P)'), (8, r'^SV'), (6, r'^SM'), (7, r'^S(\d|[A-LN-UW-Z])'), (5, r'^XY'), (4, r'^BW')):
+            if re.match(pat, sid): return r
+        return 1
+    order = {s['id']: srank(s['id']) * 1000 + i for i, s in enumerate(sets)}
     js = {s['id']: [s['name'], (s.get('cardCount') or {}).get('official') or 0, order[s['id']]] for s in sets}
     json.dump({'sets': js, 'cards': out}, open(OUT, 'w'), separators=(',', ':'), ensure_ascii=False)
     # Chinese (traditional) and Korean prints of the same Japanese sets: own names, Chinese pictures where TCGdex has them

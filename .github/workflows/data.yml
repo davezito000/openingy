@@ -27,12 +27,13 @@ jobs:
         run: |
           python scripts/build_data.py
           python scripts/build_ja.py
-          python scripts/build_ja_vis.py
+          python scripts/build_img.py
+          python scripts/build_vis.py
       - name: Uložit změny
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/sealed.json data/live.json data/ja.json data/ja_vis.json data/asia.json
+          git add data/sealed.json data/live.json data/ja.json data/ja_vis.json data/asia.json data/en_vis.json img-fallback.js
           if git diff --cached --quiet; then echo "Beze změn"; exit 0; fi
           git commit -m "Data: aktualizace $(date -u +%Y-%m-%d)"
           git push
