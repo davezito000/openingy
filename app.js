@@ -79,7 +79,7 @@ const rate = () => settings.rateManual || rateInfo.rate || 24.5;
 const coef = lang => { const v = settings.coef[lang]; return typeof v === 'number' ? v : (LANGS.find(l => l.k === lang) || LANGS[0]).f; };
 const langOf = k => LANGS.find(l => l.k === k) || LANGS[0];
 const prodOf = k => PRODUCTS.find(p => p.k === k) || PRODUCTS[PRODUCTS.length - 1];
-const prodDefaults = (k, lang) => { const p = prodOf(k), j = lang === 'ja' && JP_PRODUCTS[k]; return {p: j ? j.p : p.p, cz: j ? j.cz : p.cz}; };
+const prodDefaults = (k, lang, sid) => { const p = prodOf(k), j = lang === 'ja' && JP_PRODUCTS[k], m = !j && lang !== 'ja' && sid && typeof sealedOf === 'function' && sealedOf(sid), x = m && m[k]; return {p: j ? j.p : p.p, cz: j ? j.cz : x ? x.czk : p.cz, market:!!x}; };
 const saveDraft = () => save(LS.draft, draft);
 const persistOpenings = () => { if (!save(LS.open, openings)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); };
 // ---------------- ACCOUNT + CLOUD SYNC (Supabase) ----------------
@@ -411,6 +411,11 @@ async function ensureSetCards(id) {
 }
 // live banner data: chase cards of the newest sets
 async function loadLive() {
+  if (live && live.news && Date.now() - live.t < 3 * 3600e3) { if (view === 'domu') renderLiveParts(); return; }
+  try {
+    const d = await getJSON('data/live.json?d=' + todayStr());
+    if (d && d.sets && d.sets.length) { live = Object.assign(d, {t:d.t * 1000}); save(LS.live, live); if (view === 'domu') renderLiveParts(); return; }
+  } catch {}
   if (live && Date.now() - live.t < TTL && live.sets && live.sets.length) { if (view === 'domu') renderLiveParts(); return; }
   const cand = sets.filter(s => !/promo|energy|classic|trainer kit|mcdonald|black star/i.test(s.name)).slice(0, 3);
   if (!cand.length) return;
@@ -437,6 +442,38 @@ async function loadLive() {
   } catch {}
 }
 
+// ---- daily data built by the GitHub Action (data/live.json, data/sealed.json) ----
+let sealed = null;
+async function loadSealed() {
+  try { const d = await getJSON('data/sealed.json'); sealed = d; if (view === 'novy' && draft.step === 2) renderProdStep(); } catch {}
+}
+const sealedOf = sid => sealed && sealed.sets && (sealed.sets[sid] || sealed.sets[PARENT[sid]]) || null;
+const liveCard = id => { if (!live) return null; for (const k of ['top', 'up', 'down', 'cheaperEU', 'cheaperUS']) { const c = (live[k] || []).find(x => x.id === id); if (c) return c; } for (const s of live.sets || []) { const c = (s.top || []).find(x => x.id === id); if (c) return Object.assign({s:s.name}, c); } return null; };
+const liveHit = c => ({id:c.id, name:c.n, localId:c.l || c.id.slice(c.id.lastIndexOf('-') + 1), image:staticImg(c.id) || imgStore[c.id] || c.img, rarity:c.r, eur:c.e, setId:setIdOf(c.id), setName:c.s || setNm(setIdOf(c.id))});
+const miniCard = (c, extra) => `<button type="button" class="mc" data-lcard="${esc(c.id)}">${(staticImg(c.id) || imgStore[c.id] || c.img) ? `<img src="${esc(imgSrc(staticImg(c.id) || imgStore[c.id] || c.img))}" data-cid="${esc(c.id)}" alt="" loading="lazy">` : '<span class="ni"></span>'}<span class="t"><b>${esc(c.n)}</b><small>${esc(c.s || setNm(setIdOf(c.id)))}</small></span>${extra}</button>`;
+const agoTs = ts => { const s = Date.now() / 1000 - ts; return s < 3600 ? `před ${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `před ${Math.round(s / 3600)} h` : s < 7 * 86400 ? `před ${Math.round(s / 86400)} d` : fmtDate(new Date(ts * 1000).toISOString().slice(0, 10)); };
+function liveMoreHTML() {
+  if (!live || !live.news) return '';
+  const R = rate(), P = {pack:'balíček', bundle:'bundle', etb:'ETB', box:'box'};
+  const days = d => Math.ceil((new Date(d) - new Date(todayStr())) / 864e5);
+  const pp = (live.perPack || []).slice(0, 10), maxP = Math.max(...pp.map(x => x.czk), 1);
+  return `
+  ${live.news.length ? `<div class="sh"><h2>Novinky ze světa sběratelů</h2></div>
+  <div class="news">${live.news.slice(0, 14).map(n => `<a class="nw" href="${esc(n.u)}" target="_blank" rel="noopener"><small>${esc(n.s)}${n.ts ? ' · ' + agoTs(n.ts) : ''}</small><b>${esc(n.t)}</b></a>`).join('')}</div>` : ''}
+  ${live.upcoming && live.upcoming.length ? `<div class="sh"><h2>Chystá se</h2></div><div class="upc">${live.upcoming.map(u => `<div class="up1">${u.logo ? `<img src="${esc(u.logo)}.webp" alt="" loading="lazy">` : ''}<div><b>${esc(u.name)}</b><small>${esc(fmtDate(u.date))}</small></div><span class="cd">${days(u.date) > 0 ? `za ${days(u.date)} ${plural(days(u.date), 'den', 'dny', 'dní')}` : 'vychází'}</span></div>`).join('')}</div>` : ''}
+  ${(live.up || []).length || (live.down || []).length ? `<div class="sh"><h2>Jak se hýbou ceny</h2><span class="mute" style="font-size:13px">týden proti měsíci, Cardmarket</span></div>
+  <div class="mov"><div><h4 class="pos">▲ Rostou</h4>${(live.up || []).slice(0, 6).map(c => miniCard(c, `<span class="pr"><b>${kc(c.e * R)}</b><em class="pos">+${dec(c.ch)} %</em></span>`)).join('')}</div>
+  <div><h4 class="neg">▼ Padají</h4>${(live.down || []).slice(0, 6).map(c => miniCard(c, `<span class="pr"><b>${kc(c.e * R)}</b><em class="neg">${dec(c.ch)} %</em></span>`)).join('')}</div></div>` : ''}
+  ${(live.top || []).length ? `<div class="sh"><h2>Nejdražší karty z nových sad</h2></div><div class="hscroll">${live.top.map(c => cardTile(liveHit(c), {act:'lcard', setLabel:c.s})).join('')}</div>` : ''}
+  ${(live.sets || []).length > 1 ? `<div class="sh"><h2>Nejlepší hity podle sady</h2></div><div class="bysets">${live.sets.slice(0, 8).map(s => `<div class="bs"><div class="bsh">${s.logo ? `<img src="${esc(s.logo)}.webp" alt="" loading="lazy">` : ''}<div><b>${esc(s.name)}</b><small>10 nejdražších karet: ${kc(s.sum10 * R)}</small></div></div>${s.top.slice(0, 3).map(c => miniCard(Object.assign({s:s.name}, c), `<span class="pr"><b>${kc(c.e * R)}</b></span>`)).join('')}</div>`).join('')}</div>` : ''}
+  ${pp.length ? `<div class="sh"><h2>Kolik stojí jeden balíček</h2><span class="mute" style="font-size:13px">z ceny boxu/ETB, TCGplayer</span></div>
+  <div class="ppack">${pp.map(x => `<button type="button" class="pp" data-quickset="${esc(x.id)}"><span class="n">${esc(x.name)}</span><span class="bar"><i style="width:${Math.max(8, x.czk / maxP * 100)}%"></i></span><b>${kc(x.czk)}</b><small>z ${P[x.via] || x.via}</small></button>`).join('')}</div>` : ''}
+  ${(live.cheaperEU || []).length ? `<div class="sh"><h2>Evropa vs. USA</h2><span class="mute" style="font-size:13px">Cardmarket proti TCGplayeru</span></div>
+  <div class="mov"><div><h4>🇪🇺 Levnější u nás</h4>${live.cheaperEU.slice(0, 5).map(c => miniCard(c, `<span class="pr"><b>${kc(c.eu_czk)}</b><em class="pos">USA ${kc(c.us_czk)}</em></span>`)).join('')}</div>
+  <div><h4>🇺🇸 Levnější v USA</h4>${(live.cheaperUS || []).slice(0, 5).map(c => miniCard(c, `<span class="pr"><b>${kc(c.eu_czk)}</b><em class="neg">USA ${kc(c.us_czk)}</em></span>`)).join('')}</div></div>` : ''}
+  <p class="note">Data se aktualizují jednou denně (${esc(new Date(live.t).toLocaleString('cs-CZ', {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'}))}). Ceny karet: Cardmarket přes TCGdex, produkty: TCGplayer přes tcgcsv.com, novinky: PokeBeach a Google News.</p>`;
+}
+
 // ---------------- grading & scoring ----------------
 function graded(eur, setId) {
   if (!eur) return null;
@@ -458,7 +495,7 @@ function evaluate(o) {
   const bulkV = packs * (Number(settings.bulk) || 0), extra = Number(o.extra) || 0;
   const value = hitsV + bulkV + extra;
   let price = Number(o.price) || 0, assumed = false;
-  if (!price) { price = prodDefaults(o.product, o.lang).cz || packs * 130; assumed = true; }
+  if (!price) { price = prodDefaults(o.product, o.lang, o.setId).cz || packs * 130; assumed = true; }
   const R = price > 0 ? value / price : 0;
   const why = [];
   let s = 5 + 2.8 * Math.log2(Math.max(R, 0.01) / 0.7);
@@ -507,7 +544,7 @@ function cardTile(c, o) {
   const czk = c.override != null && c.override !== '' ? Number(c.override) : eur ? eur * coef(lang) * rate() : null;
   const g = eur ? graded(eur * coef(lang), c.setId || setIdOf(c.id)) : null;
   return `<div class="ct t${t}${o.picked ? ' on' : ''}" data-tilt>
-    ${o.picked ? `<span class="q">${o.picked}</span>` : ''}
+    ${o.picked ? `<span class="q">${o.picked}</span>` : ''}${o.picked && o.dec ? `<button type="button" class="dec" data-${o.dec}="${esc(c.id)}" aria-label="Ubrat jeden kus ${esc(c.name)}">−</button>` : ''}
     <button type="button" class="cimg" ${o.act ? `data-${o.act}="${esc(o.key ?? c.id)}"` : ''} aria-label="${esc(c.name)} #${esc(c.localId)}">${imgOf(c) ? `<img src="${esc(imgSrc(imgOf(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" decoding="async">` : `<span class="ph" data-cid-miss="${esc(c.id)}">${esc(c.name)}</span>`}</button>
     ${o.info ? `<button type="button" class="inf" data-cinfo="${esc(c.id)}" aria-label="Detail karty ${esc(c.name)}">i</button>` : ''}
     <div class="nm">${esc(c.name)}${o.qty > 1 ? ` ×${o.qty}` : ''}</div>
@@ -580,20 +617,22 @@ function renderHome() {
 function renderLiveParts() {
   const box = $('liveBox'); if (!box) return;
   if (!live || !live.sets || !live.sets.length) return;
-  const all = live.sets.flatMap(s => s.top.map(c => Object.assign({}, c, {set:s.name}))).sort((a, b) => b.e - a.e).slice(0, 16);
+  const all = (live.up && live.up.length ? [...live.up, ...(live.down || [])].map(c => Object.assign({}, c, {set:c.s})) : live.sets.flatMap(s => s.top.map(c => Object.assign({}, c, {set:s.name}))).sort((a, b) => b.e - a.e)).slice(0, 16);
+  const slides = live.sets.slice(0, 6);
   const tick = all.map(c => { const ch = c.e7 && c.e30 ? (c.e7 - c.e30) / c.e30 * 100 : null; return `<span class="ti"><b>${esc(c.n)}</b><span class="mute">${esc(c.set)}</span><span>${kc(c.e * rate())}</span>${ch != null && Math.abs(ch) >= 0.5 ? `<em class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</em>` : ''}</span>`; }).join('');
-  box.innerHTML = `<div class="live" id="slides">${live.sets.map((s, i) => `<div class="slide" data-slide="${i}">
+  box.innerHTML = `<div class="live" id="slides">${slides.map((s, i) => `<div class="slide" data-slide="${i}">
       <div class="bg" style="background:${SLIDE_BG[i % 3]}"></div>
       <div><span class="tag"><i></i>${i === 0 ? 'Nejnovější kolekce' : 'Nedávno vyšlo'}</span>
         <h3>${esc(s.name)}</h3>
-        <p>${s.top[0] ? `Nejdražší karta: ${esc(s.top[0].n)} za ${kc(s.top[0].e * rate())}` : 'Ceny se načítají'}${s.total ? ` · ${s.total} karet` : ''}</p>
+        <p>${s.top[0] ? `Nejdražší karta: ${esc(s.top[0].n)} za ${kc(s.top[0].e * rate())}` : 'Ceny se načítají'}${s.total ? ` · ${s.total} karet` : ''}${s.sealed && (s.sealed.etb || s.sealed.box) ? `<br>${s.sealed.etb ? `ETB ~${kc(s.sealed.etb)}` : ''}${s.sealed.etb && s.sealed.box ? ' · ' : ''}${s.sealed.box ? `Booster box ~${kc(s.sealed.box)}` : ''}` : ''}</p>
         ${s.logo ? `<img class="logo" src="${esc(s.logo)}.webp" alt="" loading="lazy">` : ''}
         <div style="margin-top:14px"><button type="button" class="btn sm" style="background:rgb(0 0 0/.3);color:#fff" data-quickset="${esc(s.id)}">Otevřel jsem tuhle sadu</button></div>
       </div>
       <div class="fan3">${s.top.slice(0, 3).map(c => (staticImg(c.id) || imgStore[c.id] || c.img) ? `<img src="${esc(imgSrc(staticImg(c.id) || imgStore[c.id] || c.img))}" data-cid="${esc(c.id)}" alt="${esc(c.n)}" loading="lazy">` : '').join('')}</div>
     </div>`).join('')}</div>
-    <div class="dots" id="dots">${live.sets.map((s, i) => `<button type="button" data-dot="${i}" aria-label="Snímek ${i + 1}" aria-current="${i === 0}"></button>`).join('')}</div>
-    ${all.length ? `<div class="ticker"><div class="tl"><i></i>Top karty teď</div><div class="tt">${tick}${tick}</div></div>` : ''}`;
+    <div class="dots" id="dots">${slides.map((s, i) => `<button type="button" data-dot="${i}" aria-label="Snímek ${i + 1}" aria-current="${i === 0}"></button>`).join('')}</div>
+    ${all.length ? `<div class="ticker"><div class="tl"><i></i>${live.up && live.up.length ? 'Pohyby cen' : 'Top karty teď'}</div><div class="tt">${tick}${tick}</div></div>` : ''}
+    ${liveMoreHTML()}`;
   $('liveNote') && ($('liveNote').textContent = `Aktualizováno ${new Date(live.t).toLocaleString('cs-CZ', {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'})}`);
   const sl = $('slides');
   sl.addEventListener('scroll', () => { const i = slideIdx(sl); document.querySelectorAll('#dots button').forEach((d, j) => d.setAttribute('aria-current', i === j)); }, {passive:true});
@@ -692,7 +731,8 @@ function renderSetGrid(withEras) {
 }
 function renderProdStep() {
   $('stepb').innerHTML = `<h2>Co jsi otevřel a za kolik?</h2><p class="sub">${esc(draft.setName)} · ${esc(langOf(draft.lang).n)}. Cena rozhoduje o hodnocení – stejné hity za nižší cenu = lepší skóre.</p>
-    <div class="ptiles">${PRODUCTS.map(p => { const d = prodDefaults(p.k, draft.lang); return `<button type="button" class="pt" data-prod="${p.k}" aria-pressed="${draft.product === p.k}"><b>${esc(p.n)}</b><small>${p.k === 'other' ? 'vlastní' : `${d.p} ${plural(d.p, 'balíček', 'balíčky', 'balíčků')} · běžně ${kc(d.cz)}`}</small></button>`; }).join('')}</div>
+    <div class="ptiles">${PRODUCTS.map(p => ({p, d:prodDefaults(p.k, draft.lang, draft.setId)})).sort((a, b) => (b.d.market - a.d.market) || (a.p.k === 'other') - (b.p.k === 'other')).map(({p, d}) => `<button type="button" class="pt${sealedOf(draft.setId) && !d.market && p.k !== 'other' ? ' dim' : ''}" data-prod="${p.k}" aria-pressed="${draft.product === p.k}"><b>${esc(p.n)}</b><small>${p.k === 'other' ? 'vlastní' : `${d.p} ${plural(d.p, 'balíček', 'balíčky', 'balíčků')} · ${d.market ? `teď ~${kc(d.cz)}` : `orientačně ${kc(d.cz)}`}`}</small></button>`).join('')}</div>
+    <p class="note" style="margin-top:8px">${draft.lang === 'ja' ? 'U japonských produktů jsou ceny jen orientační.' : sealedOf(draft.setId) ? `„Teď“ = aktuální tržní cena produktu ${esc(draft.setName)} na TCGplayeru (USA) přepočtená na koruny${sealed && sealed.t ? `, data z ${esc(fmtDate(new Date(sealed.t * 1000).toISOString().slice(0, 10)))}` : ''}. V českých obchodech se může lišit – zadej, kolik jsi dal ty.` : 'Pro tuhle sadu nemám tržní ceny produktů – ceny jsou orientační.'}</p>
     <div class="frow">
       <div class="field money big" style="grid-column:1/-1"><label for="fPrice">Za kolik jsi to koupil</label><input type="number" id="fPrice" min="0" step="1" inputmode="numeric" value="${esc(draft.price)}"></div>
       <div class="field"><label for="fPacks">Počet balíčků</label><input type="number" id="fPacks" min="0" step="1" inputmode="numeric" value="${esc(draft.packs)}"></div>
@@ -721,8 +761,8 @@ function renderHitsStep() {
 function renderPicked() {
   const b = $('pickedBox'); if (!b) return;
   if (!draft.hits.length) { b.innerHTML = ''; return; }
-  b.innerHTML = `<div class="ptitle"><b>Tvoje karty</b><span class="mute" style="font-size:13px">Klepni na kartu pro počet a vlastní cenu</span></div>
-    <div class="picked">${draft.hits.map((h, i) => `<button type="button" class="pk" data-pedit="${i}">${h.qty > 1 ? `<span class="q">${h.qty}</span>` : ''}${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">` : '<div class="ni"></div>'}<span>${esc(h.name)}</span><em>${kc(hitValue(h, draft.lang))}</em></button>`).join('')}</div>`;
+  b.innerHTML = `<div class="ptitle"><b>Tvoje karty</b><span class="mute" style="font-size:13px">✕ odebere kartu, klepnutím nastavíš počet a cenu</span></div>
+    <div class="picked">${draft.hits.map((h, i) => `<div class="pkw"><button type="button" class="pk" data-pedit="${i}">${h.qty > 1 ? `<span class="q">${h.qty}</span>` : ''}${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">` : '<div class="ni"></div>'}<span>${esc(h.name)}</span><em>${kc(hitValue(h, draft.lang))}</em></button><button type="button" class="pkx" data-pdel="${i}" aria-label="Odebrat ${esc(h.name)}">✕</button></div>`).join('')}</div>`;
 }
 function galleryList() {
   if (hitScope === 'all') return globalLoading ? null : globalRes;
@@ -757,7 +797,7 @@ function renderGallery() {
   const shown = list.slice(0, 320);
   g.innerHTML = shown.map(c => {
     const h = hitFromBrief(c, c._r), p = draft.hits.find(x => x.id === c.id);
-    return cardTile(h, {lang:draft.lang, act:'card', info:true, picked:p && p.qty, setLabel:c._set, loading:!cardCache[c.id]});
+    return cardTile(h, {lang:draft.lang, act:'card', info:true, dec:'cdec', picked:p && p.qty, setLabel:c._set, loading:!cardCache[c.id]});
   }).join('');
   shown.slice(0, 90).filter(c => !cardCache[c.id] || Date.now() - cardCache[c.id].t >= TTL).forEach(c => cardInfo(c.id).then(() => { clearTimeout(galT); galT = setTimeout(() => { renderGallery(); }, 250); }).catch(() => {}));
 }
@@ -968,8 +1008,21 @@ function parseQ(q) {
   });
   return {name:name.join(' '), num, total};
 }
-function searchIdx(q, setId) {
+// "Glurak", "リザードン", "피카츄" … -> English name for the search
+function translateQ(q) {
+  if (!nameRows) { loadNames().then(() => { if ($('addRes')) renderAddRes(); }).catch(() => {}); return q; }
+  const cj = cjkNorm(q);
+  if (cj.length >= 2) {
+    const r = nameRows.find(r => [5, 6, 7, 8].some(i => String(r[i] || '').split('|').some(x => x && cjkNorm(x) === cj))) || nameRows.find(r => [5, 6, 7, 8].some(i => String(r[i] || '').split('|').some(x => x && cjkNorm(x).length >= 2 && cj.includes(cjkNorm(x)))));
+    if (r) return r[0] + ' ' + q.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g, ' ');
+  }
+  const k = kk(q); if (!k) return q;
+  for (const r of nameRows) for (let i = 1; i <= 4; i++) { const a = kk(r[i]); if (a && a !== kk(r[0]) && (k === a || k.startsWith(a + ' '))) return r[0] + k.slice(a.length); }
+  return q;
+}
+function searchIdx(q, setId, tr) {
   const {name, num, total} = parseQ(q);
+  if (!tr && (name && !cardIdx.cards.some(c => c.k.includes(name)) || cjkNorm(q).length >= 2)) { const t = translateQ(q); if (t !== q) return searchIdx(t, setId, 1); }
   let l = cardIdx.cards;
   if (setId) l = l.filter(c => c.sid === setId || PARENT[c.sid] === setId);
   if (name) l = l.filter(c => c.k.includes(name));
@@ -1075,11 +1128,60 @@ function addMsg(x) {
 // ---------------- SCANNER ----------------
 // photo -> OCR (Tesseract, runs on the phone) -> name + collector number -> best matches in the card index
 let ocrP = null, ocrLog = null, camStream = null, scanLang = settings.ownLang || 'en', scanBusy = false;
-function loadOCR() {
+// OCR language per card language; Asian cards need their own script model
+const OCR_LANG = {en:'eng', de:'deu', fr:'fra', es:'spa', it:'ita', pt:'por', ja:'jpn', ko:'kor', zh:'chi_tra+chi_sim'};
+const CJK = l => l === 'ja' || l === 'ko' || l === 'zh';
+let ocrFor = null;
+function loadOCR(lang) {
+  const code = OCR_LANG[lang] || 'eng';
+  if (ocrP && ocrFor !== code) { const old = ocrP; ocrP = null; old.then(w => w.terminate()).catch(() => {}); }
+  ocrFor = code;
   return ocrP = ocrP || (async () => {
     if (!window.Tesseract) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js'; s.onload = res; s.onerror = () => rej(new Error('ocr')); document.head.appendChild(s); });
-    return Tesseract.createWorker('eng', 1, {logger:m => ocrLog && ocrLog(m)});
+    return Tesseract.createWorker(code.split('+'), 1, {logger:m => ocrLog && ocrLog(m)});
   })().catch(e => { ocrP = null; throw e; });
+}
+// Pokémon names in other languages -> English card names (PokeAPI species names, data/names.json)
+const NAME_COLS = {de:1, fr:2, es:3, it:4, ja:5, ko:6, zh:[7, 8]};
+let nameRows = null, nameRowsP = null;
+const loadNames = () => nameRows ? Promise.resolve(nameRows) : (nameRowsP = nameRowsP || getJSON('data/names.json').then(d => nameRows = d).catch(e => { nameRowsP = null; throw e; }));
+const cjkNorm = t => String(t || '').normalize('NFKC').replace(/[一－—―‐ｰ\-](?=[\u30a0-\u30ff]|$)|(?<=[\u30a0-\u30ff])[一－—―‐ｰ\-]/g, 'ー').replace(/[^\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g, '');
+const aliasCache = {};
+function aliasesFor(lang) {
+  if (!nameRows || !NAME_COLS[lang]) return [];
+  if (aliasCache[lang]) return aliasCache[lang];
+  const cols = [].concat(NAME_COLS[lang]), out = [], have = cardIdx ? cardIdx.byK : null;
+  nameRows.forEach(r => {
+    const to = kk(r[0]); if (have && !have.has(to)) return;
+    cols.forEach(ci => String(r[ci] || '').split('|').forEach(loc => {
+      if (!loc) return;
+      if (CJK(lang)) { const c = cjkNorm(loc); if (c.length >= 2) out.push({c, to}); }
+      else { const k = kk(loc); if (k && k !== to) out.push({k, w:k.split(' ').length, c:k.replace(/ /g, ''), to}); }
+    }));
+  });
+  return aliasCache[lang] = out;
+}
+// Japanese / Korean / Chinese name line: find the species name inside the read characters
+function cjkScores(lines, lang, out) {
+  const al = aliasesFor(lang);
+  lines.forEach(({t, w}) => {
+    const flat = cjkNorm(t); if (flat.length < 2) return;
+    const evo = /進化|진화|进化/.test(t) ? 0.45 : 1;
+    const suf = /(VMAX|VSTAR|V|GX|ex)\b/i.exec(t.replace(/[^A-Za-z ]/g, ' ')), sfx = suf ? ' ' + suf[1].toLowerCase() : '';
+    const hits = [];
+    for (const a of al) {
+      const c = a.c; let bs = flat.includes(c) ? 1 : 0;
+      if (!bs && c.length >= 3) for (let L = c.length - 1; L <= c.length + 1; L++) for (let i = 0; i + L <= flat.length; i++) { const v = 1 - lev(flat.substr(i, L), c) / Math.max(L, c.length); if (v > bs) bs = v; }
+      if (bs >= (c.length >= 5 ? 0.75 : c.length >= 3 ? 0.66 : 1)) hits.push({a, bs});
+    }
+    // "リザード" sits inside "リザードン" – keep only the longer name
+    hits.filter(h => !hits.some(o => o !== h && o.a.c.length > h.a.c.length && o.a.c.includes(h.a.c) && o.bs >= h.bs)).forEach(({a, bs}) => {
+      const v = bs * w * evo * (0.9 + Math.min(a.c.length, 6) * 0.015);
+      if (v > (out.get(a.to) || 0)) out.set(a.to, v);
+      if (sfx && cardIdx.byK.has(a.to + sfx) && v > (out.get(a.to + sfx) || 0)) out.set(a.to + sfx, v * 1.01);
+    });
+  });
+  return out;
 }
 function stopCam() { if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
 function openScanner() {
@@ -1163,31 +1265,33 @@ function lev(a, b) {
 }
 const NOISE = new Set(['hp', 'basic', 'stage', 'stage1', 'stage2', 'evolves', 'from', 'pokemon', 'trainer', 'item', 'supporter', 'stadium', 'tool', 'energy', 'ability', 'weakness', 'resistance', 'retreat', 'illus', 'ex', 'v', 'gx']);
 // lines: [{t, w}] -> Map(nameKey -> score 0..1)
-function nameScores(lines) {
+function nameScores(lines, lang) {
   const out = new Map();
+  if (CJK(lang)) cjkScores(lines, lang, out);
+  const pool = CJK(lang) ? cardIdx.names : cardIdx.names.concat(aliasesFor(lang));
   lines.forEach(({t, w}) => {
-    const evo = /evolves|from|entwickelt/i.test(t);
+    const evo = /evolves|from|entwickelt|évolution de|evoluciona|evolve da|進化|진화|进化/i.test(t);
     t = t.replace(/(\w)\s*[€£8]\s*[xX]\b/g, '$1 ex').replace(/@/g, 'c');
     const words = kk(t).split(' ').filter(x => x && !/^\d+$/.test(x));
     // name line often comes glued together ("JUmbreonVaaxe") – slide every name over the letters
     if (w >= 0.9 && !evo) {
       const flat = norm(t).replace(/[^a-z]/g, '').slice(0, 40);
-      for (const nm of cardIdx.names) {
+      for (const nm of pool) {
         const c = nm.c; if (c.length < 4 || /\d/.test(c)) continue;
         let bs = 0;
         for (let L = c.length - 1; L <= c.length + 1; L++) for (let i = 0; i + L <= flat.length; i++) { const v = 1 - lev(flat.substr(i, L), c) / Math.max(L, c.length); if (v > bs) bs = v; }
-        if (bs >= 0.8) { const v = bs * w * 0.97 + 0.01 * nm.w; if (v > (out.get(nm.k) || 0)) out.set(nm.k, v); }
+        if (bs >= 0.8) { const key = nm.to || nm.k, v = bs * w * 0.97 + 0.01 * nm.w; if (v > (out.get(key) || 0)) out.set(key, v); }
       }
     }
     for (let k = 1; k <= 4; k++) for (let i = 0; i + k <= words.length; i++) {
       const ph = words.slice(i, i + k).join(' ');
       if (ph.replace(/ /g, '').length < 3 || (k === 1 && NOISE.has(ph))) continue;
-      for (const nm of cardIdx.names) {
+      for (const nm of pool) {
         if (nm.w !== k || Math.abs(nm.k.length - ph.length) > Math.max(2, ph.length * 0.3)) continue;
         const s = 1 - lev(ph, nm.k) / Math.max(ph.length, nm.k.length);
         if (s < 0.72) continue;
-        const v = s * w * (evo ? 0.45 : 1) + (k > 1 ? 0.02 * k : 0);
-        if (v > (out.get(nm.k) || 0)) out.set(nm.k, v);
+        const key = nm.to || nm.k, v = s * w * (evo ? 0.45 : 1) + (k > 1 ? 0.02 * k : 0);
+        if (v > (out.get(key) || 0)) out.set(key, v);
       }
     }
   });
@@ -1216,7 +1320,9 @@ function parseNums(text) {
 function rankCards(names, nums) {
   const R = setRank(), sc = new Map();
   const bump = (c, v) => sc.set(c, (sc.get(c) || 0) + v), numHit = new Set();
-  const topNames = [...names.entries()].sort((a, b) => b[1] - a[1]).filter((x, i, a) => i < 5 || x[1] >= a[0][1] * 0.95).slice(0, 14);
+  // top 5 species (Charizard, Charizard ex, Charizard V… count as one), plus anything close to the best
+  const base = k => k.replace(/ (ex|v|vmax|vstar|gx|ex δ|lv x|break|prime|legend|star|δ|v union|tag team gx|mega ex|m ex)$/, ''), sp = new Set();
+  const topNames = [...names.entries()].sort((a, b) => b[1] - a[1]).filter((x, i, a) => { const b = base(x[0]); if (x[1] < a[0][1] * 0.95 && sp.size >= 5 && !sp.has(b)) return false; sp.add(b); return true; }).slice(0, 24);
   topNames.forEach(([k, s]) => (cardIdx.byK.get(k) || []).forEach(c => bump(c, s * 3)));
   const seen = new Set();
   nums.forEach(({num, total}) => {
@@ -1293,18 +1399,24 @@ async function scanCanvas(cv, cropped) {
   const thumb = src.toDataURL('image/jpeg', 0.7);
   const stage = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><span class="spin"></span><b>${t}</b><div class="pbar"><i id="ocrP"></i></div></div></div>`; };
   stage('Připravuji čtení karty…');
-  ocrLog = m => { const b = $('ocrP'); if (b && m && typeof m.progress === 'number') b.style.width = Math.round(m.progress * 100) + '%'; if (m && /loading|initializ/i.test(m.status || '') && $('scanOut')) { const s = $('scanOut').querySelector('b'); if (s && m.progress < 1) s.textContent = 'Stahuji rozpoznávání textu (jen poprvé, ~4 MB)…'; } };
+  ocrLog = m => { const b = $('ocrP'); if (b && m && typeof m.progress === 'number') b.style.width = Math.round(m.progress * 100) + '%'; if (m && /loading|initializ/i.test(m.status || '') && $('scanOut')) { const s = $('scanOut').querySelector('b'); if (s && m.progress < 1) s.textContent = `Stahuji čtení textu${scanLang !== 'en' ? ' pro ' + langOf(scanLang).n.toLowerCase() : ''} (jen poprvé, ${CJK(scanLang) ? '~10' : '~4'} MB)…`; } };
   try {
-    const [w] = await Promise.all([loadOCR(), loadIndex()]);
+    const lang = scanLang, asian = CJK(lang);
+    const [w] = await Promise.all([loadOCR(lang), loadIndex(), lang !== 'en' ? loadNames().catch(() => null) : null]);
     stage('Čtu jméno a číslo karty…');
     const lines = [], texts = [];
     const read = async (c, psm, wt) => {
-      await w.setParameters({tessedit_pageseg_mode:String(psm)});
+      await w.setParameters({tessedit_pageseg_mode:String(psm), preserve_interword_spaces:asian ? '1' : '0'});
       const {data} = await w.recognize(c);
       texts.push(data.text || '');
       (data.text || '').split('\n').map(s => s.trim()).filter(s => s.length > 2).forEach((t, i) => lines.push({t, w:wt(i)}));
     };
-    if (card) {
+    if (card && asian) {
+      // name bar: wide and tight crops, Asian scripts need a bigger picture
+      await read(region(card, 0.02, 0.015, 0.8, 0.13, 1400), 6, () => 0.85);
+      await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 7, () => 1);
+      if (rankCards(nameScores(lines, lang), []).length < 1) await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 6, () => 0.95);
+    } else if (card) {
       await read(region(card, 0.02, 0.015, 0.8, 0.13, 900), 6, () => 1);
       // collector number: bottom corners, big, light-on-dark flipped, only number characters
       await w.setParameters({tessedit_char_whitelist:'0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZ'});
@@ -1315,47 +1427,50 @@ async function scanCanvas(cv, cropped) {
       await w.setParameters({tessedit_char_whitelist:''});
       if (!parseNums(texts.join('\n')).length) await read(region(card, 0, 0.86, 1, 0.14, 1500), 11, () => 0.6);
     }
-    let names = nameScores(lines), nums = parseNums(texts.join('\n'));
+    // Asian prints are numbered differently from the English ones – the number would mislead
+    const numsOf = () => asian ? [] : parseNums(texts.join('\n'));
+    let names = nameScores(lines, lang), nums = numsOf();
     let best = rankCards(names, nums);
     if (!card || !best.length || best[0].s < 2.6) {
       stage('Čtu celou kartu…');
       const k = Math.min(1, 1600 / Math.max(src.width, src.height));
       await read(region(src, 0, 0, 1, 1, src.width * k), 11, i => Math.max(0.55, 0.95 - i * 0.03));
-      names = nameScores(lines); nums = parseNums(texts.join('\n'));
+      names = nameScores(lines, lang); nums = numsOf();
       best = rankCards(names, nums);
     }
     // the picture decides between versions with the same name (30 Charizards…)
     if (card && best.length > 1) {
       stage('Porovnávám obrázek s databází…');
       const me = artDesc(card), pool = [], inP = new Set(), per = {};
-      const addP = x => { if (pool.length < 110 && !inP.has(x)) { inP.add(x); pool.push(x); } };
+      const addP = x => { if (pool.length < (asian ? 160 : 110) && !inP.has(x)) { inP.add(x); pool.push(x); } };
       best.filter(x => x.n).forEach(addP);
       const g0 = best[0].c.k;
-      best.forEach(x => { per[x.c.k] = (per[x.c.k] || 0) + 1; if (per[x.c.k] <= (x.c.k === g0 ? 45 : 18)) addP(x); });
+      best.forEach(x => { per[x.c.k] = (per[x.c.k] || 0) + 1; if (per[x.c.k] <= (x.c.k === g0 ? 45 : asian ? 30 : 18)) addP(x); });
       const ds = await Promise.all(pool.map(x => imgDesc(x.c)));
       pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : null; x.s += x.v != null ? Math.max(0, x.v - 0.3) * 6 : 0; });
       best = pool.sort((a, b) => b.s - a.s).concat(best.filter(x => !inP.has(x)));
     }
-    if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2)])};
+    if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
     scanResult(thumb, best, names, nums);
   } catch (e) {
     const o = $('scanOut'); if (o) o.innerHTML = `<div class="err">${navigator.onLine === false ? 'Poprvé je potřeba internet – stáhne se databáze karet a rozpoznávání textu.' : 'Kartu se nepodařilo přečíst. Zkus to znovu.'}</div>`;
   } finally { scanBusy = false; ocrLog = null; }
 }
 let scanCands = [];
+const langHint = () => CJK(scanLang) ? `<p class="note">${langOf(scanLang).n}: hledám v anglické databázi podle jména Pokémona a obrázku. Karty, které vyšly jen v Asii, tu nenajdu – přidej je přes hledání.</p>` : `<p class="note">Je karta v jiném jazyce? Přepni jazyk vpravo nahoře (teď: ${esc(langOf(scanLang).c)}) – jinak se jméno přečte špatně.</p>`;
 function scanResult(thumb, best, names, nums) {
   const o = $('scanOut'); if (!o) return;
   const top = best[0], sure = top && top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2), nameK = [...names.entries()].sort((a, b) => b[1] - a[1])[0];
   const read = [nameK ? (cardIdx.byK.get(nameK[0]) || [{name:nameK[0]}])[0].name : null, nums[0] ? `${nums[0].num}/${nums[0].total}` : null].filter(Boolean).join(' · ');
   scanCands = best.slice(0, 12).map(x => x.c);
   if (!top) {
-    o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><b>Kartu jsem nepoznal</b><p class="mute" style="margin:4px 0 0;font-size:14px">${read ? `Přečetl jsem jen „${esc(read)}“. ` : ''}Zkus víc světla a kartu rovně přes celý rámeček – nebo ji najdi podle jména.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-addopen>Najít podle jména</button></div></div>`;
+    o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><b>Kartu jsem nepoznal</b><p class="mute" style="margin:4px 0 0;font-size:14px">${read ? `Přečetl jsem jen „${esc(read)}“. ` : ''}Zkus víc světla a kartu rovně přes celý rámeček – nebo ji najdi podle jména.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-addopen>Najít podle jména</button></div></div>${langHint()}`;
     return;
   }
   const tile = (c, i) => cardTile(fromIdx(c), {lang:scanLang, act:'sadd', info:true, picked:ownedQty(c.id, scanLang), setLabel:setNm(c.sid), loading:!cardCache[c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
   o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(top.c.name)}</b><span class="mute" style="font-size:13px">${esc(setNm(top.c.sid))} · #${esc(top.c.localId)}${read ? ` · přečteno „${esc(read)}“` : ''}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? 'Našel jsem ji – klepni pro přidání.' : best.length > 1 ? 'Klepni na tu správnou verzi.' : 'Je to ona? Klepni pro přidání.'}</span></div></div>
     <div class="cgrid">${scanCands.map(tile).join('')}</div>
-    <p class="note">Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(nameK ? (cardIdx.byK.get(nameK[0]) || [{name:''}])[0].name : '')}">Hledat podle jména</button></p>`;
+    <p class="note">Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(nameK ? (cardIdx.byK.get(nameK[0]) || [{name:''}])[0].name : '')}">Hledat podle jména</button></p>${!sure || CJK(scanLang) ? langHint() : ''}`;
   scanCands.slice(0, 12).filter(c => !cardCache[c.id]).forEach(c => cardInfo(c.id).then(() => { if (!$('scanOut') || !scanCands.includes(c)) return; clearTimeout(addT); addT = setTimeout(() => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanCands.map(tile).join(''); }, 300); }).catch(() => {}));
 }
 
@@ -1495,13 +1610,14 @@ const findHit = key => { const [oid, hid] = String(key).split('|'); const o = op
 document.addEventListener('click', ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
-  if (d.lang) { draft.lang = d.lang; const p = prodDefaults(draft.product, draft.lang); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); goStep(1); }
-  else if (d.set) { const s = sets.find(x => x.id === d.set); if (!s) return; if (draft.setId !== s.id) { rarFilter = 'all'; hitQuery = ''; } Object.assign(draft, {setId:s.id, setName:s.name, setLogo:s.logo || ''}); hitScope = 'set'; saveDraft(); ensureSetCards(s.id); goStep(2); }
-  else if (d.quickset) { const s = (sets.find(x => x.id === d.quickset)) || (live.sets.find(x => x.id === d.quickset)); if (!s) return; Object.assign(draft, blankDraft(), {lang:draft.lang || 'en', setId:s.id, setName:s.name, setLogo:s.logo || '', step:2}); saveDraft(); ensureSetCards(s.id); location.hash = 'novy'; if (view === 'novy') renderWizard(); }
+  if (d.lang) { draft.lang = d.lang; const p = prodDefaults(draft.product, draft.lang, draft.setId); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); goStep(1); }
+  else if (d.set) { const s = sets.find(x => x.id === d.set); if (!s) return; if (draft.setId !== s.id) { rarFilter = 'all'; hitQuery = ''; } Object.assign(draft, {setId:s.id, setName:s.name, setLogo:s.logo || ''}); hitScope = 'set'; { const p = prodDefaults(draft.product, draft.lang, s.id); if (!draft.priceTouched) draft.price = p.cz; } saveDraft(); ensureSetCards(s.id); goStep(2); }
+  else if (d.lcard) { const c = liveCard(d.lcard); if (c) openCard(liveHit(c), 'en'); }
+  else if (d.quickset) { const s = (sets.find(x => x.id === d.quickset)) || (live.sets.find(x => x.id === d.quickset)); if (!s) return; Object.assign(draft, blankDraft(), {lang:draft.lang || 'en', setId:s.id, setName:s.name, setLogo:s.logo || '', step:2}); { const p = prodDefaults(draft.product, draft.lang, s.id); draft.packs = p.p; draft.price = p.cz; } saveDraft(); ensureSetCards(s.id); location.hash = 'novy'; if (view === 'novy') renderWizard(); }
   else if (d.era) { eraFilter = d.era; renderSetGrid(true); }
   else if (d.step != null) goStep(+d.step);
   else if (d.go != null) goStep(+d.go);
-  else if (d.prod) { draft.product = d.prod; const p = prodDefaults(d.prod, draft.lang); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); renderProdStep(); updLsc(); }
+  else if (d.prod) { draft.product = d.prod; const p = prodDefaults(d.prod, draft.lang, draft.setId); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); renderProdStep(); updLsc(); }
   else if (d.scope) { hitScope = d.scope; if (hitScope === 'all') searchGlobal(hitQuery); renderHitsStep(); }
   else if (d.rar) { rarFilter = d.rar; document.querySelectorAll('#rfil .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.rar === rarFilter)); renderGallery(); }
   else if (d.card) addHit(d.card);
@@ -1514,6 +1630,12 @@ document.addEventListener('click', ev => {
   else if (d.hitd) { const h = draft.hits.find(x => x.id === d.hitd); if (h) openCard(h, draft.lang); }
   else if (d.pinc != null) { const h = draft.hits[+d.pinc]; h.qty++; saveDraft(); $('pq').textContent = h.qty; renderPicked(); renderGallery(); renderFoot(); updLsc(); }
   else if (d.pdec != null) { const h = draft.hits[+d.pdec]; if (h.qty > 1) { h.qty--; $('pq').textContent = h.qty; } saveDraft(); renderPicked(); renderGallery(); renderFoot(); updLsc(); }
+  else if (d.pdel != null || d.cdec) {
+    const i = d.cdec ? draft.hits.findIndex(h => h.id === d.cdec) : +d.pdel, h = draft.hits[i]; if (!h) return;
+    if (d.cdec && h.qty > 1) { h.qty--; saveDraft(); renderPicked(); renderGallery(); renderFoot(); updLsc(); return; }
+    draft.hits.splice(i, 1); saveDraft(); renderPicked(); renderGallery(); renderFoot(); updLsc();
+    toast(`Odebráno: ${h.name}`, () => { draft.hits.splice(i, 0, h); saveDraft(); if (draft.step === 3) { renderPicked(); renderGallery(); } renderFoot(); updLsc(); });
+  }
   else if (d.prm != null) { const i = +d.prm, [h] = draft.hits.splice(i, 1); saveDraft(); closeSheet(); renderPicked(); renderGallery(); renderFoot(); updLsc(); toast(`Odebráno: ${h.name}`, () => { draft.hits.splice(i, 0, h); saveDraft(); if (draft.step === 3) renderHitsStep(); renderFoot(); updLsc(); }); }
   else if (t.id === 'saveBtn') saveOpening();
   else if (d.open) openDetail(d.open);
@@ -1619,7 +1741,7 @@ addEventListener('hashchange', route);
 // ---------------- boot ----------------
 view = '';
 route();
-loadSets(); loadRate();
+loadSets(); loadRate(); loadSealed();
 if (hasSess() || /[?&](code|error_description)=/.test(location.search)) loadSB().catch(() => {});
 Promise.resolve(window.IMG_FALLBACK || {}).then(d => {
   imgStatic = d || {};
