@@ -458,3 +458,59 @@ footer a{color:var(--mute)}
 .pp .bar{height:10px;border-radius:9px;background:var(--s3);overflow:hidden}.pp .bar i{display:block;height:100%;border-radius:9px;background:var(--fire)}
 .pp b{font-size:14px;text-align:right}.pp small{grid-column:3;color:var(--mute);font-size:11.5px;text-align:right;margin-top:-6px}
 .pt.dim{opacity:.55}
+
+/* mobile: card tile meta never collides with the price */
+.ct .mt{flex-direction:column;align-items:flex-start;gap:1px}
+.ct .mt .pr{order:-1}
+.ct .mt>span:not(.pr){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scard.srow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center;text-align:left}
+.srow .ring{width:120px;height:120px;margin:0}
+.srow .verd{font-size:clamp(18px,5.4vw,22px);overflow-wrap:anywhere}
+@media(max-width:420px){
+  .scard.srow{grid-template-columns:1fr;text-align:center;gap:8px;padding:20px 16px}
+  .srow .ring{margin:0 auto}
+  .brand b{font-size:15px}
+  .brand{gap:8px}.brand svg{width:30px;height:30px}
+  .top .wrap{gap:8px}
+  .ib.acc{margin-right:2px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .kpi{padding:12px 14px}
+  .kpi b{font-size:clamp(15px,4.6vw,20px)}
+  .verd{font-size:clamp(20px,6.4vw,26px);overflow-wrap:anywhere}
+  .sft .btn{flex:1 1 auto}
+  .sft .sp{display:none}
+}
+@media(max-width:420px){.sft{gap:6px;padding-left:12px;padding-right:12px}.sft .btn{padding:0 10px;font-size:14px;white-space:nowrap}}
+/* in the wizard the phone gets the whole height: no bottom menu, the wizard bar sits at the bottom */
+@media(max-width:899px){
+  body[data-view=novy] .bnav{display:none}
+  body[data-view=novy] .wfoot{bottom:calc(var(--safe-b) + 8px)}
+  body[data-view=novy] main{padding-bottom:24px!important}
+}
+@media(max-width:420px){
+  .ptiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .pt{padding:10px 11px}.pt b{font-size:13.5px}.pt small{font-size:12px}
+  .ltiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .lt{min-height:92px;padding:14px 12px}
+}
+@media(max-width:420px){
+  .wfoot{padding:8px;gap:8px}
+  .wfoot .info{font-size:0;padding-left:2px;min-width:0}
+  .wfoot .info b{font-size:14px;line-height:1.25}
+  .wfoot .info+.btn.fire{flex:0 0 auto;padding:0 18px}
+  .whead{gap:8px}.whead h1{font-size:20px;white-space:nowrap}
+  .lsc{font-size:13px}
+  .kv b{font-size:clamp(15px,4.8vw,20px)}
+  .ptitle{flex-wrap:wrap;row-gap:2px}
+  .ptitle .mute{font-size:12px!important}
+}
+@media(max-width:420px){.gt{padding:10px 12px}.gt b{font-size:clamp(14px,4.4vw,19px);white-space:nowrap}}
+@media(max-width:420px){
+  .install{flex-wrap:wrap;gap:10px 12px;padding:12px 14px}
+  .install svg{width:30px;height:30px}
+  .install p{flex:1 1 180px;min-width:0}
+  .install .btn{margin-left:auto}
+  .sh{flex-wrap:wrap;align-items:baseline;row-gap:2px}
+  .sh h2{font-size:20px}
+  .sh>.mute,.sh>span{font-size:12px!important}
+}
