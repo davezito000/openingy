@@ -405,3 +405,18 @@ footer a{color:var(--mute)}
 @media(max-width:420px){#dlg .cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .amsg[hidden]{display:none}
 .cam:not(.on)~.scanbar .shutter{visibility:hidden}
+
+/* account */
+.ib.acc{position:relative;margin-right:8px}
+.ib.acc.on::after{content:"";position:absolute;right:6px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--good,#35d07f);border:2px solid var(--bg)}
+.ib.acc.busy::after{background:#ffc400;animation:fpulse 1s infinite}
+.accme{display:flex;gap:14px;align-items:center;padding:14px;border-radius:18px;background:var(--s2)}
+.accme .av{width:48px;height:48px;border-radius:50%;background:var(--fire);display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;flex:none}
+.accme small{display:block;color:var(--mute);font-size:12px;font-weight:600}
+.accme b{word-break:break-all}
+.accst{display:flex;align-items:center;gap:8px;font-size:14px;margin:14px 0 6px}
+.accst .spin{width:16px;height:16px;border-width:2px}
+.accf{padding-top:4px}
+.accf input[type=email],.accf input[type=password]{background:var(--s2);border:2px solid transparent;border-radius:14px;min-height:50px;padding:10px 14px;font-size:16px;width:100%}
+.accf input:focus{border-color:var(--org);outline:0;background:var(--s1)}
+.install.acc{border-color:rgb(51 224 255/.18)}

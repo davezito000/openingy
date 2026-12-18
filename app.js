@@ -1,12 +1,12 @@
 {
 'use strict';
 const API = 'https://api.tcgdex.net/v2/en';
-const LS = {open:'pot.openings.v1', draft:'pot.draft.v2', set:'pot.settings.v1', cache:'pot.cards.v2', rate:'pot.rate.v1', live:'pot.live.v3', rar:'pot.rar.v1', img:'pot.img.v1', owned:'pot.owned.v1'};
+const LS = {open:'pot.openings.v1', draft:'pot.draft.v2', set:'pot.settings.v1', cache:'pot.cards.v2', rate:'pot.rate.v1', live:'pot.live.v3', rar:'pot.rar.v1', img:'pot.img.v1', owned:'pot.owned.v1', sync:'pot.sync.v1'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { return false; } if (k === LS.open || k === LS.owned || k === LS.set) try { scheduleSync(); } catch {} return true; };
 const fmtK = new Intl.NumberFormat('cs-CZ', {style:'currency', currency:'CZK', maximumFractionDigits:0});
 const kc = n => fmtK.format(Math.round(n || 0));
 const kcs = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtK.format(Math.abs(Math.round(n || 0)));
@@ -82,6 +82,185 @@ const prodOf = k => PRODUCTS.find(p => p.k === k) || PRODUCTS[PRODUCTS.length - 
 const prodDefaults = (k, lang) => { const p = prodOf(k), j = lang === 'ja' && JP_PRODUCTS[k]; return {p: j ? j.p : p.p, cz: j ? j.cz : p.cz}; };
 const saveDraft = () => save(LS.draft, draft);
 const persistOpenings = () => { if (!save(LS.open, openings)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); };
+// ---------------- ACCOUNT + CLOUD SYNC (Supabase) ----------------
+// everything still lives in localStorage; when signed in, it is merged with the user's row in Supabase
+const SB_URL = 'https://phoihnwqioptcspzmbfp.supabase.co', SB_KEY = 'sb_publishable_dtFU1tNNvEWE-h-62frxDQ_-yTbrQD9';
+const SB_TOKEN = 'sb-phoihnwqioptcspzmbfp-auth-token';
+let sb = null, sbP = null, accUser = null, syncing = false, syncAgain = false, syncErr = null, syncT = null, quietSave = false, accMode = 'in', recovering = false;
+const hasSess = () => { try { return !!localStorage.getItem(SB_TOKEN); } catch { return false; } };
+function loadSB() {
+  return sbP = sbP || (async () => {
+    if (!window.supabase) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.min.js'; s.onload = res; s.onerror = () => rej(new Error('sb')); document.head.appendChild(s); });
+    sb = window.supabase.createClient(SB_URL, SB_KEY, {auth:{flowType:'pkce', persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
+    sb.auth.onAuthStateChange((ev, session) => {
+      const was = accUser && accUser.id;
+      accUser = session ? session.user : null;
+      if (ev === 'PASSWORD_RECOVERY') { recovering = true; setTimeout(openAccount, 0); }
+      if (accUser && accUser.id !== was) { setTimeout(() => { sync(true); }, 0); }
+      accUI();
+    });
+    const {data} = await sb.auth.getSession();
+    accUser = data.session ? data.session.user : null;
+    if (/[?&](code|error_description)=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
+    accUI();
+    return sb;
+  })().catch(e => { sbP = null; throw e; });
+}
+function hashOf(v) {
+  const s = JSON.stringify(v, (k, x) => k === '_t' ? undefined : x) || '';
+  let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + s.length.toString(36);
+}
+function mergeList(L, R, key, del) {
+  const m = new Map();
+  R.forEach(x => { if (x && x[key] != null) m.set(x[key], x); });
+  L.forEach(x => { if (!x || x[key] == null) return; const o = m.get(x[key]); if (!o || (x._t || 0) >= (o._t || 0)) m.set(x[key], x); });
+  return [...m.values()].filter(x => !(del[key + ':' + x[key]] >= (x._t || 0)));
+}
+function scheduleSync(ms) { if (!accUser || quietSave) return; clearTimeout(syncT); syncT = setTimeout(() => sync(), ms ?? 1500); }
+async function sync(first) {
+  if (!sb || !accUser) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; syncErr = null; accUI();
+  const uidNow = accUser.id;
+  try {
+    const now = Date.now(), meta = load(LS.sync, {});
+    const known = meta.uid === uidNow ? meta.h || {} : {};
+    // what changed or disappeared here since the last sync
+    openings.forEach(o => { if (known['id:' + o.id] !== hashOf(o)) o._t = now; });
+    owned.forEach(x => { if (known['uid:' + x.uid] !== hashOf(x)) x._t = now; });
+    const del = Object.assign({}, meta.uid === uidNow ? meta.del || {} : {});
+    const have = new Set([...openings.map(o => 'id:' + o.id), ...owned.map(x => 'uid:' + x.uid)]);
+    Object.keys(known).forEach(k => { if (!have.has(k)) del[k] = Math.max(del[k] || 0, now); });
+    let sT = meta.uid === uidNow ? meta.sT || 0 : 0;
+    if (meta.uid !== uidNow || meta.sh !== hashOf(settings)) sT = now;
+    const {data:row, error} = await sb.from('user_data').select('data').eq('user_id', uidNow).maybeSingle();
+    if (error) throw error;
+    const R = (row && row.data) || {};
+    // first sign-in on this device: account settings win over local defaults
+    if (meta.uid !== uidNow && R.settings) sT = 0;
+    Object.entries(R.del || {}).forEach(([k, v]) => { if (!(del[k] >= v)) del[k] = v; });
+    Object.keys(del).forEach(k => { if (now - del[k] > 180 * 864e5) delete del[k]; });
+    const before = hashOf([openings, owned, settings]), nLocal = openings.length;
+    const mo = mergeList(openings, R.openings || [], 'id', del), mc = mergeList(owned, R.owned || [], 'uid', del);
+    let ms = settings;
+    if ((R.sT || 0) > sT && R.settings) { ms = Object.assign({}, DEF_SETTINGS, R.settings); sT = R.sT; }
+    const {error:e2} = await sb.from('user_data').upsert({user_id:uidNow, data:{v:1, openings:mo, owned:mc, settings:ms, sT, del}, updated_at:new Date().toISOString()});
+    if (e2) throw e2;
+    if (!accUser || accUser.id !== uidNow) return;
+    openings = mo; owned = mc; settings = ms;
+    quietSave = true; save(LS.open, openings); save(LS.owned, owned); save(LS.set, settings); quietSave = false;
+    const h = {}; openings.forEach(o => h['id:' + o.id] = hashOf(o)); owned.forEach(x => h['uid:' + x.uid] = hashOf(x));
+    save(LS.sync, {uid:uidNow, email:accUser.email, h, sh:hashOf(settings), sT, del, last:Date.now()});
+    if (hashOf([openings, owned, settings]) !== before) {
+      ownLang = scanLang = settings.ownLang || ownLang;
+      if (!$('dlg').open) render();
+      if (first && openings.length > nLocal) toast(`Načteno z účtu: ${openings.length} ${plural(openings.length, 'opening', 'openingy', 'openingů')}, ${owned.length} ${plural(owned.length, 'karta', 'karty', 'karet')} ve sbírce.`);
+    }
+  } catch (e) {
+    syncErr = !navigator.onLine ? 'Jsi offline – odešle se, až budeš online.' : /user_data|schema cache|PGRST/i.test(String(e && (e.message || e.code))) ? 'Databáze v Supabase ještě není připravená (chybí tabulka).' : 'Synchronizace se nepovedla, zkusím to znovu.';
+  } finally {
+    syncing = false; accUI();
+    if (syncAgain) { syncAgain = false; scheduleSync(300); }
+  }
+}
+const ago = t => { const s = Math.round((Date.now() - t) / 1000); return s < 10 ? 'právě teď' : s < 60 ? `před ${s} s` : s < 3600 ? `před ${Math.round(s / 60)} min` : s < 86400 ? `před ${Math.round(s / 3600)} h` : fmtDate(new Date(t).toISOString().slice(0, 10)); };
+function accUI() {
+  const b = $('accBtn'); if (b) { b.classList.toggle('on', !!accUser); b.classList.toggle('busy', syncing); b.setAttribute('aria-label', accUser ? `Účet – ${accUser.email}` : 'Přihlásit se'); }
+  const st = $('accSync'); if (st) st.innerHTML = syncStatus();
+  const hb = $('accBox'); if (hb && accUser) hb.remove();
+}
+function syncStatus() {
+  const m = load(LS.sync, {});
+  if (syncing) return '<span class="spin"></span> Synchronizuji…';
+  if (syncErr) return `<span class="neg">${esc(syncErr)}</span>`;
+  return m.last ? `<span class="pos">✓</span> Uloženo v účtu ${ago(m.last)}` : 'Zatím nesynchronizováno';
+}
+const AUTH_ERR = [
+  [/invalid login credentials/i, 'Špatný e-mail nebo heslo.'],
+  [/already registered|already been registered|user_already_exists/i, 'Tenhle e-mail už účet má – přihlas se.'],
+  [/email not confirmed/i, 'Nejdřív potvrď e-mail – odkaz ti přišel do schránky (mrkni i do spamu).'],
+  [/at least 6|password.*(short|weak)|weak_password/i, 'Heslo musí mít aspoň 6 znaků.'],
+  [/rate limit|too many|over_email_send_rate/i, 'Moc pokusů za krátkou dobu. Zkus to za chvíli.'],
+  [/invalid.*email|email.*invalid|validate email/i, 'Tohle nevypadá jako platný e-mail.'],
+  [/same.*password|different from the old/i, 'Nové heslo musí být jiné než staré.'],
+  [/fetch|network|load failed/i, 'Nejde se připojit k serveru. Zkontroluj internet.'],
+];
+const authMsg = e => { const t = String((e && (e.message || e.code)) || e); const f = AUTH_ERR.find(([r]) => r.test(t)); return f ? f[1] : 'Něco se nepovedlo: ' + t; };
+function accNote(t, ok) { const n = $('accMsg'); if (!n) return; n.hidden = !t; n.className = ok ? 'amsg' : 'err'; n.innerHTML = t || ''; }
+function openAccount() {
+  if (recovering) {
+    sheet(`<div class="shd"><span class="grab"></span><h3>Nové heslo</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+     <form class="sbd accf" id="pwForm"><p class="mute" style="margin-top:0">Zadej nové heslo k účtu ${esc(accUser ? accUser.email : '')}.</p>
+       <div class="field"><label for="aPw2">Nové heslo</label><input type="password" id="aPw2" autocomplete="new-password" minlength="6" required></div>
+       <div id="accMsg" hidden></div>
+       <button type="submit" class="btn fire block" id="aGo">Uložit heslo</button></form>`);
+    return;
+  }
+  if (accUser) {
+    const m = load(LS.sync, {});
+    sheet(`<div class="shd"><span class="grab"></span><h3>Účet</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+     <div class="sbd">
+       <div class="accme"><span class="av">${esc((accUser.email || '?')[0].toUpperCase())}</span><div><small>Přihlášen jako</small><b>${esc(accUser.email)}</b></div></div>
+       <p class="accst" id="accSync">${syncStatus()}</p>
+       <p class="mute" style="font-size:14px">Openingy, sbírka i nastavení se ukládají do účtu samy. Přihlas se stejným e-mailem v mobilu i na počítači a všude uvidíš totéž.</p>
+       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn sm fire" data-accsync>Synchronizovat teď</button><button type="button" class="btn sm ghost" data-accout>Odhlásit se</button></div>
+       <p class="note">Po odhlášení se data z tohoto zařízení smažou – v účtu zůstanou a po přihlášení se vrátí.${m.last ? '' : ' Zatím ale nic synchronizováno nebylo.'}</p>
+     </div>`);
+    return;
+  }
+  sheet(`<div class="shd"><span class="grab"></span><h3>${accMode === 'up' ? 'Nový účet' : accMode === 'reset' ? 'Zapomenuté heslo' : 'Přihlášení'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <form class="sbd accf" id="accForm" novalidate>
+     <p class="mute" style="margin-top:0;font-size:14px">${accMode === 'reset' ? 'Pošlu ti e-mail s odkazem na nastavení nového hesla.' : 'S účtem máš openingy a sbírku v mobilu i na počítači a nepřijdeš o ně ani se smazáním prohlížeče. Bez účtu zůstávají jen v tomhle zařízení.'}</p>
+     ${accMode !== 'reset' ? `<div class="seg" role="group" aria-label="Přihlášení nebo registrace" style="margin-bottom:14px"><button type="button" data-accmode="in" aria-pressed="${accMode === 'in'}">Přihlásit</button><button type="button" data-accmode="up" aria-pressed="${accMode === 'up'}">Nový účet</button></div>` : ''}
+     <div class="field"><label for="aEmail">E-mail</label><input type="email" id="aEmail" autocomplete="email" inputmode="email" required value="${esc(load(LS.sync, {}).email || '')}"></div>
+     ${accMode !== 'reset' ? `<div class="field" style="margin-top:12px"><label for="aPw">Heslo${accMode === 'up' ? ' (aspoň 6 znaků)' : ''}</label><input type="password" id="aPw" autocomplete="${accMode === 'up' ? 'new-password' : 'current-password'}" minlength="6" required></div>` : ''}
+     <div id="accMsg" hidden style="margin-top:12px"></div>
+     <button type="submit" class="btn fire block" id="aGo" style="margin-top:16px">${accMode === 'up' ? 'Vytvořit účet' : accMode === 'reset' ? 'Poslat odkaz' : 'Přihlásit se'}</button>
+     <p style="text-align:center;margin:14px 0 0;font-size:14px">${accMode === 'reset' ? '<button type="button" class="lnk" data-accmode="in">Zpět na přihlášení</button>' : accMode === 'in' ? '<button type="button" class="lnk" data-accmode="reset">Zapomenuté heslo?</button>' : '<span class="mute">Data, která už tu máš, se do nového účtu přenesou.</span>'}</p>
+   </form>`);
+  loadSB().catch(() => accNote('Nepodařilo se načíst přihlašování. Zkontroluj internet.'));
+}
+async function accSubmit(form) {
+  const go = $('aGo'), email = ($('aEmail') || {}).value?.trim(), pw = ($('aPw') || $('aPw2') || {}).value || '';
+  if (form.id === 'accForm') {
+    if (!/^\S+@\S+\.\S+$/.test(email || '')) return accNote('Zadej e-mail.');
+    if (accMode !== 'reset' && pw.length < 6) return accNote('Heslo musí mít aspoň 6 znaků.');
+  } else if (pw.length < 6) return accNote('Heslo musí mít aspoň 6 znaků.');
+  go.disabled = true; accNote('');
+  const back = location.origin + location.pathname;
+  try {
+    await loadSB();
+    if (form.id === 'pwForm') {
+      const {error} = await sb.auth.updateUser({password:pw}); if (error) throw error;
+      recovering = false; closeSheet(); toast('Heslo změněno, jsi přihlášený.'); return;
+    }
+    if (accMode === 'reset') {
+      const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo:back}); if (error) throw error;
+      accNote(`Odkaz jsem poslal na <b>${esc(email)}</b>. Otevři ho v tomhle prohlížeči.`, true); return;
+    }
+    if (accMode === 'up') {
+      const {data, error} = await sb.auth.signUp({email, password:pw, options:{emailRedirectTo:back}}); if (error) throw error;
+      if (!data.session) { save(LS.sync, Object.assign(load(LS.sync, {}), {email})); accNote(`Hotovo! Na <b>${esc(email)}</b> ti přišel e-mail – klikni na odkaz pro potvrzení (mrkni i do spamu) a pak se přihlas.`, true); return; }
+    } else {
+      const {error} = await sb.auth.signInWithPassword({email, password:pw}); if (error) throw error;
+    }
+    closeSheet(); toast('Přihlášeno – ukládám data do účtu…');
+  } catch (e) { accNote(esc(authMsg(e))); }
+  finally { if ($('aGo')) $('aGo').disabled = false; }
+}
+async function accLogout() {
+  const b = document.querySelector('[data-accout]'); if (b) b.disabled = true;
+  clearTimeout(syncT); await sync();
+  if (syncErr && !confirm('Poslední změny se nepodařilo uložit do účtu a po odhlášení se ztratí. Odhlásit i tak?')) { if (b) b.disabled = false; return; }
+  try { await sb.auth.signOut(); } catch {}
+  accUser = null; openings = []; owned = []; draft = blankDraft();
+  [LS.open, LS.owned, LS.sync, LS.draft].forEach(k => { try { localStorage.removeItem(k); } catch {} });
+  closeSheet(); accUI(); render(); toast('Odhlášeno. Data jsou v bezpečí v účtu.');
+}
+document.addEventListener('submit', e => { if (e.target.id === 'accForm' || e.target.id === 'pwForm') { e.preventDefault(); accSubmit(e.target); } });
+addEventListener('online', () => scheduleSync(500));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && accUser && Date.now() - (load(LS.sync, {}).last || 0) > 30000) scheduleSync(200); });
 const setIdOf = cardId => String(cardId).slice(0, String(cardId).lastIndexOf('-'));
 
 // ---------------- network ----------------
@@ -388,6 +567,7 @@ function renderHome() {
       <div class="kpi"><span>Hity</span><b>${cnt(T.hits, 'int')}</b></div>
       <div class="kpi"><span>Hit rate</span><b>${T.packs ? `1 : ${dec(T.packs / Math.max(1, T.hits))}` : '–'}</b></div>
     </div>` : ''}
+    ${!accUser && !hasSess() ? `<div class="install acc" id="accBox"><svg viewBox="0 0 24 24" fill="none" stroke="#33e0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12a3.5 3.5 0 0 0 1 6.9z"/><path d="m9 14 2 2 4-4"/></svg><p><b>Ulož si data do účtu</b>Openingy a sbírka pak budou v mobilu i na počítači.</p><button type="button" class="btn sm fire" data-acc>Přihlásit</button></div>` : ''}
     ${!standalone ? `<div class="install" id="installBox"><svg viewBox="0 0 24 24" fill="none" stroke="#ff7a1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><p><b>Měj appku na ploše telefonu</b>${ios ? 'V Safari klepni na Sdílet a pak na Přidat na plochu.' : installEvt ? 'Nainstaluj si ji jedním klepnutím.' : 'V prohlížeči v telefonu zvol Přidat na plochu / Nainstalovat aplikaci.'}</p>${installEvt ? '<button type="button" class="btn sm fire" id="installBtn">Nainstalovat</button>' : ''}</div>` : ''}
     <div class="sh"><h2>Živě z Cardmarketu</h2><span class="mute" style="font-size:13px" id="liveNote"></span></div>
     <div id="liveBox"><div class="load"><span class="spin"></span>Načítám nejnovější kolekce…</div></div>
@@ -1356,6 +1536,10 @@ document.addEventListener('click', ev => {
   else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) scanCanvas(grabFrame(), true); }
   else if (d.dot != null) slideTo($('slides'), +d.dot);
   else if (t.id === 'setBtn') openSettings();
+  else if (t.id === 'accBtn' || d.acc !== undefined) openAccount();
+  else if (d.accmode) { accMode = d.accmode; openAccount(); }
+  else if (d.accsync !== undefined) { loadSB().then(() => sync()); }
+  else if (d.accout !== undefined) accLogout();
   else if (t.id === 'exportBtn') exportData();
   else if (t.id === 'installBtn' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; render(); }); }
   else if (t.id === 'sSave') {
@@ -1436,6 +1620,7 @@ addEventListener('hashchange', route);
 view = '';
 route();
 loadSets(); loadRate();
+if (hasSess() || /[?&](code|error_description)=/.test(location.search)) loadSB().catch(() => {});
 Promise.resolve(window.IMG_FALLBACK || {}).then(d => {
   imgStatic = d || {};
   Object.values(setCards).forEach(e => e.cards && e.cards.forEach(c => { const u = staticImg(c.id); if (u) c.image = u; }));
