@@ -798,7 +798,7 @@ function renderGallery() {
   const shown = list.slice(0, 320);
   g.innerHTML = shown.map(c => {
     const h = hitFromBrief(c, c._r), p = draft.hits.find(x => x.id === c.id);
-    return cardTile(h, {lang:draft.lang, act:'card', info:true, dec:'cdec', picked:p && p.qty, setLabel:c._set, loading:!cardCache[c.id]});
+    return cardTile(withLoc(h, draft.lang), {lang:draft.lang, act:'card', info:true, dec:'cdec', picked:p && p.qty, setLabel:c._set, loading:!cardCache[c.id]});
   }).join('');
   shown.slice(0, 90).filter(c => !cardCache[c.id] || Date.now() - cardCache[c.id].t >= TTL).forEach(c => cardInfo(c.id).then(() => { clearTimeout(galT); galT = setTimeout(() => { renderGallery(); }, 250); }).catch(() => {}));
 }
@@ -924,10 +924,10 @@ async function refreshPrices(list) {
 // ---------------- card detail ----------------
 async function openCard(h, lang, ctx) {
   lang = lang || 'en';
-  const L = h.loc, enName = h.name, K = L ? 1 : coef(lang);
+  const L = h.loc, J = isJaLoc(L), enName = h.name, K = J ? asiaRatio(lang) : coef(lang);
   if (L) h = Object.assign({}, h, {name:L.n || h.name, localId:L.l || h.localId, setName:L.sn || h.setName, rarity:h.rarity || L.r});
   const draw = info => {
-    const eurRaw = (info && info.e) || (L ? L.e : h.eur), adj = (eurRaw || 0) * K;
+    const eurRaw = info && info.e ? info.e : J ? (L.e != null ? L.e / K : null) : h.eur, adj = (eurRaw || 0) * K;
     const g = eurRaw ? graded(adj, h.setId || setIdOf(h.id)) : null;
     const R = rate();
     const ch = info && info.e7 && info.e30 ? (info.e7 - info.e30) / info.e30 * 100 : null;
@@ -938,7 +938,7 @@ async function openCard(h, lang, ctx) {
        <div>
          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="rp r${rarT(h.rarity)}">${esc(rarL(h.rarity))}</span><span class="mute" style="font-size:14px">#${esc(h.localId || '')} · ${esc(h.setName || (info && info.s) || '')}${info && info.il ? ' · ilustrace ' + esc(info.il) : ''}</span></div>
          <div class="kv" style="margin-top:14px">
-           <div><span>${L ? 'Raw (JP) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – trend`}</span><b>${eurRaw ? kc(adj * R) : '—'}</b></div>
+           <div><span>${J ? (lang === 'ja' ? 'Raw (JP) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – odhad z JP`) : `Raw (${esc(langOf(lang).c)}) – trend`}</span><b>${eurRaw ? kc(adj * R) : '—'}</b></div>
            <div><span>Průměr 7 dní</span><b>${info && info.e7 ? kc(info.e7 * K * R) : '—'}</b></div>
            <div><span>Průměr 30 dní</span><b>${info && info.e30 ? kc(info.e30 * K * R) : '—'}</b></div>
            <div><span>Nejlevnější nabídka</span><b>${info && info.lo ? kc(info.lo * K * R) : '—'}</b></div>
@@ -955,9 +955,9 @@ async function openCard(h, lang, ctx) {
        </div></div></div>
      ${ctx && ctx.edit != null ? `<div class="sft"><button type="button" class="btn sm ghost" data-prm="${ctx.edit}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.own ? `<div class="sft"><button type="button" class="btn sm ghost" data-orm="${esc(ctx.own)}" style="color:var(--bad)">Odebrat ze sbírky</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.back ? `<div class="sft"><button type="button" class="btn sm ghost" data-${ctx.back}>Zpět</button><span class="sp"></span><button type="button" class="btn fire" data-${ctx.back}="${esc(h.id)}">Přidat do sbírky</button></div>` : ctx && ctx.add ? `<div class="sft"><span class="sp"></span><button type="button" class="btn fire" data-addclose="${esc(h.id)}">Přidat do openingu</button></div>` : ''}`);
   };
-  if (L) {
+  if (J) {
     draw(cardCache['ja:' + L.id]);
-    try { const i = await jaInfo(L.id); if ($('dlg').open) draw(i); if (ctx && ctx.own) { const x = owned.find(o => o.uid === ctx.own); if (x && x.loc && i.e != null && x.loc.e !== i.e) { x.loc.e = i.e; persistOwned(); } } } catch {}
+    try { const i = await jaInfo(L.id); if ($('dlg').open) draw(i); if (ctx && ctx.own) { const x = owned.find(o => o.uid === ctx.own); if (x && x.loc && i.e != null && x.loc.e !== i.e * K) { x.loc.e = i.e * K; persistOwned(); } } } catch {}
     return;
   }
   draw(cardCache[h.id]);
@@ -1042,11 +1042,14 @@ function searchIdx(q, setId, tr) {
 const ownedQty = (id, lang) => owned.filter(x => x.id === id && x.lang === lang).reduce((a, x) => a + x.qty, 0);
 function addOwned(id, lang, src, loc) {
   lang = lang || ownLang;
-  let x = owned.find(o => o.id === id && o.lang === lang && (o.loc ? o.loc.id : null) === (loc ? loc.id : null) && (o.override == null || o.override === ''));
+  const jk = l => isJaLoc(l) ? l.id : null;
+  let x = owned.find(o => o.id === id && o.lang === lang && jk(o.loc) === jk(loc) && (o.override == null || o.override === ''));
   if (x) x.qty++;
   else {
     const c = (cardIdx && cardIdx.byId.get(id)) || {id};
-    x = Object.assign(fromIdx(c), {uid:uid(), lang, qty:1, override:null, added:todayStr(), src:src || 'manual'}, loc ? {loc} : {});
+    x = Object.assign(fromIdx(c), {uid:uid(), lang, qty:1, override:null, added:todayStr(), src:src || 'manual'});
+    if (!loc && EU(lang)) loc = euLoc(x, lang);
+    if (loc) x.loc = loc;
     owned.unshift(x);
     cardInfo(id).then(i => { Object.assign(x, {rarity:i.r || x.rarity, eur:i.e, name:x.name || i.n, image:x.image || i.img, localId:x.localId || i.l, setName:x.setName || i.s}); persistOwned(); if (view === 'sbirka' && !$('dlg').open) renderCollection(); if ($('addRes')) renderAddRes(); }).catch(() => {});
   }
@@ -1119,23 +1122,23 @@ function renderAddRes() {
     return;
   }
   if (kk(addQ).length < 2 && cjkNorm(addQ).length < 2 && !addSet && !parseQ(addQ).num) { g.innerHTML = '<div class="empty">Napiš jméno Pokémona (stačí část), případně i číslo karty. Nebo vyber sadu.</div>'; return; }
-  if (ownLang === 'ja' && !addSet && !addJaOff) {
-    if (!jaIdx) { g.innerHTML = '<div class="load"><span class="spin"></span>Načítám japonské karty…</div>'; loadJa().then(renderAddRes).catch(() => { addJaOff = true; renderAddRes(); }); return; }
-    const jl = searchJa(addQ);
+  if (CJK(ownLang) && !addSet && !addJaOff) {
+    if (!jaIdx) { g.innerHTML = `<div class="load"><span class="spin"></span>Načítám ${ASIA_ADJ[ownLang].toLowerCase()} karty…</div>`; loadJa().then(renderAddRes).catch(() => { addJaOff = true; renderAddRes(); }); return; }
+    const jl = searchJa(addQ, ownLang);
     if (jl.length) {
       const shown = jl.slice(0, 120);
-      g.innerHTML = `<p class="mute" style="grid-column:1/-1;margin:0;font-size:13px">Japonské karty${jl.length > shown.length ? ` – ${shown.length} z ${jl.length}, upřesni hledání` : ''} · <button type="button" class="lnk" data-aen>Zobrazit anglické</button></p>` +
-        shown.map(c => cardTile(jaTile(c), {lang:'en', act:'jadd', key:c.id, picked:ownedQtyJa(c.id), setLabel:jaSetNm(c.sid), loading:!cardCache['ja:' + c.id]})).join('');
+      g.innerHTML = `<p class="mute" style="grid-column:1/-1;margin:0;font-size:13px">${ASIA_ADJ[ownLang]} karty${jl.length > shown.length ? ` – ${shown.length} z ${jl.length}, upřesni hledání` : ''} · <button type="button" class="lnk" data-aen>Zobrazit anglické</button></p>` +
+        shown.map(c => cardTile(jaTile(c, ownLang), {lang:'en', act:'jadd', key:c.id, picked:ownedQtyJa(c.id, ownLang), setLabel:jaSetNm(c.sid), loading:!cardCache['ja:' + c.id]})).join('');
       shown.slice(0, 36).filter(c => !cardCache['ja:' + c.id]).forEach(c => jaInfo(c.id).then(() => { clearTimeout(addT); addT = setTimeout(renderAddRes, 300); }).catch(() => {}));
       return;
     }
   }
   const list = searchIdx(addQ, addSet);
-  const jaBack = ownLang === 'ja' && addJaOff ? `<p class="mute" style="grid-column:1/-1;margin:0;font-size:13px">Anglické karty · <button type="button" class="lnk" data-aen>Zobrazit japonské</button></p>` : '';
+  const jaBack = CJK(ownLang) && addJaOff ? `<p class="mute" style="grid-column:1/-1;margin:0;font-size:13px">Anglické karty · <button type="button" class="lnk" data-aen>Zobrazit ${ASIA_ADJ[ownLang].toLowerCase()}</button></p>` : '';
   if (!list.length) { g.innerHTML = `<div class="empty">Nic nenalezeno${addSet ? ' v téhle sadě' : ''}.</div>`; return; }
   const shown = list.slice(0, 120);
   g.innerHTML = jaBack + (list.length > shown.length ? `<p class="mute" style="grid-column:1/-1;margin:0;font-size:13px">Zobrazuji ${shown.length} z ${list.length} – upřesni hledání nebo vyber sadu.</p>` : '') +
-    shown.map(c => cardTile(fromIdx(c), {lang:ownLang, act:'oadd', info:true, picked:ownedQty(c.id, ownLang), setLabel:setNm(c.sid), loading:!cardCache[c.id]})).join('');
+    shown.map(c => cardTile(withLoc(fromIdx(c), ownLang), {lang:ownLang, act:'oadd', info:true, picked:ownedQty(c.id, ownLang), setLabel:setNm(c.sid), loading:!cardCache[c.id]})).join('');
   shown.slice(0, 48).filter(c => !cardCache[c.id] || Date.now() - cardCache[c.id].t >= TTL).forEach(c => cardInfo(c.id).then(() => { clearTimeout(addT); addT = setTimeout(renderAddRes, 300); }).catch(() => {}));
 }
 function addMsg(x) {
@@ -1145,13 +1148,63 @@ function addMsg(x) {
   m.classList.remove('pop'); void m.offsetWidth; m.classList.add('pop');
 }
 
+// ---------------- European prints (DE/FR/ES/IT/PT): same card ids as English, own names and pictures from TCGdex ----------------
+const EU = l => l === 'de' || l === 'fr' || l === 'es' || l === 'it' || l === 'pt';
+const isJaLoc = l => !!(l && (l.k === 'ja' || /^[A-Z]/.test(l.id || '')));
+const locSets = {}, locSetP = {};
+function locSet(lang, sid) {
+  const k = lang + ':' + sid;
+  if (locSets[k]) return Promise.resolve(locSets[k]);
+  return locSetP[k] = locSetP[k] || (async () => {
+    let d = null;
+    try { const c = await idbDo('readonly', s => s.get('loc:' + k)); if (c && Date.now() - c.t < 14 * 864e5) d = c.d; } catch {}
+    if (!d) {
+      const r = await getJSON(`https://api.tcgdex.net/v2/${lang}/sets/${encodeURIComponent(sid)}`).catch(e => e && e.status === 404 ? {} : null);
+      if (!r) { delete locSetP[k]; throw new Error('offline'); }
+      d = {sn:r.name || null, c:{}};
+      (r.cards || []).forEach(x => d.c[x.id] = [x.name, x.image || '']);
+      try { await idbDo('readwrite', s => s.put({t:Date.now(), d}, 'loc:' + k)); } catch {}
+    }
+    return locSets[k] = d;
+  })();
+}
+function euLoc(h, lang) {
+  if (!EU(lang) || !h || !h.id || /^ja:/.test(h.id)) return null;
+  const sid = h.setId || setIdOf(h.id), d = locSets[lang + ':' + sid];
+  if (!d) { locSet(lang, sid).then(locRefresh).catch(() => {}); return null; }
+  const x = d.c[h.id]; if (!x) return null;
+  return {id:h.id, n:x[0], img:x[1] || null, sn:d.sn || null, l:h.localId};
+}
+const withLoc = (h, lang) => { if (!h || h.loc || !EU(lang)) return h; const l = euLoc(h, lang); return l ? Object.assign({}, h, {loc:l}) : h; };
+// fill in the local version for cards saved before (or before the set was loaded)
+function locBackfill() {
+  let a = false, b = false, c = false;
+  owned.forEach(x => { if (!x.loc && EU(x.lang)) { const l = euLoc(x, x.lang); if (l) { x.loc = l; a = true; } } });
+  openings.forEach(o => { if (EU(o.lang)) (o.hits || []).forEach(h => { if (!h.loc) { const l = euLoc(h, o.lang); if (l) { h.loc = l; b = true; } } }); });
+  if (EU(draft.lang)) draft.hits.forEach(h => { if (!h.loc) { const l = euLoc(h, draft.lang); if (l) { h.loc = l; c = true; } } });
+  if (a) persistOwned(); if (b) persistOpenings(); if (c) saveDraft();
+  return a || b || c;
+}
+let locT = null, scanRerender = null;
+function locRefresh() {
+  clearTimeout(locT);
+  locT = setTimeout(() => {
+    const ch = locBackfill();
+    if ($('addRes')) renderAddRes();
+    if ($('scanOut') && scanRerender) scanRerender();
+    if (view === 'novy' && draft.step === 3) { renderGallery(); renderPicked(); }
+    if (ch && !$('dlg').open && (view === 'sbirka' || view === 'historie' || view === 'domu')) render();
+  }, 250);
+}
+
 // ---------------- Japanese cards: own index (data/ja.json), own pictures and Cardmarket JP prices ----------------
 let jaIdx = null, jaIdxP = null;
 const JA_SFX = /(VMAX|VSTAR|V-UNION|V|GX|EX|ex|BREAK|δ|LV\.X|TAG TEAM)\s*$/;
 const jaImgUrl = (code, sid, l) => !code || code === '?' ? null : code[0] === 't' ? `https://assets.tcgdex.net/ja/${code.slice(2)}/${sid}/${l}` : code[0] === 's' ? `https://images.scrydex.com/pokemon/${code.slice(2)}/small` : null;
 function loadJa() {
   if (jaIdx) return Promise.resolve(jaIdx);
-  return jaIdxP = jaIdxP || Promise.all([getJSON('data/ja.json'), loadNames(), loadIndex()]).then(([d]) => {
+  return jaIdxP = jaIdxP || Promise.all([getJSON('data/ja.json'), loadNames(), loadIndex(), getJSON('data/asia.json').catch(() => ({zh:{}, ko:{}}))]).then(([d, , , asia]) => {
+    const spRow = new Map(); nameRows.forEach(r => { const k = kk(r[0]); if (!spRow.has(k)) spRow.set(k, r); });
     // Japanese species name -> English name (longest match: "かがやくリザードン", "ペパーのヨクバリス", "メガリザードンX")
     const sp = new Map();
     nameRows.forEach(r => String(r[5] || '').split('|').forEach(x => { const c = cjkNorm(x); if (c.length >= 2 && !sp.has(c)) sp.set(c, r[0]); }));
@@ -1161,10 +1214,10 @@ function loadJa() {
       const sid = id.slice(0, id.lastIndexOf('-')), core = cjkNorm(n), en = core ? find(core) : null;
       const m = JA_SFX.exec(n), sfx = m ? m[1].toLowerCase().replace('lv.x', 'lv x') : '';
       const spk = en ? kk(en) : '', ek = spk && sfx && cardIdx.byK.has(spk + ' ' + sfx) ? spk + ' ' + sfx : spk;
-      const c = {id, l, n, sid, img:jaImgUrl(img, sid, l), core, sp:spk, ek, num:numKey(l), ord:(sets[sid] || [])[2] || 0};
+      const c = {id, l, n, sid, img:jaImgUrl(img, sid, l), core, sp:spk, ek, sfx0:m ? m[1] : '', num:numKey(l), ord:(sets[sid] || [])[2] || 0};
       cards.push(c); byId.set(id, c); if (spk) { if (!bySp.has(spk)) bySp.set(spk, []); bySp.get(spk).push(c); }
     });
-    return jaIdx = {cards, byId, bySp, sets};
+    return jaIdx = {cards, byId, bySp, sets, asia, spRow};
   }).catch(e => { jaIdxP = null; throw e; });
 }
 const jaSetNm = sid => (jaIdx && jaIdx.sets[sid] || [])[0] || sid;
@@ -1180,10 +1233,20 @@ function jaInfo(id, force) {
     cardCache[k] = v; delete inflight[k]; persistCache(); return v;
   }).catch(err => { delete inflight[k]; throw err; });
 }
-// card object for a tile (price is the real Japanese one, so the tile is drawn with lang 'en' = no coefficient)
-const jaTile = c => { const i = cardCache['ja:' + c.id]; return {id:c.id, name:c.n, localId:c.l, image:c.img, rarity:i && i.r, eur:i ? i.e : null, setId:c.sid, setName:jaSetNm(c.sid)}; };
-const jaLoc = c => { const i = cardCache['ja:' + c.id]; return {id:c.id, n:c.n, l:c.l, img:c.img, sn:jaSetNm(c.sid), e:i ? i.e : null, r:i ? i.r : null}; };
-const ownedQtyJa = id => owned.filter(x => x.loc && x.loc.id === id).reduce((a, x) => a + x.qty, 0);
+// Korean and Chinese cards are reprints of the Japanese sets (same picture and number): Japanese index, own names,
+// Chinese pictures where TCGdex has them; price = Japanese Cardmarket price × (language coefficient / Japanese coefficient)
+const asiaRatio = lang => lang === 'ja' ? 1 : coef(lang) / (coef('ja') || 0.75);
+function jaName(c, lang) {
+  if (lang === 'zh') { const z = jaIdx.asia.zh && jaIdx.asia.zh[c.id]; if (z) return z[0]; const r = jaIdx.spRow.get(c.sp); if (r && r[7]) return r[7] + c.sfx0; }
+  if (lang === 'ko') { const k = jaIdx.asia.ko && jaIdx.asia.ko[c.id]; if (k) return k; const r = jaIdx.spRow.get(c.sp); if (r && r[6]) return r[6] + c.sfx0; }
+  return c.n;
+}
+const jaImgFor = (c, lang) => { const z = lang === 'zh' && jaIdx.asia.zh && jaIdx.asia.zh[c.id]; return z && z[1] ? `https://assets.tcgdex.net/zh-tw/${z[1]}/${c.sid}/${c.l}` : c.img; };
+// card object for a tile (the price is already the right one, so the tile is drawn with lang 'en' = no coefficient)
+const jaTile = (c, lang = 'ja') => { const i = cardCache['ja:' + c.id]; return {id:c.id, name:jaName(c, lang), localId:c.l, image:jaImgFor(c, lang), rarity:i && i.r, eur:i && i.e != null ? i.e * asiaRatio(lang) : null, setId:c.sid, setName:jaSetNm(c.sid)}; };
+const jaLoc = (c, lang = 'ja') => { const i = cardCache['ja:' + c.id]; return {k:'ja', id:c.id, n:jaName(c, lang), l:c.l, img:jaImgFor(c, lang), sn:jaSetNm(c.sid), e:i && i.e != null ? i.e * asiaRatio(lang) : null, r:i ? i.r : null}; };
+const ownedQtyJa = (id, lang) => owned.filter(x => x.loc && x.loc.id === id && x.lang === lang).reduce((a, x) => a + x.qty, 0);
+const ASIA_ADJ = {ja:'Japonské', ko:'Korejské', zh:'Čínské'};
 const urlDesc = (key, url) => {
   if (descCache.has(key)) return descCache.get(key);
   const pr = !url ? Promise.resolve(null) : new Promise(res => {
@@ -1205,11 +1268,11 @@ async function enFor(c) {
   let best = pool[0], bv = -2; pool.forEach((x, i) => { if (ds[i]) { const v = corr(me, ds[i]); if (v > bv) { bv = v; best = x; } } });
   return best;
 }
-async function addJa(jid, src) {
+async function addJa(jid, src, lang = 'ja') {
   const c = jaIdx && jaIdx.byId.get(jid); if (!c) return null;
   const en = await enFor(c).catch(() => null);
-  const x = addOwned(en ? en.id : 'ja:' + c.id, 'ja', src, jaLoc(c));
-  jaInfo(c.id).then(i => { if (x.loc) { x.loc.e = i.e; x.loc.r = i.r; if (i.r && !x.rarity) x.rarity = i.r; persistOwned(); if (view === 'sbirka' && !$('dlg').open) renderCollection(); } }).catch(() => {});
+  const x = addOwned(en ? en.id : 'ja:' + c.id, lang, src, jaLoc(c, lang));
+  jaInfo(c.id).then(i => { if (x.loc) { x.loc.e = i.e != null ? i.e * asiaRatio(lang) : null; x.loc.r = i.r; if (i.r && !x.rarity) x.rarity = i.r; persistOwned(); if (view === 'sbirka' && !$('dlg').open) renderCollection(); } }).catch(() => {});
   return x;
 }
 // Japanese ranking: species from the read name, the number (Japanese numbering!) and the picture
@@ -1255,14 +1318,16 @@ function visTop(me16, k) {
   return out;
 }
 // manual search: Japanese name, English name or number
-function searchJa(q) {
+function searchJa(q, lang = 'ja') {
   const cj = cjkNorm(q), {name, num, total} = parseQ(translateQ(q));
   let l = jaIdx.cards;
-  if (cj.length >= 2) l = l.filter(c => c.core.includes(cj));
+  if (cj.length >= 2 && lang === 'ja' && l.some(c => c.core.includes(cj))) l = l.filter(c => c.core.includes(cj));
+  else if (cj.length >= 2 && !name) return [];
   else if (name) l = l.filter(c => c.ek.includes(name) || c.sp.includes(name));
   if (num) l = l.filter(c => c.num === num);
   if (total) l = l.filter(c => String(jaOfficial(c.sid)) === total);
-  return l.slice().sort((a, b) => (!!b.img - !!a.img) || b.ord - a.ord || String(a.l).localeCompare(String(b.l), undefined, {numeric:true}));
+  const zh = lang === 'zh' && jaIdx.asia.zh ? c => !!jaIdx.asia.zh[c.id] : () => false;
+  return l.slice().sort((a, b) => (zh(b) - zh(a)) || (!!b.img - !!a.img) || b.ord - a.ord || String(a.l).localeCompare(String(b.l), undefined, {numeric:true}));
 }
 
 // ---------------- SCANNER ----------------
@@ -1556,8 +1621,8 @@ async function scanCanvas(cv, cropped) {
       await read(region(card, 0.02, 0.015, 0.8, 0.13, 1400), 6, () => 0.85);
       await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 7, () => 1);
       if (rankCards(nameScores(lines, lang), []).length < 1) await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 6, () => 0.95);
-      if (lang === 'ja') {
-        // Japanese cards have their own numbering – read it for the Japanese index
+      if (asian) {
+        // Japanese (and Korean/Chinese) cards have their own numbering – read it for the Japanese index
         await w.setParameters({tessedit_char_whitelist:'0123456789/'});
         // dark digits on a light strip, bottom left ("086/100")
         for (const [x0, y0, ww, hh, sz, inv] of [[0.08, 0.94, 0.3, 0.045, 800, false], [0.03, 0.932, 0.42, 0.058, 900, false], [0, 0.895, 0.5, 0.1, 1300, true]]) {
@@ -1588,10 +1653,10 @@ async function scanCanvas(cv, cropped) {
       names = nameScores(lines, lang); nums = numsOf();
       best = rankCards(names, nums);
     }
-    // Japanese card: answer with the Japanese print itself
-    if (lang === 'ja') {
+    // Japanese / Korean / Chinese card: answer with that print itself
+    if (asian) {
       try {
-        stage('Hledám japonskou verzi…');
+        stage(`Hledám ${lang === 'ja' ? 'japonskou' : lang === 'ko' ? 'korejskou' : 'čínskou'} verzi…`);
         const [, vis] = await Promise.all([loadJa(), card ? loadJaVis().catch(() => null) : null]);
         let jb = rankJa(names, parseNums(texts.join('\n')));
         const me = card ? artDesc(card) : null, vtop = [];
@@ -1609,7 +1674,7 @@ async function scanCanvas(cv, cropped) {
             jb = pool.sort((a, b) => b.s - a.s).concat(jb.filter(x => !pool.includes(x)));
           }
           if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, ja:true, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:jb.slice(0, 5).map(x => [x.c.id, x.c.n, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
-          scanResultJa(thumb, jb);
+          scanResultJa(thumb, jb, lang);
           return;
         }
       } catch {}
@@ -1633,14 +1698,15 @@ async function scanCanvas(cv, cropped) {
   } finally { scanBusy = false; ocrLog = null; }
 }
 let scanCands = [], scanJa = [];
-function scanResultJa(thumb, best) {
+function scanResultJa(thumb, best, lang = 'ja') {
   const o = $('scanOut'); if (!o) return;
   const top = best[0], sure = (top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2)) || (top.v >= 0.75 && (!best[1] || (best[1].v || 0) < top.v - 0.25));
   scanJa = best.slice(0, 12).map(x => x.c);
-  const tile = (c, i) => cardTile(jaTile(c), {lang:'en', act:'jadd', key:c.id, picked:ownedQtyJa(c.id), setLabel:jaSetNm(c.sid), loading:!cardCache['ja:' + c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
-  o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(top.c.n)}</b><span class="mute" style="font-size:13px">${esc(jaSetNm(top.c.sid))} · #${esc(top.c.l)}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? 'Našel jsem ji – klepni pro přidání.' : 'Klepni na tu správnou verzi.'}</span></div></div>
+  const tile = (c, i) => cardTile(jaTile(c, lang), {lang:'en', act:'jadd', key:c.id, picked:ownedQtyJa(c.id, lang), setLabel:jaSetNm(c.sid), loading:!cardCache['ja:' + c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
+  scanRerender = () => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanJa.map(tile).join(''); };
+  o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(jaName(top.c, lang))}</b><span class="mute" style="font-size:13px">${esc(jaSetNm(top.c.sid))} · #${esc(top.c.l)}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? 'Našel jsem ji – klepni pro přidání.' : 'Klepni na tu správnou verzi.'}</span></div></div>
     <div class="cgrid">${scanJa.map(tile).join('')}</div>
-    <p class="note">Japonské karty s cenou z Cardmarketu (JP). Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(top.c.n)}">Hledat podle jména</button></p>`;
+    <p class="note">${lang === 'ja' ? 'Japonské karty s cenou z Cardmarketu (JP).' : lang === 'ko' ? 'Korejské karty mají stejnou ilustraci a číslo jako japonské – obrázek je z japonské verze, cena je odhad podle japonské (koeficient v Nastavení).' : 'Čínské karty: obrázek čínské verze, kde je k dispozici, jinak japonské. Cena je odhad podle japonské (koeficient v Nastavení).'} Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(jaName(top.c, lang))}">Hledat podle jména</button></p>`;
   scanJa.filter(c => !cardCache['ja:' + c.id]).forEach(c => jaInfo(c.id).then(() => { if (!$('scanOut') || !scanJa.includes(c)) return; clearTimeout(addT); addT = setTimeout(() => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanJa.map(tile).join(''); }, 300); }).catch(() => {}));
 }
 const langHint = () => CJK(scanLang) ? `<p class="note">${langOf(scanLang).n}: hledám v anglické databázi podle jména Pokémona a obrázku. Karty, které vyšly jen v Asii, tu nenajdu – přidej je přes hledání.</p>` : `<p class="note">Je karta v jiném jazyce? Přepni jazyk vpravo nahoře (teď: ${esc(langOf(scanLang).c)}) – jinak se jméno přečte špatně.</p>`;
@@ -1653,7 +1719,7 @@ function scanResult(thumb, best, names, nums) {
     o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><b>Kartu jsem nepoznal</b><p class="mute" style="margin:4px 0 0;font-size:14px">${read ? `Přečetl jsem jen „${esc(read)}“. ` : ''}Zkus víc světla a kartu rovně přes celý rámeček – nebo ji najdi podle jména.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-addopen>Najít podle jména</button></div></div>${langHint()}`;
     return;
   }
-  const tile = (c, i) => cardTile(fromIdx(c), {lang:scanLang, act:'sadd', info:true, picked:ownedQty(c.id, scanLang), setLabel:setNm(c.sid), loading:!cardCache[c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
+  const tile = (c, i) => cardTile(withLoc(fromIdx(c), scanLang), {lang:scanLang, act:'sadd', info:true, picked:ownedQty(c.id, scanLang), setLabel:setNm(c.sid), loading:!cardCache[c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
   o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(top.c.name)}</b><span class="mute" style="font-size:13px">${esc(setNm(top.c.sid))} · #${esc(top.c.localId)}${read ? ` · přečteno „${esc(read)}“` : ''}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? 'Našel jsem ji – klepni pro přidání.' : best.length > 1 ? 'Klepni na tu správnou verzi.' : 'Je to ona? Klepni pro přidání.'}</span></div></div>
     <div class="cgrid">${scanCands.map(tile).join('')}</div>
     <p class="note">Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(nameK ? (cardIdx.byK.get(nameK[0]) || [{name:''}])[0].name : '')}">Hledat podle jména</button></p>${!sure || CJK(scanLang) ? langHint() : ''}`;
@@ -1837,7 +1903,7 @@ document.addEventListener('click', ev => {
   else if (d.oadd) { addMsg(addOwned(d.oadd, ownLang, 'manual')); renderAddRes(); }
   else if (d.jadd) {
     const src = $('scanOut') ? 'scan' : 'manual';
-    addJa(d.jadd, src).then(x => { if (!x) return; addMsg(x); if ($('addRes')) renderAddRes(); const o = $('scanOut'); if (o) { o.innerHTML = ''; const b = document.querySelector('#dlg .sbd'); if (b) b.scrollTo({top:0, behavior:'smooth'}); } });
+    addJa(d.jadd, src, src === 'scan' ? scanLang : ownLang).then(x => { if (!x) return; addMsg(x); if ($('addRes')) renderAddRes(); const o = $('scanOut'); if (o) { o.innerHTML = ''; const b = document.querySelector('#dlg .sbd'); if (b) b.scrollTo({top:0, behavior:'smooth'}); } });
   }
   else if (d.aen) { addJaOff = !addJaOff; renderAddRes(); }
   else if (d.sadd) { addMsg(addOwned(d.sadd, scanLang, 'scan')); const o = $('scanOut'); if (o) o.innerHTML = ''; const b = document.querySelector('#dlg .sbd'); if (b) b.scrollTo({top:0, behavior:'smooth'}); }
@@ -1887,7 +1953,7 @@ document.addEventListener('change', async ev => {
   if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
   else if (t.id === 'addLang' || t.id === 'scanLang') { if (t.id === 'addLang') ownLang = t.value; else scanLang = t.value; settings.ownLang = t.value; save(LS.set, settings); renderAddRes(); }
-  else if (t.dataset.olang) { const x = owned.find(o => o.uid === t.dataset.olang); if (x) { x.lang = t.value; if (x.loc && x.lang !== 'ja') delete x.loc; persistOwned(); openCard(x, x.lang, {own:x.uid}); } }
+  else if (t.dataset.olang) { const x = owned.find(o => o.uid === t.dataset.olang); if (x) { x.lang = t.value; delete x.loc; locBackfill(); persistOwned(); openCard(x, x.lang, {own:x.uid}); } }
   else if (t.id === 'scanF') { const f = t.files[0]; t.value = ''; if (!f) return; try { const cv = await fileCanvas(f); scanCanvas(cv, false); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
   else if (t.id === 'importF') {
     const f = t.files[0]; if (!f) return;

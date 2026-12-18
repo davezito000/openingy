@@ -71,6 +71,18 @@ def main():
     order = {s['id']: i for i, s in enumerate(sets)}
     js = {s['id']: [s['name'], (s.get('cardCount') or {}).get('official') or 0, order[s['id']]] for s in sets}
     json.dump({'sets': js, 'cards': out}, open(OUT, 'w'), separators=(',', ':'), ensure_ascii=False)
+    # Chinese (traditional) and Korean prints of the same Japanese sets: own names, Chinese pictures where TCGdex has them
+    ids = {c[0] for c in out}
+    asia = {'zh': {}, 'ko': {}}
+    for c in get('https://api.tcgdex.net/v2/zh-tw/cards') or []:
+        if c['id'] not in ids: continue
+        m = re.match(r'https://assets\.tcgdex\.net/zh-tw/([^/]+)/', c.get('image') or '')
+        asia['zh'][c['id']] = [c['name'], m.group(1) if m else '']
+    for c in get('https://api.tcgdex.net/v2/ko/cards') or []:
+        if c['id'] in ids: asia['ko'][c['id']] = c['name']
+    if asia['zh']:
+        json.dump(asia, open('data/asia.json', 'w'), separators=(',', ':'), ensure_ascii=False)
+    print('asia: zh', len(asia['zh']), 'ko', len(asia['ko']))
     print('ja: s obrázkem', sum(1 for c in out if len(c) > 3 and c[3] != '?'))
 
 if __name__ == '__main__':

@@ -1,5 +1,5 @@
 // Offline shell + cache for card data and images.
-const V = 'denik-v10';
+const V = 'denik-v11';
 const SHELL = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest', './img-fallback.js', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
