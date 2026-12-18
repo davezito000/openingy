@@ -1,5 +1,5 @@
 // Offline shell + cache for card data and images.
-const V = 'denik-v8';
+const V = 'denik-v9';
 const SHELL = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest', './img-fallback.js', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -11,7 +11,8 @@ self.addEventListener('activate', e => {
 
 async function networkFirst(req) {
   const c = await caches.open(V + '-shell');
-  try { const r = await fetch(req); if (r.ok) c.put(req, r.clone()); return r; }
+  // revalidate with the server (ETag) so a new version shows right away, not after the 10 min HTTP cache
+  try { const r = await fetch(req, {cache: 'no-cache'}); if (r.ok) c.put(req, r.clone()); return r; }
   catch { return (await c.match(req, {ignoreSearch: true})) || (await c.match('./index.html')); }
 }
 async function apiNetworkFirst(req, name) {
