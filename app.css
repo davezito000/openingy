@@ -555,3 +555,19 @@ footer a{color:var(--mute)}
 .cgsave{width:100%;margin-top:14px}
 @media(max-width:760px){.cggrid{grid-template-columns:1fr;gap:18px}.cgslot{gap:10px;padding:10px}.cgslot b{font-size:14px}}
 @media(min-width:900px){.seg2{display:none}}
+
+/* live capture */
+.lvq{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;z-index:1}.cam.on .lvq{display:block}
+.lvq polygon{fill:rgb(255 255 255/.06);stroke:#fff;stroke-width:3;stroke-linejoin:round}
+.cam.seen .lvq polygon{stroke:var(--yel)}.cam.lock .lvq polygon{stroke:var(--good);fill:rgb(53 208 127/.1)}
+.cam.seen .frame i{outline-color:var(--yel)}.cam.lock .frame i{outline-color:var(--good)}
+.lvp{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:2;display:none;max-width:calc(100% - 28px);padding:9px 16px;border-radius:999px;background:rgb(0 0 0/.72);color:#fff;font-size:15px;font-weight:600;line-height:1.25;text-align:center;width:max-content}
+.cam.on .lvp:not(:empty){display:block}.cam.lock .lvp{background:rgb(16 78 47/.92)}
+.lvn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3}.lvn[hidden]{display:none}
+.cam.hold video{opacity:.35}.cam.hold .frame,.cam:not(.on) .lvn{display:none}
+.cam.snap::after{content:"";position:absolute;inset:0;background:#fff;pointer-events:none;z-index:4;animation:lvsnap .35s ease-out forwards}
+@keyframes lvsnap{from{opacity:.75}to{opacity:0}}
+@media(prefers-reduced-motion:reduce){.cam.snap::after{display:none}}
+.scanbar .shutter{width:50px;height:50px}
+.cgnext{display:flex;align-items:center;gap:12px;background:var(--s2);border-radius:16px;padding:10px 12px;margin-top:14px}
+.cgnext img{width:40px;border-radius:4px;flex:none}.cgnext div{flex:1}.cgnext b,.cgnext span{display:block;font-size:14px;line-height:1.3}.cgnext span{color:var(--mute);font-variant-numeric:tabular-nums}.cgnext .btn{flex:none}

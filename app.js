@@ -1463,16 +1463,16 @@ const torchBtn = () => '<button type="button" class="torch" id="torchB" aria-lab
 // leaving the app (home screen, another tab) must not leave the camera and the light on
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { camPaused = !!camStream; const b = $('torchB'), c = $('cam'); stopCam(); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); } if (c) c.classList.remove('on'); } else if (camPaused && $('camV')) { camPaused = false; if (camMode === 'grade') startCam(3840, 2160); else startCam(); } });
 addEventListener('pagehide', () => stopCam());
-function openScanner() {
-  camMode = 'scan';
+function openScanner(keep) {
+  camMode = 'scan'; if (!keep) liveLast = null; liveWeak = false;
   sheet(`<div class="shd"><span class="grab"></span><h3>Skenovat kartu</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">
      <div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>
-       ${torchBtn()}
+       ${torchBtn()}${liveUi()}
        <label class="camfb" for="scanF"><b>${ICON.cam}</b><span>Vyfotit kartu</span><small>Karta přes celou fotku, rovně, bez odlesku</small></label></div>
      <div class="scanbar">
        <select id="scanLang" aria-label="Jazyk karty">${LANGS.map(l => `<option value="${l.k}"${l.k === scanLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select>
-       <button type="button" class="shutter" id="shot" aria-label="Vyfotit" disabled></button>
+       <button type="button" class="shutter" id="shot" aria-label="Vyfotit ručně" disabled></button>
        <label class="btn sm ghost" for="scanF">Fotka</label><input type="file" id="scanF" accept="image/*" capture="environment" hidden>
      </div>
      <div id="scanMsg" class="amsg" hidden></div>
@@ -1489,20 +1489,132 @@ async function startCam(W = 1920, H = 1440) {
     const v = $('camV');
     if (!$('dlg').open || !v || tok !== camTok || document.visibilityState === 'hidden') { st.getTracks().forEach(t => t.stop()); return; }
     camStream = st; v.srcObject = st; await v.play().catch(() => {});
-    box.classList.add('on'); $('shot').disabled = false;
+    if (tok !== camTok) return; box.classList.add('on'); $('shot').disabled = false; liveStart();
   } catch {}
 }
-// crop exactly what is inside the on-screen frame
-function grabFrame(pad = 0.08) {
+// what is inside the on-screen frame (plus a bit of surroundings), in video pixels
+function camRect(pad = 0.08) {
   const v = $('camV'), fr = document.querySelector('#cam .frame i');
   const vr = v.getBoundingClientRect(), r = fr.getBoundingClientRect(), vw = v.videoWidth, vh = v.videoHeight;
-  const sc = Math.max(vr.width / vw, vr.height / vh), ox = (vr.width - vw * sc) / 2, oy = (vr.height - vh * sc) / 2;
-  const sx = Math.max(0, (r.left - vr.left - ox - pad * r.width) / sc), sy = Math.max(0, (r.top - vr.top - oy - pad * r.height) / sc);
-  const sw = Math.min(vw - sx, r.width / sc + (r.left - vr.left - ox) / sc - sx + pad * r.width / sc), sh = Math.min(vh - sy, r.height / sc + (r.top - vr.top - oy) / sc - sy + pad * r.height / sc);
-  const cv = document.createElement('canvas'); cv.width = Math.round(sw); cv.height = Math.round(sh);
-  cv.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+  const sc = Math.max(vr.width / vw, vr.height / vh), ox = (vr.width - vw * sc) / 2, oy = (vr.height - vh * sc) / 2, fx = (r.left - vr.left - ox) / sc, fy = (r.top - vr.top - oy) / sc, fw = r.width / sc, fh = r.height / sc;
+  const sx = Math.max(0, fx - pad * fw), sy = Math.max(0, fy - pad * fh);
+  return {v, sx, sy, sw:Math.min(vw, fx + fw * (1 + pad)) - sx, sh:Math.min(vh, fy + fh * (1 + pad)) - sy, sc, ox, oy};
+}
+function grabFrame(cv, R) {
+  R = R || camRect(); cv = cv || document.createElement('canvas'); const w = Math.round(R.sw), h = Math.round(R.sh);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  cv.getContext('2d').drawImage(R.v, R.sx, R.sy, R.sw, R.sh, 0, 0, w, h);
   return cv;
 }
+
+// ---- live capture: nobody presses a button, the best moment of the video is taken ----
+// Every frame is rated (edges of the card, sharpness, motion, light, reflections, angle). While the card is held still
+// the best full-resolution frame is kept; it is used once it is good and nothing better comes for a moment.
+// scan = card recognition, grade = centering (stricter: waits longer and wants a straight view)
+const LV = {scan:{hold:550, n:4, quiet:280, max:2600, size:0.36}, grade:{hold:1200, n:7, quiet:450, max:4500, size:0.46}};
+const LV_PATCH = [[0.35, 0.05], [0.5, 0.3], [0.3, 0.5], [0.7, 0.62], [0.5, 0.75], [0.25, 0.94]], LV_P = 96;
+const LV_BACK = Float32Array.from(atob('pNX/t94HzewR4Pwf2/ca4Pwd4v0fzO8UrtP3Egng+wAJEg31CQf4GRT9FBIL8wkfpc71DQPjEgjoGhDzCwb4BP3mIw7O4fkYpc304/QYP0JVMhgpHfkNzusSqNQAstoDxegNHCU8QycsBfP4OO7wNOr3zPAZo9UBtNf9KC5DQUJF+f4BP0FBNzI1KS9Dstb8pM30xuQHMjVAGx4fRkhIPD5GKS9DyekNstoCptD6utr/8P4XJyw9QEJR5fEPptH65f4fGgnS9PTnAgH7HRT6EgjsBf3ipNL7+Q4kHxsLJx8ADQn0FxDz/wQKFAnZr9P21Pca8Qss7ggq4/8h4/8jyecNs9f+pNP9'), c => (c.charCodeAt(0) << 24 >> 24) / 40); // fingerprint of the card back
+let lvC = null, liveLast = null, liveWeak = false, scanFound = false;
+const mkCv = (w, h) => { const c = document.createElement('canvas'); if (w) { c.width = w; c.height = h; } return c; };
+// fingerprint of a photo: the card and the whole picture
+function liveSig(cv, q) { const im = cvData(cv), k = [[0, 0], [im.w - 1, 0], [im.w - 1, im.h - 1], [0, im.h - 1]], all = Vision.look(im, k).sig; return {q:q ? Vision.look(im, q).sig : all, all}; }
+function liveStart() {
+  const o = $('scanOut'), shown = camMode === 'scan' && o && o.innerHTML.trim();
+  lvC = {tok:camTok, m:LV[camMode], grade:camMode === 'grade', state:'look', work:mkCv(), sm:mkCv(), pt:mkCv(LV_P * 3, LV_P * 2), w:null, retry:0, t0:performance.now(), seen:performance.now()};
+  if (shown) liveHold(); else liveSay(lvC, 'Namiř na kartu', '');
+  setTimeout(liveTick, 120);
+}
+function liveTick() {
+  const L = lvC, v = $('camV'); if (!L || L.tok !== camTok || !camStream || !v) return;
+  const t = performance.now();
+  if (L.state === 'look' && !scanBusy && v.videoWidth && v.currentTime !== L.ct) { L.ct = v.currentTime; try { liveLook(L, t); } catch (e) { if (location.hostname === 'localhost') console.error(e); } }
+  if (lvC === L) setTimeout(liveTick, Math.max(50, Math.min(250, performance.now() - t)));
+}
+function liveSay(L, txt, cls, now) {
+  const c = $('cam'), p = $('lvP'), t = performance.now(); if (!c || !p) return;
+  c.classList.toggle('seen', cls === 'seen'); c.classList.toggle('lock', cls === 'lock');
+  if (L.txt === txt || (!now && t - (L.sayT || 0) < 550)) return;
+  L.txt = txt; L.sayT = t; p.textContent = txt;
+}
+function liveOutline(R, q) {
+  const g = document.querySelector('#lvQ polygon'); if (!g) return;
+  g.setAttribute('points', q ? q.map(p => ((R.sx + p[0]) * R.sc + R.ox).toFixed(1) + ',' + ((R.sy + p[1]) * R.sc + R.oy).toFixed(1)).join(' ') : '');
+}
+// phones have little memory for big canvases: keep the one that is no longer needed
+function liveDrop(L) { if (L.w && L.w.best) L.spare = L.w.best.cv; L.w = null; }
+function liveLook(L, t) {
+  const R = camRect(), cv = grabFrame(L.work, R), W = cv.width, H = cv.height, k = Math.min(1, 460 / Math.max(W, H)), M = L.m;
+  const sw = Math.round(W * k), sh = Math.round(H * k); if (L.sm.width !== sw || L.sm.height !== sh) { L.sm.width = sw; L.sm.height = sh; }
+  const sx = L.sm.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'medium'; sx.drawImage(cv, 0, 0, sw, sh);
+  const im = cvData(L.sm), f = Vision.findQuad(im, true), all = [[0, 0], [sw - 1, 0], [sw - 1, sh - 1], [0, sh - 1]];
+  const A = Vision.look(im, all); let q = f && f.ok ? f.q : null;
+  // lost for a moment: follow the edges from the previous frame
+  if (!q && L.q && L.miss < 6) { const r = Vision.refine(im, L.q), w = Vision.dist(L.q[0], L.q[1]); if (r.every((p, i) => Vision.dist(p, L.q[i]) < w * 0.02)) { q = r; L.miss++; } } else if (q) L.miss = 0;
+  let I = q ? Vision.look(im, q) : A;
+  if (q && I.std < 10) { q = null; I = A; } // an empty table, a sheet of paper
+  const big = q && q.map(p => [(p[0] + 0.5) * W / sw - 0.5, (p[1] + 0.5) * H / sh - 0.5]);
+  liveOutline(R, big);
+  // movement since the last frame, as a share of the card width
+  const cw = q ? Vision.dist(q[0], q[1]) : sw; let mv = 1;
+  if (q && L.q) mv = q.reduce((x, p, i) => x + Vision.dist(p, L.q[i]), 0) / 4 / cw;
+  else if (L.grid) { let d = 0; for (let i = 0; i < A.grid.length; i++) d += Math.abs(A.grid[i] - L.grid[i]); mv = d / A.grid.length / 255; }
+  L.q = q; L.grid = A.grid;
+  // the card that was just taken has to go away (or be turned over) first
+  if (liveLast && Vision.same(A.sig, liveLast.all) > 0.82) { liveDrop(L); L.seen = t; return liveSay(L, L.grade ? 'Otoč kartu na zadní stranu' : 'Ukaž další kartu', ''); }
+  if (liveLast && q && Vision.same(I.sig, liveLast.q) > 0.7) { liveDrop(L); L.seen = t; return liveSay(L, L.grade ? 'Otoč kartu na zadní stranu' : 'Ukaž další kartu', ''); }
+  if (q && (!L.grade || cgSide === 'front') && Vision.same(I.sig, LV_BACK) > 0.72) { liveDrop(L); L.seen = t; return liveSay(L, 'Tohle je zadní strana, otoč kartu', 'seen'); }
+  let hard = '', weak = false;
+  if (q) {
+    L.seen = t; L.still = 0; const out = q.some(p => p[0] < 1.5 || p[1] < 1.5 || p[0] > sw - 2.5 || p[1] > sh - 2.5);
+    if (cw / sw < M.size) hard = 'Přibliž telefon ke kartě';
+    else if (out && L.grade) hard = 'Oddal telefon, ať je vidět celá karta';
+    else if (mv > 0.014) hard = 'Drž telefon klidně';
+  } else if (L.grade) hard = t - L.seen > 2500 ? 'Nevidím hrany karty, zkus podklad jiné barvy' : 'Namiř na kartu';
+  else {
+    // edges not visible (dark card on a dark table, busy background): a still, detailed picture will do after a while
+    if (mv > 0.02 || A.std < 14) L.still = 0; else if (!L.still) L.still = t;
+    if (!L.still || t - L.still < 1400 || t - L.seen < 1400) hard = t - L.seen > 4000 ? 'Dej kartu celou do rámečku' : 'Namiř na kartu'; else weak = true;
+  }
+  if (hard) {
+    if (L.w && (++L.bad > 3 || mv > 0.08)) liveDrop(L);
+    return liveSay(L, hard, q ? 'seen' : '');
+  }
+  L.bad = 0;
+  // sharpness on six patches of the card, read at (nearly) full resolution
+  const px = L.pt.getContext('2d', {willReadFrequently:true}), Q = big || [[0, 0], [W, 0], [W, H], [0, H]], r = LV_P * Math.max(1, Vision.dist(Q[0], Q[1]) / 900), at = Vision.homog(Q, 1, 1);
+  LV_PATCH.forEach(([u, v], i) => { const p = at(u, v); px.drawImage(cv, p[0] - r / 2, p[1] - r / 2, r, r, i % 3 * LV_P, (i / 3 | 0) * LV_P, LV_P, LV_P); });
+  const sharp = Vision.sharp(cvData(L.pt), LV_P), dark = I.lum < 48, hot = I.glare > 0.008, blur = sharp < 0.085, skew = L.grade && I.skew > 0.06;
+  const s = sharp * (1 - Math.min(0.6, mv * 25)) * (1 - Math.min(0.5, I.glare * 12)) * (1 - Math.min(0.5, I.skew * (L.grade ? 4 : 1))) * Math.min(1, 0.3 + I.lum / 80) * (I.lum > 225 ? 0.7 : 1) * (0.75 + 0.25 * Math.min(1, cw / sw / 0.75));
+  if (!L.w || L.w.weak !== weak) liveDrop(L), L.w = {t, n:0, best:null, up:t, weak};
+  const w = L.w, b = w.best; w.n++;
+  if (!b || s > b.s) { if (!b || s > b.s * 1.04) w.up = t; L.work = b ? b.cv : L.spare || mkCv(); if (!b) L.spare = null; w.best = {s, cv, q:big, sig:I.sig, all:A.sig, fine:!dark && !hot && !blur && !skew, sharp, glare:I.glare, t}; }
+  const age = t - w.t;
+  if (w.n >= M.n && ((w.best.fine && age > M.hold && t - w.up > M.quiet) || age > M.max)) return liveShoot(L, w.best, weak);
+  liveSay(L, blur ? 'Zaostřuji…' : dark ? (L.grade ? 'Málo světla, přisviť si lampou' : 'Málo světla, zapni blesk') : hot ? 'Odlesk, zkus kartu trochu natočit' : skew ? 'Drž telefon rovně nad kartou' : 'Drž, vybírám nejlepší snímek', 'lock');
+}
+function liveShoot(L, b, weak) {
+  L.w = null; L.still = 0; liveLast = {q:b.sig, all:b.all}; if (location.hostname === 'localhost') window.__lastShot = {cv:b.cv, sharp:b.sharp, glare:b.glare, weak, q:b.q, t:b.t};
+  const c = $('cam'); if (c) { c.classList.remove('snap'); void c.offsetWidth; c.classList.add('snap'); }
+  try { if (navigator.vibrate) navigator.vibrate(35); } catch {}
+  if (L.grade) { L.state = 'busy'; liveSay(L, 'Mám ji', 'lock', true); cgTake(b.cv, b.q); } else { liveWeak = weak; scanCanvas(b.cv, true, b.q); }
+}
+// the result is on the screen: wait, so it does not change under the finger
+function liveHold() { const L = lvC; if (!L) return; L.state = 'hold'; L.w = null; liveOutline(null, null); liveSay(L, '', '', true); const b = $('lvN'); if (b) b.hidden = false; const c = $('cam'); if (c) c.classList.add('hold'); }
+function liveResume(clear) {
+  const L = lvC, o = $('scanOut'); if (clear && o) o.innerHTML = '';
+  const b = $('lvN'), c = $('cam'); if (b) b.hidden = true; if (c) c.classList.remove('hold');
+  if (!L || L.tok !== camTok) return;
+  L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.seen = performance.now(); L.txt = null; liveSay(L, 'Namiř na kartu', '', true);
+  const sb = document.querySelector('#dlg .sbd'); if (sb) sb.scrollTo({top:0, behavior:'smooth'});
+}
+function liveAfterScan() {
+  const L = lvC; if (!L || L.tok !== camTok || !$('camV')) return;
+  if (scanFound) { L.retry = 0; liveHold(); const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
+  // not recognised: two more tries with another frame, then wait for a different picture
+  if (++L.retry <= 2) liveLast = null; else L.retry = 0;
+  L.state = 'look'; L.w = null; L.still = 0;
+}
+const liveUi = () => '<svg class="lvq" id="lvQ" aria-hidden="true"><polygon points=""/></svg><div class="lvp" id="lvP" role="status"></div><button type="button" class="btn fire lvn" id="lvN" data-lvnext hidden>Skenovat další</button>';
 async function fileCanvas(f, max = 2200) {
   const url = URL.createObjectURL(f);
   try {
@@ -1717,10 +1829,10 @@ function pickCrop(cv, det, detRect, cropped, vis) {
   out.getContext('2d').drawImage(cv, x, y, w, h, 0, 0, out.width, out.height);
   return {c:out, s:best.s};
 }
-async function scanCanvas(cv, cropped) {
-  if (scanBusy) return; scanBusy = true;
+async function scanCanvas(cv, cropped, quad) {
+  if (scanBusy) return; scanBusy = true; scanFound = false; const weak = liveWeak; liveWeak = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
   // exact: all four edges found, the card is straightened (sleeve, table and perspective are gone)
-  const exact = cardFromPhoto(cv), det = exact ? exact.cv : findCard(cv), detOk = !!exact || (det && (!cropped || det.width >= cv.width * 0.6));
+  const exact = cardFromPhoto(cv, cropped, quad), det = exact ? exact.cv : findCard(cv), detOk = !!exact || (det && (!cropped || det.width >= cv.width * 0.6));
   let card = detOk ? det : cropped ? cv : null, src = card || cv; scanShot = cv;
   let thumb = src.toDataURL('image/jpeg', 0.7);
   const stage = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><span class="spin"></span><b>${t}</b><div class="pbar"><i id="ocrP"></i></div></div></div>`; };
@@ -1833,7 +1945,8 @@ async function scanCanvas(cv, cropped) {
             jb = pool.sort((a, b) => b.s - a.s).concat(jb.filter(x => !pool.includes(x)));
           }
           if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, ja:true, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:jb.slice(0, 5).map(x => [x.c.id, x.c.n, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
-          scanResultJa(thumb, jb, lang);
+          if (weak && jb[0].s < 4) { scanResult(thumb, [], names, nums); return; }
+          scanFound = true; scanResultJa(thumb, jb, lang);
           return;
         }
       } catch {}
@@ -1858,10 +1971,11 @@ async function scanCanvas(cv, cropped) {
       best = pool.sort((a, b) => b.s - a.s).concat(best.filter(x => !inP.has(x)));
     }
     if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
-    scanResult(thumb, best, names, nums);
+    if (weak && best[0] && best[0].s < 4) best = [];
+    scanFound = !!best[0]; scanResult(thumb, best, names, nums);
   } catch (e) {
     const o = $('scanOut'); if (o) o.innerHTML = `<div class="err">${navigator.onLine === false ? 'Poprvé je potřeba internet – stáhne se databáze karet a rozpoznávání textu.' : 'Kartu se nepodařilo přečíst. Zkus to znovu.'}</div>`;
-  } finally { scanBusy = false; ocrLog = null; }
+  } finally { scanBusy = false; ocrLog = null; liveAfterScan(); }
 }
 if (location.hostname === 'localhost') window.__scanCanvas = (c, k) => scanCanvas(c, k);
 let scanCands = [], scanJa = [], scanShot = null;
@@ -2032,7 +2146,7 @@ document.addEventListener('error', e => {
 // measures the printed borders of a straightened card, looks for whitening along edges and corners
 // and turns it into a PSA/BGS estimate
 const CG_S = 12, CG_M = 24, CG_W = 63 * CG_S, CG_H = 88 * CG_S; // px per mm, margin around the card
-let cg = {card:null, front:null, back:null, side:'front', surf:0, sel:null, corners:false, busy:false}, cgSide = 'front', camMode = 'scan';
+let cg = {card:null, front:null, back:null, side:'front', surf:0, sel:null, corners:false, busy:false}, cgSide = 'front', camMode = 'scan', cgNew = false, cgFlow = false;
 
 // PSA: official grading standards (front / back, worse axis). BGS: Beckett scale.
 const PSA_C = [[10, 55, 75], [9, 60, 90], [8, 65, 90], [7, 70, 90], [6, 80, 90], [5, 85, 90], [3, 90, 90]];
@@ -2045,13 +2159,13 @@ const CG_LINE = {ol:'Levá hrana karty', or:'Pravá hrana karty', ot:'Horní hra
 const cvData = cv => { const c = cv.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, cv.width, cv.height); return {w:cv.width, h:cv.height, d:c.data}; };
 const dataCv = im => { const c = document.createElement('canvas'); c.width = im.w; c.height = im.h; c.getContext('2d', {willReadFrequently:true}).putImageData(new ImageData(im.d, im.w, im.h), 0, 0); return c; };
 // scanner: the card on a photo, straightened (null when its edges are not clear)
-function cardFromPhoto(cv) {
-  try { const im = cvData(cv), q = Vision.findQuad(im); if (!q || !q.ok) return null; return {cv:dataCv(Vision.warp(im, q.q, CG_W, CG_H, 0)), q:q.q, full:!!q.full}; } catch { return null; }
+function cardFromPhoto(cv, cam, quad) {
+  try { const im = cvData(cv); let q = Vision.findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:Vision.refine(im, quad), ok:true}; if (!q || !q.ok) return null; return {cv:dataCv(Vision.warp(im, q.q, CG_W, CG_H, 0)), q:q.q, full:!!q.full}; } catch { return null; }
 }
 
 // ---- measuring ----
-function cgMeasure(src, quad) {
-  const im = cvData(src), f = quad ? {q:Vision.refine(im, quad), ok:true} : Vision.findQuad(im);
+function cgMeasure(src, quad, cam) {
+  const im = cvData(src), f = quad ? {q:Vision.refine(im, quad), ok:true} : Vision.findQuad(im, cam);
   let q = f && f.q, ok = !!(f && f.ok);
   if (!q || !ok) { const h = Math.min(im.h * 0.8, im.w * 0.8 * Vision.AR), w = h / Vision.AR, x = (im.w - w) / 2, y = (im.h - h) / 2; q = q && ok ? q : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
   return cgWarp(src, im, q, ok);
@@ -2112,8 +2226,8 @@ function renderCentering() {
   const slot = (k, n, s) => { const p = cg[k]; return `<button type="button" class="cgslot${cg.side === k && p ? ' on' : ''}" ${p ? `data-cgside="${k}"` : `data-cgshot="${k}"`}>${p ? `<img src="${p.thumb || (p.thumb = p.cv.toDataURL('image/jpeg', 0.6))}" alt="">` : `<i>${ICON.cam}</i>`}<span><b>${n}</b><small>${p ? (() => { const r = cgRatios(p); return `${d1(Math.max(r.lr, 100 - r.lr))} / ${d1(Math.min(r.lr, 100 - r.lr))}`; })() : s}</small></span></button>`; };
   el.innerHTML = `${cgTabs('centering')}<div class="hhead"><h1>Centering</h1></div>
     ${C ? `<div class="cgcard">${C.img ? `<img src="${esc(imgSrc(C.img))}" alt="">` : ''}<div><b>${esc(C.name)}</b><small>${esc([C.set, C.no ? '#' + C.no : ''].filter(Boolean).join(' · '))}${C.eur ? ` · raw ${kc(C.eur * rate())}` : ''}</small></div><button type="button" class="ib" data-cgclear aria-label="Zrušit kartu">✕</button></div>` : ''}
-    ${!cg.front && !cg.back ? '<p class="mute cgintro">Vyfoť kartu a spočítám šířku okrajů na všech stranách, podívám se na hrany a rohy a odhadnu známku PSA a BGS. Polož ji na jednobarevný podklad, který má jinou barvu než okraj karty, bez blesku a nejlíp bez obalu.</p>' : ''}
-    <div class="cgslots">${slot('front', 'Přední strana', 'Vyfotit')}${slot('back', 'Zadní strana', 'Vyfotit – kvůli hranám')}</div>
+    ${!cg.front && !cg.back ? '<p class="mute cgintro">Ukaž kartu kameře a spočítám šířku okrajů na všech stranách, podívám se na hrany a rohy a odhadnu známku PSA a BGS. Polož ji na jednobarevný podklad, který má jinou barvu než okraj karty, bez blesku a nejlíp bez obalu.</p>' : ''}
+    <div class="cgslots">${slot('front', 'Přední strana', 'Spustit kameru')}${slot('back', 'Zadní strana', 'Přidat – kvůli hranám')}</div>
     ${P ? `<div class="cggrid"><div id="cgEdW">${cgEditor(P)}</div><div id="cgRes">${cgResult()}</div></div>` : cg.back || cg.front ? `<div id="cgRes">${cgResult()}</div>` : ''}`;
   if (P) cgBind();
 }
@@ -2221,21 +2335,32 @@ function openCentering(card, shot) {
   if (location.hash === '#centering') { if (view === 'centering') renderCentering(); } else location.hash = 'centering';
 }
 function openCgCam(side) {
-  cgSide = side; camMode = 'grade';
+  cgSide = side; camMode = 'grade'; liveLast = null; cgFlow = false;
   const n = side === 'back' ? 'zadní stranu' : 'přední stranu';
-  sheet(`<div class="shd"><span class="grab"></span><h3>Vyfoť ${n}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
-   <div class="sbd"><div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>${torchBtn()}
+  sheet(`<div class="shd"><span class="grab"></span><h3>Ukaž ${n}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd"><div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>${torchBtn()}${liveUi()}
        <label class="camfb" for="cgF"><b>${ICON.cam}</b><span>Vyfotit kartu</span><small>Celá karta i s kouskem podkladu</small></label></div>
-     <div class="scanbar"><span></span><button type="button" class="shutter" id="shot" aria-label="Vyfotit" disabled></button><label class="btn sm ghost" for="cgF">Fotka</label><input type="file" id="cgF" accept="image/*" hidden></div>
+     <div class="scanbar"><span></span><button type="button" class="shutter" id="shot" aria-label="Vyfotit ručně" disabled></button><label class="btn sm ghost" for="cgF">Fotka</label><input type="file" id="cgF" accept="image/*" hidden></div>
      <div id="scanMsg" class="amsg" hidden></div><div id="scanOut"></div>
-     <ul class="cgtips"><li>Jednobarevný podklad jiné barvy, než je okraj karty.</li><li>Foť kolmo shora a nech kolem karty trochu místa.</li><li>Nejpřesnější je ostrá fotka z foťáku nahraná přes „Fotka“.</li></ul></div>`);
+     <ul class="cgtips"><li>Jednobarevný podklad jiné barvy, než je okraj karty.</li><li>Drž telefon rovně nad kartou, snímek se vezme sám.</li><li>Nejpřesnější je ostrá fotka z foťáku nahraná přes „Fotka“.</li></ul></div>`);
   startCam(3840, 2160);
 }
-async function cgTake(cv) {
+async function cgTake(cv, quad) {
   const o = $('scanOut'); if (o) o.innerHTML = '<div class="load"><span class="spin"></span>Měřím okraje a hledám vady…</div>';
   await new Promise(r => setTimeout(r, 40));
-  try { cg[cgSide] = cgMeasure(cv); cg.side = cgSide; cg.sel = null; cg.corners = false; closeSheet(); renderCentering(); }
-  catch { if (o) o.innerHTML = '<div class="err">Fotku se nepodařilo změřit. Zkus to znovu.</div>'; }
+  const L = lvC && lvC.tok === camTok && camStream ? lvC : null;
+  try {
+    let p = cgMeasure(cv, null, !!camStream); if (!p.ok && quad) p = cgMeasure(cv, quad);
+    cg[cgSide] = p; cg.side = cgSide; cg.sel = null; cg.corners = false; cgNew = true;
+  } catch { if (o) o.innerHTML = '<div class="err">Fotku se nepodařilo změřit. Zkus to znovu.</div>'; if (L) { liveLast = null; L.state = 'look'; } return; }
+  if (!L || cgSide === 'back' || cg.back) { closeSheet(); return; }
+  // front done – the camera stays on and waits for the back
+  const r = cgRatios(cg.front); cgSide = 'back';
+  if (!liveLast) liveLast = liveSig(cv, cg.front.q);
+  cgFlow = true;
+  const h = document.querySelector('#dlg h3'); if (h) h.textContent = 'Teď otoč kartu';
+  if (o) o.innerHTML = `<div class="cgnext"><img src="${cg.front.thumb || (cg.front.thumb = cg.front.cv.toDataURL('image/jpeg', 0.6))}" alt=""><div><b>Přední strana hotová</b><span>${d1(Math.max(r.lr, 100 - r.lr))}/${d1(Math.min(r.lr, 100 - r.lr))} a ${d1(Math.max(r.tb, 100 - r.tb))}/${d1(Math.min(r.tb, 100 - r.tb))}</span></div><button type="button" class="btn sm ghost" data-cgdone>Přeskočit</button></div>`;
+  liveResume(false);
 }
 function cgCardOf(h, lang, uid) {
   const J = isJaLoc(h.loc), e = hitEurAdj(Object.assign({}, h, {eur:h.eur != null ? h.eur : (cardCache[h.id] || {}).e}), lang);
@@ -2279,7 +2404,7 @@ document.addEventListener('click', ev => {
   else if (d.card) addHit(d.card);
   else if (d.cinfo && ($('addRes') || $('scanOut'))) { const back = $('addRes') ? 'oaddback' : 'saddback'; const c = (cardIdx && cardIdx.byId.get(d.cinfo)) || {id:d.cinfo}; stopCam(); openCard(fromIdx(c), $('addRes') ? ownLang : scanLang, {back}); }
   else if (d.oaddback !== undefined) { if (d.oaddback) addOwned(d.oaddback, ownLang, 'manual'); openAddSheet(); if (d.oaddback) { const x = owned.find(o => o.uid === lastAdd); if (x) addMsg(x); } }
-  else if (d.saddback !== undefined) { if (d.saddback) addOwned(d.saddback, scanLang, 'scan'); openScanner(); if (d.saddback) { const x = owned.find(o => o.uid === lastAdd); if (x) addMsg(x); } }
+  else if (d.saddback !== undefined) { if (d.saddback) addOwned(d.saddback, scanLang, 'scan'); openScanner(!!d.saddback); if (d.saddback) { const x = owned.find(o => o.uid === lastAdd); if (x) addMsg(x); } }
   else if (d.cinfo) { const src = (globalRes || []).find(c => c.id === d.cinfo) || ((setCards[draft.setId] || {}).cards || []).find(c => c.id === d.cinfo) || {id:d.cinfo}; openCard(hitFromBrief(src, (setCards[draft.setId] || {rar:{}}).rar[d.cinfo]), draft.lang, {add:true}); }
   else if (d.addclose) { addHit(d.addclose); closeSheet(); }
   else if (d.pedit != null) { const h = draft.hits[+d.pedit]; if (h) openCard(h, draft.lang, {edit:+d.pedit}); }
@@ -2304,20 +2429,22 @@ document.addEventListener('click', ev => {
   else if (d.csrc) { colSrc = d.csrc; renderCollection(); }
   else if (d.addopen !== undefined) openAddSheet(d.addopen || null);
   else if (d.scan !== undefined) openScanner();
+  else if (d.lvnext !== undefined) liveResume(true);
+  else if (d.cgdone !== undefined) closeSheet();
   else if (d.oadd) { addMsg(addOwned(d.oadd, ownLang, 'manual')); renderAddRes(); }
   else if (d.jadd) {
     const src = $('scanOut') ? 'scan' : 'manual';
-    addJa(d.jadd, src, src === 'scan' ? scanLang : ownLang).then(x => { if (!x) return; addMsg(x); if ($('addRes')) renderAddRes(); const o = $('scanOut'); if (o) { o.innerHTML = ''; const b = document.querySelector('#dlg .sbd'); if (b) b.scrollTo({top:0, behavior:'smooth'}); } });
+    addJa(d.jadd, src, src === 'scan' ? scanLang : ownLang).then(x => { if (!x) return; addMsg(x); if ($('addRes')) renderAddRes(); if ($('scanOut')) liveResume(true); });
   }
   else if (d.aen) { addJaOff = !addJaOff; renderAddRes(); }
-  else if (d.sadd) { addMsg(addOwned(d.sadd, scanLang, 'scan')); const o = $('scanOut'); if (o) o.innerHTML = ''; const b = document.querySelector('#dlg .sbd'); if (b) b.scrollTo({top:0, behavior:'smooth'}); }
+  else if (d.sadd) { addMsg(addOwned(d.sadd, scanLang, 'scan')); liveResume(true); }
   else if (d.oundo) { undoAdd(d.oundo); const m = $('addMsg') || $('scanMsg'); if (m) m.hidden = true; renderAddRes(); }
   else if (d.own) { const x = owned.find(o => o.uid === d.own); if (x) openCard(x, x.lang, {own:x.uid}); }
   else if (d.oinc) { const x = owned.find(o => o.uid === d.oinc); if (x) { x.qty++; persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.odec) { const x = owned.find(o => o.uid === d.odec); if (x && x.qty > 1) { x.qty--; persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.orm) { const i = owned.findIndex(o => o.uid === d.orm); if (i < 0) return; const [x] = owned.splice(i, 1); persistOwned(); closeSheet(); renderCollection(); toast(`Odebráno ze sbírky: ${x.name}`, () => { owned.splice(i, 0, x); persistOwned(); renderCollection(); }); }
   else if (t.closest && t.closest('#torchB')) toggleTorch();
-  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) { if (camMode === 'grade') cgTake(grabFrame()); else scanCanvas(grabFrame(), true); } }
+  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) { if (camMode === 'grade') { if (lvC) lvC.state = 'busy'; liveLast = null; cgTake(grabFrame()); } else if (!scanBusy) { const cv = grabFrame(); liveResume(true); liveLast = liveSig(cv); scanCanvas(cv, true); } } }
   else if (d.dot != null) slideTo($('slides'), +d.dot);
   else if (t.id === 'setBtn') openSettings();
   else if (t.id === 'accBtn' || d.acc !== undefined) openAccount();
@@ -2337,7 +2464,7 @@ document.addEventListener('click', ev => {
   else if (t.id === 'toastU') { if (undoFn) undoFn(); undoFn = null; $('toast').hidden = true; }
 });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } } });
-$('dlg').addEventListener('close', () => { stopCam(); if (view === 'sbirka') renderCollection(); });
+$('dlg').addEventListener('close', () => { stopCam(); lvC = null; if (view === 'sbirka') renderCollection(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
 $('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
 document.addEventListener('input', ev => {
   const t = ev.target;
@@ -2357,7 +2484,7 @@ document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
-  else if (t.id === 'addLang' || t.id === 'scanLang') { if (t.id === 'addLang') ownLang = t.value; else scanLang = t.value; settings.ownLang = t.value; save(LS.set, settings); renderAddRes(); }
+  else if (t.id === 'addLang' || t.id === 'scanLang') { if (t.id === 'addLang') ownLang = t.value; else scanLang = t.value; settings.ownLang = t.value; save(LS.set, settings); renderAddRes(); if (t.id === 'scanLang' && lvC && lvC.state !== 'busy') { liveLast = null; liveResume(true); } }
   else if (t.dataset.olang) { const x = owned.find(o => o.uid === t.dataset.olang); if (x) { x.lang = t.value; delete x.loc; locBackfill(); persistOwned(); openCard(x, x.lang, {own:x.uid}); } }
   else if (t.id === 'cgF') { const f = t.files[0]; t.value = ''; if (f) try { stopCam(); cgTake(await fileCanvas(f, 3200)); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
   else if (t.id === 'scanF') { const f = t.files[0]; t.value = ''; if (!f) return; try { const cv = await fileCanvas(f); scanCanvas(cv, false); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }

@@ -40,7 +40,8 @@ function lines(g, w, h, vert, N) {
 const cross = (v, z, w, h) => { const y = (z.a + z.t * (v.a - v.t * h / 2 - w / 2)) / (1 - z.t * v.t); return [v.a + v.t * (y - h / 2), y]; };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-function findQuad(im) {
+// cam: a camera picture – the card never fills it exactly
+function findQuad(im, cam) {
   const s = shrink(im, 420), {w, h, d} = s, gx = new Float32Array(w * h), gy = new Float32Array(w * h);
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     let bx = 0, by = 0;
@@ -87,7 +88,7 @@ function findQuad(im) {
     }
   }
   // the photo may be nothing but the card (a scan, a cropped picture): uniform frame right at the image edge
-  if (Math.abs(h / w - AR) < 0.07 && (!best || best.mn < 0.75 || best.dev > 38)) {
+  if (!cam && Math.abs(h / w - AR) < 0.07 && (!best || best.mn < 0.75 || best.dev > 38)) {
     const b = Math.max(2, w * 0.018), f = [[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]];
     const S = [side(f[0], f[3], 1, 0, b), side(f[1], f[2], -1, 0, b), side(f[0], f[1], 0, 1, b), side(f[3], f[2], 0, -1, b)], dev = (S[0].dev + S[1].dev + S[2].dev + S[3].dev) / 4;
     if (!best || dev < best.dev * 0.6) return {q:[[-0.5, -0.5], [im.w - 0.5, -0.5], [im.w - 0.5, im.h - 0.5], [-0.5, im.h - 0.5]], score:0, ok:dev < 30, full:true, info:{dev}};
@@ -218,5 +219,26 @@ function glare(c, m) {
   }
   return n / t;
 }
-root.Vision = {wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
+// ---- live video: how good is this frame? ----
+// light, reflections, perspective and a small fingerprint of what is inside the quad
+function look(im, q) {
+  const W = 96, H = 132, c = warp(im, q, W, H, 0), n = W * H, mn = new Uint8Array(n), mx = new Uint8Array(n), g = new Float32Array(8 * 11 * 3); let lum = 0;
+  for (let i = 0; i < n; i++) { const r = c.d[i * 4], e = c.d[i * 4 + 1], b = c.d[i * 4 + 2], k = (((i / W | 0) / 12 | 0) * 8 + ((i % W) / 12 | 0)) * 3; mn[i] = Math.min(r, e, b); mx[i] = Math.max(r, e, b); lum += r * 0.3 + e * 0.59 + b * 0.11; g[k] += r / 144; g[k + 1] += e / 144; g[k + 2] += b / 144; }
+  const top = Uint8Array.from(mn).sort()[Math.floor(n * 0.997)]; let hot = 0;
+  if (top >= 150) for (let y = 5; y < H - 5; y++) for (let x = 5; x < W - 5; x++) { let ok = true; for (let j = -1; j <= 1 && ok; j++) for (let i = -1; i <= 1; i++) { const o = (y + j) * W + x + i; if (mn[o] < top - 8 || mx[o] - mn[o] > 12) { ok = false; break; } } if (ok) hot++; }
+  let m = 0, v = 0; for (const x of g) m += x / g.length; for (const x of g) v += (x - m) * (x - m) / g.length; const sd = Math.sqrt(v);
+  const w1 = dist(q[0], q[1]), w2 = dist(q[3], q[2]), h1 = dist(q[0], q[3]), h2 = dist(q[1], q[2]);
+  return {lum:lum / n, glare:hot / n, skew:Math.max(Math.abs(Math.log(w1 / w2)), Math.abs(Math.log(h1 / h2))), std:sd, grid:g, sig:g.map(x => (x - m) / (sd || 1))};
+}
+// the same picture? (also upside down)
+function same(a, b) { const n = a.length; let s = 0, r = 0; for (let i = 0; i < n; i += 3) for (let k = 0; k < 3; k++) { s += a[i + k] * b[i + k]; r += a[i + k] * b[n - 3 - i + k]; } return Math.max(s, r) / n; }
+// sharpness of a sheet of square patches (size P): finest detail relative to the coarser contrast, so the picture itself hardly matters
+function sharp(im, P) {
+  const g = new Float32Array(im.w * im.h); for (let i = 0; i < g.length; i++) g[i] = im.d[i * 4] * 0.3 + im.d[i * 4 + 1] * 0.59 + im.d[i * 4 + 2] * 0.11;
+  let f = 0, c = 0; const w = im.w;
+  for (let y = 0; y < im.h; y++) { const v = y % P; if (v < 4 || v >= P - 4) continue; for (let x = 0; x < w; x++) { const u = x % P; if (u < 4 || u >= P - 4) continue; const i = y * w + x;
+    f += Math.abs(g[i] * 2 - g[i - 1] - g[i + 1]) + Math.abs(g[i] * 2 - g[i - w] - g[i + w]); c += Math.abs(g[i - 4] - g[i + 4]) + Math.abs(g[i - w * 4] - g[i + w * 4]); } }
+  return f / (c + im.w * im.h * 0.8);
+}
+root.Vision = {look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
 })(typeof window !== 'undefined' ? window : globalThis);
