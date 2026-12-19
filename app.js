@@ -3431,8 +3431,8 @@ function renderHome() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone, ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const qa = (act, ico, n, c, c2) => `<button type="button" class="qk" ${act} style="--ac:${c};--ac2:${c2}"><i>${ico}</i><b>${n}</b></button>`;
   $('v-domu').innerHTML = `
-    <div class="hero2"><canvas id="heroFx" aria-hidden="true"></canvas><svg class="spark" id="heroSp" aria-hidden="true" preserveAspectRatio="none"></svg>
-      <div class="htx"><div class="lbl">${any ? 'Tvoje sbírka má dnes hodnotu' : 'Vítej v deníku openingů'}</div><div class="bal${any ? '' : ' txt'}">${any ? cnt(val) : 'Otevři první balíček'}</div><p id="heroCh">${any ? '' : 'Naskenuj karty, zapisuj openingy a uvidíš, kolik to všechno stojí.'}</p>
+    <div class="hero2"><canvas id="heroFx" aria-hidden="true"></canvas>
+      <div class="htx"><div class="lbl">${any ? 'Tvoje sbírka má dnes hodnotu' : 'Vítej v deníku openingů'}</div><div class="bal${any ? '' : ' txt'}">${any ? cnt(val) : 'Otevři první balíček'}</div><p id="heroCh">${any ? '' : 'Naskenuj karty, zapisuj openingy a uvidíš, kolik to všechno stojí.'}</p>${any ? '<div class="spark" id="heroSp"></div>' : ''}
         ${any ? `<div class="hst"><a href="#sbirka"><span>Karty</span><b>${kc(M.cards)}</b></a><a href="#mojeboxy"><span>Boxy</span><b>${kc(M.boxes)}</b></a><a href="#penize"><span>${M.total >= 0 ? 'V plusu' : 'V minusu'}</span><b class="${M.total >= 0 ? 'pos' : 'neg'}">${kcs(M.total)}</b></a></div>` : '<button type="button" class="btn fire" data-plus>Začít</button>'}</div>
       <div class="hfan" id="heroFan" aria-hidden="true"></div></div>
     <div class="qks">${qa('data-scan', ICON.cam, 'Skenovat', '#3d8bff', '#33e0ff')}${qa('data-goto="novy"', NI.novy, 'Opening', '#ff2d55', '#ff9d3c')}${qa('data-goto="boxy"', NI.boxy, 'Vyplatí se box?', '#8a4dff', '#ff6bcb')}${qa('data-goto="nanecisto"', NI.nanecisto, 'Nanečisto', '#ff7a1a', '#ffc400')}</div>
@@ -3447,15 +3447,23 @@ function renderHome() {
   if (!boxD) loadBoxes().then(() => { if (view !== 'domu') return; if (boxes.length) renderHome(); else renderLiveParts(); }).catch(() => {});
 }
 // the best cards in the hero, the line behind them and how the month went
-async function heroExtra() {
+async function heroExtra(val) {
   const top = [...owned.map(x => ({h:x, v:hitValue(x, x.lang)})), ...allPulls().filter(p => left(p.h) > 0).map(p => ({h:p.h, v:p.v}))].sort((a, b) => b.v - a.v).map(x => x.h).filter(h => imgOf(h)), f = $('heroFan');
   const show = L => { if (f && f.isConnected) f.innerHTML = L.slice(0, 3).map((u, i) => `<img src="${esc(u)}" alt="" style="--i:${i}">`).join(''); };
   if (top.length) show(top.map(h => imgSrc(imgOf(h)))); else if (live && live.top) show(live.top.map(c => staticImg(c.id) || imgStore[c.id] || c.img).filter(Boolean).map(u => imgSrc(u)));
-  if (!owned.length && !openings.length) return;
-  const s = await colSeries('cards', 'all', true).catch(() => null), el = $('heroCh'), sp = $('heroSp'); if (!s || !el || s.pts.length < 3) return;
-  const z = s.pts[s.pts.length - 1], a = lineAt(s.pts, z.n - 30), d = z.v - a, P = s.pts.filter(p => p.n >= z.n - 180), mn = Math.min(...P.map(p => p.v)), mx = Math.max(...P.map(p => p.v)), X = p => (p.n - P[0].n) / (z.n - P[0].n || 1) * 100, Y = p => 38 - (p.v - mn) / (mx - mn || 1) * 32;
-  if (Math.abs(d) >= 1) el.innerHTML = `<b class="${d >= 0 ? 'pos' : 'neg'}">${d >= 0 ? '▲' : '▼'} ${kcs(d)}</b> se za měsíc pohnuly ceny tvých karet`;
-  if (sp && P.length > 2) { const l = P.map((p, i) => `${i ? 'L' : 'M'}${X(p).toFixed(1)},${Y(p).toFixed(1)}`).join(''); sp.setAttribute('viewBox', '0 0 100 40'); sp.innerHTML = `<path class="a" d="${l}L100,40L0,40Z"/><path class="l" d="${l}"/>`; }
+  const el = $('heroCh'), sp = $('heroSp'); if (!el || !sp) return;
+  // the same line as "Jak rostla" in the collection, plus boxes; it ends exactly at the number above it
+  const s = await colSeries('mine', 'all').catch(() => null); if (!s || !sp.isConnected) return;
+  const t = dayNo(todayStr()), B = boxes.map(x => { const b = boxCalc(x.setId, x.kind), P = b ? boxD.days.map((d, i) => ({n:dayNo(d), v:b.x.h[i] == null ? null : b.x.h[i] * rate()})).filter(p => p.v != null && p.n < t) : []; P.push({n:t, v:boxVal(x)}); return {P, q:x.qty, from:Math.min(t, dayNo(x.added) || t)}; });
+  const start = Math.min(t, ...allRecs().filter(r => r.q > 0).map(r => Math.min(t, dayNo(r.from) || t)), ...B.map(b => b.from)) - 1, lo = Math.max(start, t - 30), first = s.pts[0].n;
+  const N = [...new Set([lo, t, ...s.pts.map(p => p.n), ...B.flatMap(b => [b.from - 1, b.from, ...b.P.map(p => p.n)])])].filter(n => n >= lo && n <= t).sort((a, b) => a - b);
+  const P = N.map(n => ({n, v:(n < first ? 0 : lineAt(s.pts, n)) + B.reduce((a, b) => n >= b.from ? a + b.q * lineAt(b.P, n) : a, 0)})); P[P.length - 1].v = val;
+  if (P.length < 2 || !(val > 0)) return;
+  const d = val - P[0].v, mn = Math.min(...P.map(p => p.v)), mx = Math.max(...P.map(p => p.v)), X = p => (p.n - lo) / (t - lo) * 100, Y = p => mx - mn < 1 ? 20 : 36 - (p.v - mn) / (mx - mn) * 32, l = P.map((p, i) => `${i ? 'L' : 'M'}${X(p).toFixed(2)},${Y(p).toFixed(2)}`).join('');
+  const fresh = allRecs().some(r => r.q > 0 && (dayNo(r.from) || t) > lo) || B.some(b => b.from > lo);
+  const since = lo > start ? 'za měsíc' : `od ${fmtDate(isoOf(lo))}`;
+  el.innerHTML = Math.abs(d) >= 1 ? `<b class="${d >= 0 ? 'pos' : 'neg'}">${d >= 0 ? '▲' : '▼'} ${kcs(d)}</b> ${since}${fresh ? ' i s tím, co jsi přidal' : ''}` : `Beze změny ${since}`;
+  sp.innerHTML = `<div><svg viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Vývoj hodnoty sbírky ${since}: z ${kc(P[0].v)} na ${kc(val)}"><path class="a" d="${l}L100,40L0,40Z"/><path class="l" d="${l}"/></svg><i style="top:${Y(P[P.length - 1]) / 40 * 100}%"></i></div><p><span>${fmtDate(isoOf(lo)).replace(/ \d{4}$/, '')} · ${kc(P[0].v)}</span><span>dnes · ${kc(val)}</span></p>`;
 }
 function heroFx(cv) { // sparks rising behind the number
   if (!cv || RM.matches) return; const c = cv.getContext('2d'), dpr = Math.min(2, devicePixelRatio || 1); let W = 0, H = 0;
