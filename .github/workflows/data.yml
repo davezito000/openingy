@@ -38,3 +38,29 @@ jobs:
           if git diff --cached --quiet; then echo "Beze změn"; exit 0; fi
           git commit -m "Data: aktualizace $(date -u +%Y-%m-%d)"
           git push
+
+  # vývoj cen karet: větev prices s jediným commitem (přepisuje se, aby repozitář nerostl)
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: prices
+          path: prices
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Přidat dnešní ceny
+        run: python scripts/build_prices.py prices
+      - name: Uložit
+        working-directory: prices
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -z "$(git status --porcelain)" ]; then echo "Beze změn"; exit 0; fi
+          git checkout --orphan novy
+          git add -A
+          git commit -q -m "Ceny karet $(date -u +%Y-%m-%d)"
+          git push --force origin novy:prices
