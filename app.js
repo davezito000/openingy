@@ -1,12 +1,12 @@
 {
 'use strict';
 const API = 'https://api.tcgdex.net/v2/en';
-const LS = {open:'pot.openings.v1', draft:'pot.draft.v2', set:'pot.settings.v1', cache:'pot.cards.v2', rate:'pot.rate.v1', live:'pot.live.v3', rar:'pot.rar.v1', img:'pot.img.v1', owned:'pot.owned.v1', sync:'pot.sync.v1', wish:'pot.wish.v1'};
+const LS = {open:'pot.openings.v1', draft:'pot.draft.v2', set:'pot.settings.v1', cache:'pot.cards.v2', rate:'pot.rate.v1', live:'pot.live.v3', rar:'pot.rar.v1', img:'pot.img.v1', owned:'pot.owned.v1', sync:'pot.sync.v1', wish:'pot.wish.v1', boxes:'pot.boxes.v1', trades:'pot.trades.v1'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { return false; } if (k === LS.open || k === LS.owned || k === LS.set || k === LS.wish) try { scheduleSync(); } catch {} return true; };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { return false; } if (k === LS.open || k === LS.owned || k === LS.set || k === LS.wish || k === LS.boxes || k === LS.trades) try { scheduleSync(); } catch {} return true; };
 const fmtK = new Intl.NumberFormat('cs-CZ', {style:'currency', currency:'CZK', maximumFractionDigits:0});
 const kc = n => fmtK.format(Math.round(n || 0));
 const kcs = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtK.format(Math.abs(Math.round(n || 0)));
@@ -55,11 +55,6 @@ const rarT = r => (RAR[r] || [0, ARAR[r] ?? 1])[1];
 const TTL = 12 * 3600e3;
 const VINTAGE_SER = new Set(['base', 'gym', 'neo', 'lc', 'ecard', 'ex', 'pop', 'dp', 'pl', 'hgss', 'col', 'tk', 'np', 'misc']);
 const STEPS = ['Jazyk', 'Kolekce', 'Produkt', 'Hity', 'Výsledek'];
-const SLIDE_BG = [
-  'linear-gradient(130deg,#ff2d55 0%,#ff6a00 55%,#ffc400 100%)',
-  'linear-gradient(130deg,#2f6bff 0%,#00c2ff 60%,#5cffd0 100%)',
-  'linear-gradient(130deg,#b0136e 0%,#ff3b6b 50%,#ff9d3c 100%)',
-];
 
 // ---------------- state ----------------
 const DEF_SETTINGS = {bulk:6, coef:{}, rateManual:null, gradeCost:25};
@@ -68,7 +63,7 @@ let openings = load(LS.open, []);
 let rateInfo = load(LS.rate, {rate:24.5, date:null});
 let cardCache = load(LS.cache, {});
 let live = load(LS.live, null);
-const blankDraft = () => ({id:null, step:0, lang:'en', setId:null, setName:'', setLogo:'', product:'etb', packs:9, price:1400, priceTouched:false, date:todayStr(), place:'', hits:[], extra:0, createdAt:null});
+const blankDraft = () => ({id:null, step:0, lang:'en', setId:null, setName:'', setLogo:'', product:'etb', packs:9, price:1400, priceTouched:false, date:todayStr(), place:'', hits:[], extra:0, createdAt:null, boxUid:null});
 let draft = Object.assign(blankDraft(), load(LS.draft, {}));
 let sets = [], setsErr = null, seriesOf = {};
 let setQuery = '', eraFilter = 'all';
@@ -132,9 +127,9 @@ async function sync(first) {
     const known = meta.uid === uidNow ? meta.h || {} : {};
     // what changed or disappeared here since the last sync
     openings.forEach(o => { if (known['id:' + o.id] !== hashRec(o)) o._t = now; });
-    [...owned, ...wish].forEach(x => { if (known['uid:' + x.uid] !== hashRec(x)) x._t = now; });
+    [...owned, ...wish, ...boxes, ...trades].forEach(x => { if (known['uid:' + x.uid] !== hashRec(x)) x._t = now; });
     const del = Object.assign({}, meta.uid === uidNow ? meta.del || {} : {});
-    const have = new Set([...openings.map(o => 'id:' + o.id), ...owned.map(x => 'uid:' + x.uid), ...wish.map(x => 'uid:' + x.uid)]);
+    const have = new Set([...openings.map(o => 'id:' + o.id), ...[...owned, ...wish, ...boxes, ...trades].map(x => 'uid:' + x.uid)]);
     Object.keys(known).forEach(k => { if (!have.has(k)) del[k] = Math.max(del[k] || 0, now); });
     let sT = meta.uid === uidNow ? meta.sT || 0 : 0;
     if (meta.uid !== uidNow || meta.sh !== hashOf(settings)) sT = now;
@@ -145,18 +140,18 @@ async function sync(first) {
     if (meta.uid !== uidNow && R.settings) sT = 0;
     Object.entries(R.del || {}).forEach(([k, v]) => { if (!(del[k] >= v)) del[k] = v; });
     Object.keys(del).forEach(k => { if (now - del[k] > 180 * 864e5) delete del[k]; });
-    const before = hashOf([openings, owned, wish, settings]), nLocal = openings.length;
-    const mo = mergeList(openings, R.openings || [], 'id', del), mc = mergeList(owned, R.owned || [], 'uid', del), mw = mergeList(wish, R.wish || [], 'uid', del);
+    const before = hashOf([openings, owned, wish, boxes, trades, settings]), nLocal = openings.length;
+    const mo = mergeList(openings, R.openings || [], 'id', del), mc = mergeList(owned, R.owned || [], 'uid', del), mw = mergeList(wish, R.wish || [], 'uid', del), mb = mergeList(boxes, R.boxes || [], 'uid', del), mt = mergeList(trades, R.trades || [], 'uid', del);
     let ms = settings;
     if ((R.sT || 0) > sT && R.settings) { ms = Object.assign({}, DEF_SETTINGS, R.settings); sT = R.sT; }
-    const {error:e2} = await sb.from('user_data').upsert({user_id:uidNow, data:{v:1, openings:mo, owned:mc, wish:mw, settings:ms, sT, del}, updated_at:new Date().toISOString()});
+    const {error:e2} = await sb.from('user_data').upsert({user_id:uidNow, data:{v:1, openings:mo, owned:mc, wish:mw, boxes:mb, trades:mt, settings:ms, sT, del}, updated_at:new Date().toISOString()});
     if (e2) throw e2;
     if (!accUser || accUser.id !== uidNow) return;
-    openings = mo; owned = mc; wish = mw; settings = ms;
-    quietSave = true; save(LS.open, openings); save(LS.owned, owned); save(LS.wish, wish); save(LS.set, settings); quietSave = false;
-    const h = {}; openings.forEach(o => h['id:' + o.id] = hashRec(o)); [...owned, ...wish].forEach(x => h['uid:' + x.uid] = hashRec(x));
+    openings = mo; owned = mc; wish = mw; boxes = mb; trades = mt; settings = ms;
+    quietSave = true; save(LS.open, openings); save(LS.owned, owned); save(LS.wish, wish); save(LS.boxes, boxes); save(LS.trades, trades); save(LS.set, settings); quietSave = false;
+    const h = {}; openings.forEach(o => h['id:' + o.id] = hashRec(o)); [...owned, ...wish, ...boxes, ...trades].forEach(x => h['uid:' + x.uid] = hashRec(x));
     save(LS.sync, {uid:uidNow, email:accUser.email, hv:2, h, sh:hashOf(settings), sT, del, last:Date.now()});
-    if (hashOf([openings, owned, wish, settings]) !== before) {
+    if (hashOf([openings, owned, wish, boxes, trades, settings]) !== before) {
       freshAt = 0; setTimeout(freshPrices, 500);
       ownLang = scanLang = settings.ownLang || ownLang;
       if (!$('dlg').open) render();
@@ -259,8 +254,8 @@ async function accLogout() {
   clearTimeout(syncT); await sync();
   if (syncErr && !confirm('Poslední změny se nepodařilo uložit do účtu a po odhlášení se ztratí. Odhlásit i tak?')) { if (b) b.disabled = false; return; }
   try { await sb.auth.signOut(); } catch {}
-  accUser = null; openings = []; owned = []; wish = []; draft = blankDraft();
-  [LS.open, LS.owned, LS.wish, LS.sync, LS.draft].forEach(k => { try { localStorage.removeItem(k); } catch {} });
+  accUser = null; openings = []; owned = []; wish = []; boxes = []; trades = []; draft = blankDraft();
+  [LS.open, LS.owned, LS.wish, LS.boxes, LS.trades, LS.sync, LS.draft].forEach(k => { try { localStorage.removeItem(k); } catch {} });
   closeSheet(); accUI(); render(); toast('Odhlášeno. Data jsou v bezpečí v účtu.');
 }
 document.addEventListener('submit', e => { if (e.target.id === 'accForm' || e.target.id === 'pwForm') { e.preventDefault(); accSubmit(e.target); } });
@@ -313,7 +308,7 @@ async function loadSets() {
     sets = (await getJSON(`${API}/sets?sort:field=releaseDate&sort:order=DESC`)).filter(s => !POCKET.test(s.id) && !/pocket/i.test(s.name));
     setsErr = null;
   } catch { setsErr = 'Nepodařilo se načíst kolekce. Zkontroluj internet.'; }
-  if (view === 'novy') renderWizard();
+  if (view === 'novy') renderWizard(); else if (['boxy', 'mojeboxy', 'nanecisto', 'penize', 'domu'].includes(view) && !nc) render(); // logos of the sets
   loadLive();
   try {
     const ser = (await getJSON(`${API}/series`)).filter(s => !/pocket/i.test(s.name) && s.id !== 'tcgp');
@@ -425,12 +420,12 @@ async function ensureSetCards(id) {
 }
 // live banner data: chase cards of the newest sets
 async function loadLive() {
-  if (live && live.news && Date.now() - live.t < 3 * 3600e3) { if (view === 'domu') renderLiveParts(); return; }
+  if (live && live.news && Date.now() - live.t < 3 * 3600e3) { renderLiveParts(); return; }
   try {
     const d = await getJSON('data/live.json?d=' + todayStr());
-    if (d && d.sets && d.sets.length) { live = Object.assign(d, {t:d.t * 1000}); save(LS.live, live); if (view === 'domu') renderLiveParts(); return; }
+    if (d && d.sets && d.sets.length) { live = Object.assign(d, {t:d.t * 1000}); save(LS.live, live); renderLiveParts(); return; }
   } catch {}
-  if (live && Date.now() - live.t < TTL && live.sets && live.sets.length) { if (view === 'domu') renderLiveParts(); return; }
+  if (live && Date.now() - live.t < TTL && live.sets && live.sets.length) { renderLiveParts(); return; }
   const cand = sets.filter(s => !/promo|energy|classic|trainer kit|mcdonald|black star/i.test(s.name)).slice(0, 3);
   if (!cand.length) return;
   try {
@@ -452,7 +447,7 @@ async function loadLive() {
     }
     live = {t:Date.now(), sets:out};
     save(LS.live, live);
-    if (view === 'domu') renderLiveParts();
+    renderLiveParts();
   } catch {}
 }
 
@@ -614,61 +609,6 @@ function totals() {
   const hits = ev.reduce((a, x) => a + x.e.nHits, 0);
   const avg = ev.length ? ev.reduce((a, x) => a + x.e.score, 0) / ev.length : 0;
   return {ev, spent, val, packs, hits, avg, bal:val - spent};
-}
-function renderHome() {
-  const T = totals();
-  const recent = T.ev.slice().sort((a, b) => (b.o.date || '').localeCompare(a.o.date || '') || (b.o.createdAt || 0) - (a.o.createdAt || 0)).slice(0, 8);
-  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  $('v-domu').innerHTML = `
-    <div class="hero">
-      <svg class="ball" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44" fill="none" stroke="#fff" stroke-width="7"/><path d="M6 50h30M64 50h30" stroke="#fff" stroke-width="7"/><circle cx="50" cy="50" r="13" fill="none" stroke="#fff" stroke-width="7"/></svg>
-      <div class="lbl">${openings.length ? 'Celková bilance openingů' : 'Vítej v deníku openingů'}</div>
-      <div class="bal ${T.bal >= 0 ? '' : ''}">${openings.length ? cnt(T.bal, 'kcs') : 'Otevři první pack'}</div>
-      <div class="row">${openings.length ? `<span>Utraceno <b>${kc(T.spent)}</b></span><span>Hodnota karet <b>${kc(T.val)}</b></span><span>Průměr <b>${dec(T.avg)} / 10</b></span>` : '<span>Zapiš, co jsi otevřel, a uvidíš hodnotu karet podle Cardmarketu, odhad PSA 10 a hodnocení 1–10.</span>'}</div>
-      <div class="acts"><a class="btn fire" href="#novy">+ Nový opening</a>${openings.length ? '<a class="btn ghost" href="#statistiky">Statistiky</a>' : ''}</div>
-    </div>
-    ${openings.length ? `<div class="kpis">
-      <div class="kpi"><span>Openingy</span><b>${cnt(openings.length, 'int')}</b></div>
-      <div class="kpi"><span>Balíčky</span><b>${cnt(T.packs, 'int')}</b></div>
-      <div class="kpi"><span>Hity</span><b>${cnt(T.hits, 'int')}</b></div>
-      <div class="kpi"><span>Hit rate</span><b>${T.packs ? `1 : ${dec(T.packs / Math.max(1, T.hits))}` : '–'}</b></div>
-    </div>` : ''}
-    ${(w => w.length ? `<a class="up1 wnote" href="#wishlist"><div><b>${w.length === 1 ? `${esc((w[0].loc && w[0].loc.n) || w[0].name)} je pod tvojí cílovou cenou` : `${w.length} ${plural(w.length, 'karta', 'karty', 'karet')} z wishlistu pod cílovou cenou`}</b><small>${w.slice(0, 3).map(x => `${esc((x.loc && x.loc.n) || x.name)} ${kc(hitValue(x, x.lang))}`).join(' · ')}</small></div><span class="cd">Otevřít</span></a>` : '')(wishHits())}
-    ${!accUser && !hasSess() ? `<div class="install acc" id="accBox"><svg viewBox="0 0 24 24" fill="none" stroke="#33e0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12a3.5 3.5 0 0 0 1 6.9z"/><path d="m9 14 2 2 4-4"/></svg><p><b>Ulož si data do účtu</b>Openingy a sbírka pak budou v mobilu i na počítači.</p><button type="button" class="btn sm fire" data-acc>Přihlásit</button></div>` : ''}
-    ${!standalone ? `<div class="install" id="installBox"><svg viewBox="0 0 24 24" fill="none" stroke="#ff7a1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><p><b>Měj appku na ploše telefonu</b>${ios ? 'V Safari klepni na Sdílet a pak na Přidat na plochu.' : installEvt ? 'Nainstaluj si ji jedním klepnutím.' : 'V prohlížeči v telefonu zvol Přidat na plochu / Nainstalovat aplikaci.'}</p>${installEvt ? '<button type="button" class="btn sm fire" id="installBtn">Nainstalovat</button>' : ''}</div>` : ''}
-    <div class="sh"><h2>Živě z Cardmarketu</h2><span class="mute" style="font-size:13px" id="liveNote"></span></div>
-    <div id="liveBox"><div class="load"><span class="spin"></span>Načítám nejnovější kolekce…</div></div>
-    <div class="sh"><h2>Poslední openingy</h2>${openings.length ? '<a href="#historie">Vše</a>' : ''}</div>
-    ${recent.length ? `<div class="hrow">${recent.map(x => openingCard(x.o, x.e)).join('')}</div>` : `<div class="emptyb"><h3>Zatím prázdno</h3><p>Tvoje openingy se ukážou tady.</p><a class="btn fire" href="#novy">Zapsat opening</a></div>`}
-    ${bestPullsHTML(6)}`;
-  renderLiveParts();
-  animateIn($('v-domu'));
-}
-function renderLiveParts() {
-  const box = $('liveBox'); if (!box) return;
-  if (!live || !live.sets || !live.sets.length) return;
-  const all = (live.up && live.up.length ? [...live.up, ...(live.down || [])].map(c => Object.assign({}, c, {set:c.s})) : live.sets.flatMap(s => s.top.map(c => Object.assign({}, c, {set:s.name}))).sort((a, b) => b.e - a.e)).slice(0, 16);
-  const slides = live.sets.slice(0, 6);
-  const tick = all.map(c => { const ch = c.e7 && c.e30 ? (c.e7 - c.e30) / c.e30 * 100 : null; return `<span class="ti"><b>${esc(c.n)}</b><span class="mute">${esc(c.set)}</span><span>${kc(c.e * rate())}</span>${ch != null && Math.abs(ch) >= 0.5 ? `<em class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</em>` : ''}</span>`; }).join('');
-  box.innerHTML = `<div class="live" id="slides">${slides.map((s, i) => `<div class="slide" data-slide="${i}">
-      <div class="bg" style="background:${SLIDE_BG[i % 3]}"></div>
-      <div><span class="tag"><i></i>${i === 0 ? 'Nejnovější kolekce' : 'Nedávno vyšlo'}</span>
-        <h3>${esc(s.name)}</h3>
-        <p>${s.top[0] ? `Nejdražší karta: ${esc(s.top[0].n)} za ${kc(s.top[0].e * rate())}` : 'Ceny se načítají'}${s.total ? ` · ${s.total} karet` : ''}${s.sealed && (s.sealed.etb || s.sealed.box) ? `<br>${s.sealed.etb ? `ETB ~${kc(s.sealed.etb)}` : ''}${s.sealed.etb && s.sealed.box ? ' · ' : ''}${s.sealed.box ? `Booster box ~${kc(s.sealed.box)}` : ''}` : ''}</p>
-        ${s.logo ? `<img class="logo" src="${esc(s.logo)}.webp" alt="" loading="lazy">` : ''}
-        <div style="margin-top:14px"><button type="button" class="btn sm" style="background:rgb(0 0 0/.3);color:#fff" data-quickset="${esc(s.id)}">Otevřel jsem tuhle sadu</button></div>
-      </div>
-      <div class="fan3">${s.top.slice(0, 3).map(c => (staticImg(c.id) || imgStore[c.id] || c.img) ? `<img src="${esc(imgSrc(staticImg(c.id) || imgStore[c.id] || c.img))}" data-cid="${esc(c.id)}" alt="${esc(c.n)}" loading="lazy">` : '').join('')}</div>
-    </div>`).join('')}</div>
-    <div class="dots" id="dots">${slides.map((s, i) => `<button type="button" data-dot="${i}" aria-label="Snímek ${i + 1}" aria-current="${i === 0}"></button>`).join('')}</div>
-    ${all.length ? `<div class="ticker"><div class="tl"><i></i>${live.up && live.up.length ? 'Pohyby cen' : 'Top karty teď'}</div><div class="tt">${tick}${tick}</div></div>` : ''}
-    ${liveMoreHTML()}`;
-  $('liveNote') && ($('liveNote').textContent = `Aktualizováno ${new Date(live.t).toLocaleString('cs-CZ', {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'})}`);
-  const sl = $('slides');
-  sl.addEventListener('scroll', () => { const i = slideIdx(sl); document.querySelectorAll('#dots button').forEach((d, j) => d.setAttribute('aria-current', i === j)); }, {passive:true});
-  clearInterval(slideTimer);
-  if (!RM.matches) slideTimer = setInterval(() => { const s = $('slides'); if (!s || s.matches(':hover')) return; slideTo(s, (slideIdx(s) + 1) % s.children.length); }, 6000);
 }
 const slideIdx = s => { let best = 0, bd = Infinity; [...s.children].forEach((c, i) => { const dd = Math.abs(c.offsetLeft - s.firstElementChild.offsetLeft - s.scrollLeft); if (dd < bd) { bd = dd; best = i; } }); return best; };
 const slideTo = (s, i) => { if (s && s.children[i]) s.scrollTo({left:s.children[i].offsetLeft - s.firstElementChild.offsetLeft, behavior:RM.matches ? 'auto' : 'smooth'}); };
@@ -906,7 +846,7 @@ function renderResultStep() {
 function saveOpening() {
   if (!draft.setId) return;
   const o = JSON.parse(JSON.stringify(draft));
-  delete o.step; delete o.priceTouched;
+  const bu = o.boxUid; delete o.step; delete o.priceTouched; delete o.boxUid;
   o.price = Number(o.price) || 0; o.packs = Number(o.packs) || 0; o.extra = Number(o.extra) || 0;
   o.rate = rate(); o.coef = coef(o.lang);
   const isEdit = !!o.id;
@@ -914,7 +854,7 @@ function saveOpening() {
   o.updatedAt = Date.now();
   const i = openings.findIndex(x => x.id === o.id);
   if (i >= 0) { o.hits.forEach(h => { const w = cgList((openings[i].hits || []).find(y => y.id === h.id)); if (w.length) h.cgs = w; }); openings[i] = o; } else openings.push(o);
-  persistOpenings();
+  persistOpenings(); if (bu) boxTake(bu, 1);
   const sc = evaluate(o).score;
   const keep = {lang:draft.lang, product:draft.product};
   const d = prodDefaults(keep.product, keep.lang);
@@ -950,7 +890,7 @@ function openDetail(id) {
      </div>
      <div class="kv" style="margin-top:14px"><div><span>Zaplaceno</span><b>${kc(e.price)}</b></div><div><span>Hodnota dnes</span><b>${kc(e.value)}</b></div><div><span>Bilance</span><b class="${e.profit >= 0 ? 'pos' : 'neg'}">${kcs(e.profit)}</b></div><div><span>Balíčků</span><b>${esc(o.packs)}</b></div></div>
      <div class="panel" style="margin-top:14px;padding:16px">${whyHTML(e.why)}</div>
-     ${hs.length ? `<div class="sh" style="margin-top:20px"><h2 style="font-size:18px">Hity</h2></div><div class="cgrid">${hs.map(h => cardTile(h, {lang:o.lang, act:'ohit', qty:h.qty}).replace(`data-ohit="${esc(h.id)}"`, `data-ohit="${esc(o.id)}|${esc(h.id)}"`)).join('')}</div>` : '<p class="mute">Bez hitů.</p>'}
+     ${hs.length ? `<div class="sh" style="margin-top:20px"><h2 style="font-size:18px">Hity</h2></div><div class="cgrid">${hs.map(h => cardTile(h, {lang:o.lang, act:'ohit', qty:h.qty, extra:h.sold ? `<small class="sold">Prodáno${h.sold < (h.qty || 1) ? ` ${h.sold}×` : ''}</small>` : ''}).replace(`data-ohit="${esc(h.id)}"`, `data-ohit="${esc(o.id)}|${esc(h.id)}"`)).join('')}</div>` : '<p class="mute">Bez hitů.</p>'}
    </div>
    <div class="sft"><button type="button" class="btn sm" data-edit="${esc(o.id)}">Upravit</button><button type="button" class="btn sm" data-refresh="${esc(o.id)}">Obnovit ceny</button><span class="sp"></span><button type="button" class="btn sm ghost" data-del="${esc(o.id)}" style="color:var(--bad)">Smazat</button></div>`);
   animateIn($('dlg'));
@@ -1016,7 +956,7 @@ async function openCard(h, lang, ctx) {
          <p class="note">Graded ceny nejsou v žádném veřejném API zdarma, proto je odhaduji z ceny raw karty podle typické přirážky (levné karty mají vyšší násobek, vintage mnohem vyšší). Pro prodej si ověř skutečné prodeje přes odkazy.</p>
          ${ctx && ctx.edit != null ? editBlock(ctx.edit) : ctx && ctx.own ? ownBlock(ctx.own) : ctx && ctx.wish ? wishBlock(ctx.wish) : ''}
        </div></div></div>
-     ${ctx && ctx.edit != null ? `<div class="sft"><button type="button" class="btn sm ghost" data-prm="${ctx.edit}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.own ? `<div class="sft"><button type="button" class="btn sm ghost" data-orm="${esc(ctx.own)}" style="color:var(--bad)">Odebrat ze sbírky</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.wish ? `<div class="sft"><button type="button" class="btn sm ghost" data-wrm="${esc(ctx.wish)}" style="color:var(--bad)">Odebrat z wishlistu</button><span class="sp"></span><button type="button" class="btn sm fire" data-wgot="${esc(ctx.wish)}">Už ji mám</button></div>` : ctx && ctx.back ? `<div class="sft"><button type="button" class="btn sm ghost" data-${ctx.back}>Zpět</button><span class="sp"></span><button type="button" class="btn fire" data-${ctx.back}="${esc(h.id)}">Přidat do sbírky</button></div>` : ctx && ctx.add ? `<div class="sft"><span class="sp"></span><button type="button" class="btn fire" data-addclose="${esc(h.id)}">Přidat do openingu</button></div>` : ''}`);
+     ${ctx && ctx.edit != null ? `<div class="sft"><button type="button" class="btn sm ghost" data-prm="${ctx.edit}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.own ? `<div class="sft"><button type="button" class="btn sm ghost" data-orm="${esc(ctx.own)}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm" data-sell="own:${esc(ctx.own)}">Prodal jsem</button><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.hit && left(h0) > 0 ? `<div class="sft"><button type="button" class="btn sm" data-sell="hit:${esc(ctx.hit)}">Prodal jsem</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.wish ? `<div class="sft"><button type="button" class="btn sm ghost" data-wrm="${esc(ctx.wish)}" style="color:var(--bad)">Odebrat z wishlistu</button><span class="sp"></span><button type="button" class="btn sm fire" data-wgot="${esc(ctx.wish)}">Už ji mám</button></div>` : ctx && ctx.back ? `<div class="sft"><button type="button" class="btn sm ghost" data-${ctx.back}>Zpět</button><span class="sp"></span><button type="button" class="btn fire" data-${ctx.back}="${esc(h.id)}">Přidat do sbírky</button></div>` : ctx && ctx.add ? `<div class="sft"><span class="sp"></span><button type="button" class="btn fire" data-addclose="${esc(h.id)}">Přidat do openingu</button></div>` : ''}`);
     cardChart($('cardCh'), h0, lang, adj * R);
   };
   if (J) {
@@ -1040,7 +980,7 @@ function editBlock(i) {
 let owned = load(LS.owned, []);
 const persistOwned = () => { if (!save(LS.owned, owned)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); };
 let wish = load(LS.wish, []);
-const persistWish = () => { if (!save(LS.wish, wish)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); wishDot(); };
+const persistWish = () => { if (!save(LS.wish, wish)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); wishDot(); watchSoon(); };
 // when the number of copies changes, remember the day: the chart of the collection needs it
 function setQty(x, q) {
   const t = todayStr(), L = x.ql || [[x.added || t, x.qty]]; x.qty = q;
@@ -1138,15 +1078,16 @@ function renderCollection() {
   if (colSrc !== 'own') {
     const map = new Map();
     allPulls().forEach(({h, o, v}) => {
+      if (left(h) <= 0) return;
       const k = h.id + '|' + o.lang + '|' + (h.override ?? '') + (cgList(h).length ? '|' + o.id : '');
       const x = map.get(k) || {h:Object.assign({}, h, {qty:0}), o:h.loc && h.loc.sn ? Object.assign({}, o, {setName:h.loc.sn}) : o, v, date:o.date, key:`${o.id}|${h.id}`, act:'pull'};
-      x.h.qty += h.qty || 1; if ((o.date || '') > (x.date || '')) x.date = o.date;
+      x.h.qty += left(h); if ((o.date || '') > (x.date || '')) x.date = o.date;
       map.set(k, x);
     });
     items.push(...map.values());
   }
   if (colSrc !== 'open') owned.forEach(x => items.push({h:x, o:{lang:x.lang, setName:x.loc && x.loc.sn || x.setName}, v:hitValue(x, x.lang), date:x.added, key:x.uid, act:'own'}));
-  const nOpen = allPulls().length, nOwn = owned.length;
+  const nOpen = allPulls().filter(p => left(p.h) > 0).length, nOwn = owned.length;
   const tot = items.reduce((a, x) => a + x.v * x.h.qty, 0);
   const psaOf = x => x.h.eur || (x.h.loc && x.h.loc.e) ? graded(hitEurAdj(x.h, x.o.lang), x.h.setId).psa10 * rate() : 0;
   const psa = items.reduce((a, x) => a + (psaOf(x) || x.v) * x.h.qty, 0);
@@ -1154,7 +1095,7 @@ function renderCollection() {
   const gr = x => cgEff(cgBest(x.h) || {psa:0}), anyGr = items.some(x => gr(x));
   if (colSort === 'grade') { if (anyGr) items.sort((a, b) => gr(b) - gr(a)); else colSort = 'value'; } // stable sort: the dearest first within one grade
   const any = nOpen + nOwn > 0;
-  $('v-sbirka').innerHTML = `${cgTabs('sbirka')}<div class="hhead"><h1>Sbírka</h1>${any ? `<button type="button" class="btn sm ghost" data-addopen>+ Přidat kartu</button><button type="button" class="btn sm fire" data-scan>${ICON.cam} Skenovat</button>` : ''}</div>
+  $('v-sbirka').innerHTML = `<div class="hhead"><h1>Moje karty</h1>${any ? `<button type="button" class="btn sm ghost" data-addopen>+ Přidat kartu</button><button type="button" class="btn sm fire" data-scan>${ICON.cam} Skenovat</button>` : ''}</div>
     ${any ? `<div class="panel lcpanel"><h3>Hodnota sbírky</h3><div class="chips" style="margin-bottom:10px">${[['mine', 'Jak rostla'], ['cards', 'Ceny těchto karet']].map(([k, n]) => `<button type="button" class="chip" data-colm="${k}" aria-pressed="${colMode === k}">${n}</button>`).join('')}</div><div class="lc" id="colCh" style="min-height:262px"></div></div>` : ''}
     ${any ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Karet</span><b>${cnt(items.reduce((a, x) => a + x.h.qty, 0), 'int')}</b></div><div class="kpi"><span>Hodnota raw</span><b>${cnt(tot)}</b></div><div class="kpi"><span>Kdyby vše PSA 10</span><b>${cnt(psa)}</b></div></div>
     ${nOpen && nOwn ? `<div class="chips" style="margin-bottom:10px">${[['all', 'Všechno'], ['open', 'Z openingů'], ['own', 'Přidané']].map(([k, n]) => `<button type="button" class="chip" data-csrc="${k}" aria-pressed="${colSrc === k}">${n}</button>`).join('')}</div>` : ''}
@@ -1169,6 +1110,7 @@ function ownBlock(u) {
     <div class="field"><span class="lab">Počet kusů</span><div class="qty"><button type="button" data-odec="${esc(u)}" aria-label="Ubrat">−</button><span id="oq">${x.qty}</span><button type="button" data-oinc="${esc(u)}" aria-label="Přidat">+</button></div></div>
     <div class="field"><label for="oLang">Jazyk karty</label><select id="oLang" data-olang="${esc(u)}">${LANGS.map(l => `<option value="${l.k}"${l.k === x.lang ? ' selected' : ''}>${l.c} – ${l.n}</option>`).join('')}</select></div>
     <div class="field money"><label for="oOvr">Vlastní cena za kus</label><input type="number" id="oOvr" data-oovr="${esc(u)}" min="0" step="1" placeholder="${Math.round(hitEurAdj(x, x.lang) * rate())}" value="${x.override ?? ''}"></div></div>
+    <div class="frow" style="margin-top:10px"><div class="field money"><label for="oBuy">Za kolik jsi ji koupil (za kus)</label><input type="number" id="oBuy" data-obuy="${esc(u)}" min="0" step="1" inputmode="numeric" placeholder="nevyplněno" value="${x.buy ?? ''}"></div></div>
     <p class="note">Přidáno ${esc(fmtDate(x.added))}${x.src === 'scan' ? ' skenem' : ''}.</p>`;
 }
 
@@ -2222,7 +2164,7 @@ async function histOf(h, lang) {
 }
 const dayNo = d => Math.round(Date.parse(d + 'T00:00:00Z') / 864e5), isoOf = n => new Date(n * 864e5).toISOString().slice(0, 10);
 // everything the prices are kept for: collection, hits of openings, wishlist
-const allRecs = () => [...owned.map(x => ({ref:'own:' + x.uid, x, lang:x.lang, from:x.added, own:true, sn:(x.loc && x.loc.sn) || x.setName || ''})), ...openings.flatMap(o => (o.hits || []).map(h => ({ref:`hit:${o.id}|${h.id}`, x:h, lang:o.lang, from:o.date, own:false, sn:(h.loc && h.loc.sn) || o.setName || ''})))];
+const allRecs = () => [...owned.map(x => ({ref:'own:' + x.uid, q:x.qty, x, lang:x.lang, from:x.added, own:true, sn:(x.loc && x.loc.sn) || x.setName || ''})), ...openings.flatMap(o => (o.hits || []).map(h => ({ref:`hit:${o.id}|${h.id}`, q:left(h), x:h, lang:o.lang, from:o.date, own:false, sn:(h.loc && h.loc.sn) || o.setName || ''})))];
 // today's prices for all of it – one small file per set instead of one request per card
 let freshAt = 0, freshP = null;
 function freshPrices() {
@@ -2297,14 +2239,14 @@ async function cardChart(el, h, lang, price) {
 }
 // value of the whole collection: 'mine' = only cards already owned on that day, 'cards' = today's cards all the time
 let colMode = 'mine', colR = {mine:'a', cards:'y'}, colTok = 0;
-async function colSeries(mode) {
-  const R = allRecs().filter(r => colSrc === 'all' || (colSrc === 'own') === r.own), t = dayNo(todayStr()), td = todayStr();
+async function colSeries(mode, src = colSrc) {
+  const R = allRecs().filter(r => r.q > 0 && (src === 'all' || (src === 'own') === r.own)), t = dayNo(todayStr()), td = todayStr();
   const H = await Promise.all(R.map(r => histOf(r.x, r.lang).catch(() => null))), days = new Set([t]); let est = 0, miss = 0;
   const C = R.map((r, i) => {
-    const now = hitValue(r.x, r.lang), fix = r.x.override != null && r.x.override !== '', P = !fix && H[i] ? lcPts(H[i], rate(), now) : [{n:t, v:now}], log = (r.x.ql || [[r.from || td, r.x.qty || 1]]).map(([d, q]) => [Math.min(t, dayNo(d) || t), q]);
+    const now = hitValue(r.x, r.lang), fix = r.x.override != null && r.x.override !== '', P = !fix && H[i] ? lcPts(H[i], rate(), now) : [{n:t, v:now}], log = (r.x.ql || [[r.from || td, r.q]]).map(([d, q]) => [Math.min(t, dayNo(d) || t), q]);
     if (H[i] && !fix) { est = Math.max(est, dayNo(H[i].r)); P.forEach(p => days.add(p.n)); } else if (!fix) miss++;
     if (mode === 'mine') log.forEach(([n]) => { days.add(n); days.add(n - 1); });
-    return {P, log, q:r.x.qty || 1};
+    return {P, log, q:r.q};
   });
   const first = mode === 'mine' ? Math.min(t, ...C.flatMap(c => c.log.map(l => l[0]))) - 1 : 0;
   const qAt = (c, n) => { if (mode !== 'mine' || n >= t) return c.q; let q = 0; for (const [a, k] of c.log) if (a <= n) q = k; return q; };
@@ -2332,7 +2274,7 @@ const cNo = c => c.localId || c.l, isBaseNo = (S, c) => !S.off || (/^\d+$/.test(
 // 'lang|set' -> card -> copies
 function haveSets() {
   const M = new Map();
-  allRecs().forEach(({x, lang}) => { const id = CJK(lang) ? jaKey(x) : x.id; if (!id || isAsiaId(id)) return; const k = lang + '|' + setIdOf(id); if (!M.has(k)) M.set(k, new Map()); const m = M.get(k); m.set(id, (m.get(id) || 0) + (x.qty || 1)); });
+  allRecs().forEach(({x, lang, q}) => { if (q <= 0) return; const id = CJK(lang) ? jaKey(x) : x.id; if (!id || isAsiaId(id)) return; const k = lang + '|' + setIdOf(id); if (!M.has(k)) M.set(k, new Map()); const m = M.get(k); m.set(id, (m.get(id) || 0) + q); });
   return M;
 }
 const setProg = (S, m) => { const b = S.cards.filter(c => isBaseNo(S, c)), n = l => l.filter(c => m && m.has(c.id)).length; return {b:n(b), B:b.length, a:n(S.cards), A:S.cards.length}; };
@@ -2343,10 +2285,10 @@ function setNeed(langs, again) {
 }
 function renderSets() {
   if (setSel) return renderSetOne();
-  $('v-sady').innerHTML = `${cgTabs('sady')}<div class="hhead"><h1>Plnění sad</h1></div>
+  $('v-sady').innerHTML = `<div class="hhead"><h1>Sady</h1></div>
     <div class="htools"><div class="srch">${ICON.search}<input type="search" id="setFindQ" placeholder="Otevřít jinou sadu…" value="${esc(setFind)}" autocomplete="off"></div><select id="setLangS" aria-label="Jazyk sady" style="width:auto;flex:none">${LANGS.map(l => `<option value="${l.k}"${l.k === setLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select></div>
     <div id="setRows"></div>`;
-  renderSetRows(); segShow();
+  renderSetRows();
 }
 function renderSetRows() {
   const g = $('setRows'); if (!g) return;
@@ -2373,7 +2315,7 @@ function setPrices(S) {
 }
 function renderSetOne() {
   const i = setSel.indexOf('|'), lang = setSel.slice(0, i), sid = setSel.slice(i + 1), el = $('v-sady');
-  const head = `${cgTabs('sady')}<button type="button" class="btn sm ghost" data-sback style="margin-bottom:14px">← Všechny sady</button>`;
+  const head = `<button type="button" class="btn sm ghost" data-sback style="margin-bottom:14px">← Všechny sady</button>`;
   if (!setNeed([lang], renderSetOne)) { el.innerHTML = head + '<div class="load"><span class="spin"></span>Načítám sadu…</div>'; return; }
   const S = setInfo(lang, sid); if (!S) { el.innerHTML = head + '<div class="empty">Tuhle sadu nemám v databázi.</div>'; return; }
   const m = haveSets().get(setSel) || new Map(), p = setProg(S, m), P = setPrices(S), czk = c => { const e = P.m.get(c.id); return e == null ? null : e * (CJK(lang) ? 1 : coef(lang)) * rate(); };
@@ -2388,14 +2330,14 @@ function renderSetOne() {
     <div class="htools"><div class="chips">${chip('sfil', 'miss', setFil, 'Chybí')}${chip('sfil', 'have', setFil, 'Mám')}${chip('sfil', 'every', setFil, 'Všechny')}</div><div class="chips">${chip('ssort', 'num', setSort, 'Podle čísla')}${chip('ssort', 'price', setSort, 'Nejlevnější')}${chip('ssort', 'dear', setSort, 'Nejdražší')}</div></div>
     ${L.length ? `<div class="cgrid">${L.slice(0, 400).map(c => { const q = m.get(c.id) || 0, e = P.m.get(c.id), t = CJK(lang) ? Object.assign(asiaTile(c, lang), e != null ? {eur:e} : {}) : setHit(c, lang, e), w = wishOf(setHit(c, lang, e), lang); return cardTile(t, {lang:CJK(lang) ? 'en' : lang, act:'scard', key:c.id, qty:q, sub:CJK(lang) ? asiaSub(c) : '', loading:!P.done, extra:`<div class="setb"><button type="button" data-sadd="${esc(c.id)}">${q ? '+ Další' : '+ Mám ji'}</button>${q ? '' : `<button type="button" data-swish="${esc(c.id)}" aria-pressed="${!!w}" aria-label="${w ? 'Odebrat z wishlistu' : 'Přidat do wishlistu'}">${w ? '♥' : '♡'}</button>`}</div>`}).replace('class="ct ', q ? 'class="ct ' : 'class="ct miss '); }).join('')}</div>` : `<div class="empty">${setFil === 'miss' ? 'Nic nechybí, gratuluju!' : 'Z téhle sady zatím nic nemáš.'}</div>`}
     <p class="note">Počítám každou kartu jednou, bez ohledu na reverse holo a další varianty. Ceny jsou trend z Cardmarketu bez poštovného.</p>`;
-  segShow();
+ 
 }
 
 // ---------------- WISHLIST ----------------
 const wishOf = (h, lang) => wish.find(w => sameCard(w, w.lang, h, lang)) || null;
 const wishing = () => $('dlg').classList.contains('wishm');
 const wishHits = () => wish.filter(x => { const v = hitValue(x, x.lang); return x.target > 0 && v > 0 && v <= x.target; });
-function wishDot() { const a = document.querySelector('.bnav [data-nav="sbirka"]'); if (a) a.classList.toggle('dot', wishHits().length > 0); }
+function wishDot() { const on = wishHits().length > 0; document.querySelectorAll('.bnav [data-nav="sbirka"],.side [data-nav="wishlist"],.menu [data-nav="wishlist"],[data-tab="wishlist"]').forEach(a => a.classList.toggle('dot', on)); }
 function wAdd(h, lang) {
   if (wishOf(h, lang)) return null;
   const x = {uid:uid(), id:h.id, en:h.en || undefined, name:h.name, localId:h.localId, image:h.image || null, rarity:h.rarity || null, eur:h.eur ?? null, setId:h.setId || setIdOf(h.id), setName:h.setName || '', lang, target:null, added:todayStr()};
@@ -2411,11 +2353,11 @@ async function wGot(u) {
   closeSheet(); render(); toast(`Ve sbírce: ${(x.loc && x.loc.n) || x.name}`, () => { undoAdd(o.uid); wish.splice(i, 0, x); persistWish(); render(); });
 }
 const wState = x => { const v = hitValue(x, x.lang); if (!v) return 'Cenu neznám'; if (!(x.target > 0)) return ''; return v <= x.target ? `<b class="pos">✓ Pod cílem o ${kc(x.target - v)}</b>` : `Nad cílem o ${kc(v - x.target)}`; };
-function wishBlock(u) { const x = wish.find(o => o.uid === u); if (!x) return ''; return `<h3 style="font-size:16px;margin-top:18px">Ve wishlistu</h3><div class="frow" style="margin-top:10px"><div class="field money"><label for="wTgt">Cílová cena</label><input type="number" id="wTgt" data-wt="${esc(u)}" min="0" step="1" inputmode="numeric" placeholder="${Math.round(hitValue(x, x.lang))}" value="${x.target ?? ''}"></div></div><p class="note">Až cena klesne na cílovou nebo níž, uvidíš to na úvodní obrazovce a u Sbírky svítí tečka. Přidáno ${esc(fmtDate(x.added))}.</p>`; }
+function wishBlock(u) { const x = wish.find(o => o.uid === u); if (!x) return ''; return `<h3 style="font-size:16px;margin-top:18px">Ve wishlistu</h3><div class="frow" style="margin-top:10px"><div class="field money"><label for="wTgt">Cílová cena</label><input type="number" id="wTgt" data-wt="${esc(u)}" min="0" step="1" inputmode="numeric" placeholder="${Math.round(hitValue(x, x.lang))}" value="${x.target ?? ''}"></div></div><p class="note">Až cena klesne na cílovou nebo níž, uvidíš to v Přehledu a u Wishlistu svítí tečka. Přidáno ${esc(fmtDate(x.added))}.</p>`; }
 function renderWish() {
   const under = new Set(wishHits().map(x => x.uid)), L = wish.slice().sort((a, b) => under.has(b.uid) - under.has(a.uid)), tot = wish.reduce((a, x) => a + hitValue(x, x.lang), 0);
-  $('v-wishlist').innerHTML = `${cgTabs('wishlist')}<div class="hhead"><h1>Wishlist</h1>${wish.length ? '<button type="button" class="btn sm fire" data-wopenadd>+ Přidat kartu</button>' : ''}</div>
-    ${wish.length ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Všechno dohromady</span><b>${kc(tot)}</b></div><div class="kpi"><span>Pod cílovou cenou</span><b class="${under.size ? 'pos' : ''}">${under.size} z ${wish.length}</b></div></div>
+  $('v-wishlist').innerHTML = `<div class="hhead"><h1>Wishlist</h1>${wish.length ? '<button type="button" class="btn sm fire" data-wopenadd>+ Přidat kartu</button>' : ''}</div>
+    ${wish.length ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Všechno dohromady</span><b>${kc(tot)}</b></div><div class="kpi"><span>Pod cílovou cenou</span><b class="${under.size ? 'pos' : ''}">${under.size} z ${wish.length}</b></div></div>${ntfBox()}
     <div class="cgrid">${L.map(x => cardTile(x, {lang:x.lang, act:'wcard', key:x.uid, setLabel:((x.loc && x.loc.sn) || x.setName || '') + (x.lang !== 'en' ? ' · ' + langOf(x.lang).c : ''), extra:`<div class="wt${under.has(x.uid) ? ' ok' : ''}"><label class="money"><span>Cílová cena</span><input type="number" data-wt="${esc(x.uid)}" min="0" step="1" inputmode="numeric" placeholder="nastavit" value="${x.target ?? ''}"></label>${(t => t ? `<small>${t}</small>` : '')(wState(x))}</div>`})).join('')}</div>` :
     '<div class="emptyb"><h3>Wishlist je prázdný</h3><p>Přidej karty, které chceš, a nastav si cenu, za kterou bys je koupil. Až na ni klesnou, appka ti to ukáže.</p><button type="button" class="btn fire" data-wopenadd>Přidat kartu</button></div>'}`;
 }
@@ -2423,7 +2365,7 @@ function renderWish() {
 // ---------------- GRADING LIST ----------------
 function cgMod(ref, i, f) { const r = cgRec(ref); if (!r) return; const L = cgList(r.x).map(c => Object.assign({}, c)); if (!L[i]) return; f(L[i]); r.x.cgs = L; delete r.x.cg; r.save(); if (view === 'grading') renderGrading(); }
 function renderGrading() {
-  const R = allRecs(), eurOf = r => hitEurAdj(r.x, r.lang), sid = r => r.x.setId || setIdOf(r.x.id), cost = Number(settings.gradeCost) || 0, K = rate();
+  const R = allRecs().filter(r => r.q > 0), eurOf = r => hitEurAdj(r.x, r.lang), sid = r => r.x.setId || setIdOf(r.x.id), cost = Number(settings.gradeCost) || 0, K = rate();
   const A = R.flatMap(r => cgList(r.x).map((c, i) => { const eur = eurOf(r); return {r, c, i, eur, g:eur ? gradeCalc(c.psa, eur, sid(r)) : null}; }));
   const back = A.filter(a => a.c.real), sent = A.filter(a => a.c.sent && !a.c.real), home = A.filter(a => !a.c.sent && !a.c.real && a.g), by = (a, b) => b.g.ev - a.g.ev;
   const yes = home.filter(a => a.g.ev > 0).sort(by), edge = home.filter(a => a.g.ev <= 0 && a.g.best > 0).sort(by), no = home.filter(a => a.g.best <= 0).sort(by), nop = A.filter(a => !a.c.sent && !a.c.real && !a.g);
@@ -2434,7 +2376,7 @@ function renderGrading() {
   const sel = a => `<select data-greal="${esc(a.r.ref)}" data-i="${a.i}" aria-label="Skutečná známka"><option value="">Známka…</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}"${a.c.real === n ? ' selected' : ''}>PSA ${n}</option>`).join('')}</select>`;
   const part = (t, sub, L, f) => L.length ? `<div class="sh" style="margin-top:24px"><h2 style="font-size:18px">${t}</h2></div>${sub ? `<p class="mute" style="margin:-6px 0 10px;font-size:14px">${sub}</p>` : ''}<div class="grl">${L.map(f).join('')}</div>` : '';
   const hit = back.filter(a => a.c.real === a.c.psa).length, off = back.length ? back.reduce((s, a) => s + Math.abs(a.c.real - a.c.psa), 0) / back.length : 0;
-  $('v-grading').innerHTML = `${cgTabs('grading')}<div class="hhead"><h1>Grading</h1></div>
+  $('v-grading').innerHTML = `<div class="hhead"><h1>Co poslat na grading</h1></div>
     ${A.length ? `<div class="kpis" style="margin:0 0 8px"><div class="kpi"><span>Vyplatí se poslat</span><b>${yes.length} ${plural(yes.length, 'karta', 'karty', 'karet')}</b></div><div class="kpi"><span>Cena gradingu</span><b>${kc(yes.length * cost * K)}</b></div><div class="kpi"><span>Očekávaný zisk</span><b class="${yes.length ? 'pos' : ''}">${kcs(yes.reduce((s, a) => s + a.g.ev, 0) * K)}</b></div></div>` : '<div class="emptyb"><h3>Zatím nic změřeného</h3><p>Změř centering u karet ze sbírky a tady uvidíš, které se vyplatí poslat na grading a kolik by to stálo.</p><a class="btn fire" href="#centering">Změřit kartu</a></div>'}
     ${part('Poslat na grading', 'Zisk je po odečtení ceny karty bez známky i gradingu a počítá s tím, že známka vyjde v polovině případů o stupeň níž.', yes, a => row(a.r, est(a), ev(a), send(a)))}
     ${part('Na hraně', 'Vyplatí se, jen když odhadnutá známka opravdu vyjde.', edge, a => row(a.r, est(a), ev(a), send(a)))}
@@ -2446,7 +2388,6 @@ function renderGrading() {
     ${A.length || try_.length ? `<p class="note">Ceny gradovaných karet jsou odhad z ceny karty bez známky. Cena gradingu ${kc(cost * K)} za kartu (bez poštovného) jde změnit v Nastavení.</p>` : ''}`;
 }
 
-const segShow = () => { const b = document.querySelector(`#v-${view} .seg2`), a = b && b.querySelector('[aria-pressed="true"]'); if (a) b.scrollLeft = Math.max(0, a.offsetLeft - b.offsetLeft - (b.clientWidth - a.offsetWidth) / 2); };
 function colClick(d, t) {
   const top = () => scrollTo(0, 0);
   const setCard = id => { const i = setSel.indexOf('|'), lang = setSel.slice(0, i), c = CJK(lang) ? AX(lang).byId.get(id) : cardIdx.byId.get(id); return c && {lang, c, h:setHit(c, lang, setP && setP.m.get(id))}; };
@@ -2549,7 +2490,7 @@ function openSettings() {
    <div class="sft"><button type="button" class="btn sm ghost" id="sReset">Výchozí</button><span class="sp"></span><button type="button" class="btn sm fire" id="sSave">Uložit</button></div>`);
 }
 async function exportData() {
-  const json = JSON.stringify({app:'denik-openingu', v:3, exported:new Date().toISOString(), openings, owned, wish, settings}, null, 2);
+  const json = JSON.stringify({app:'denik-openingu', v:3, exported:new Date().toISOString(), openings, owned, wish, boxes, trades, settings}, null, 2);
   const name = `openingy-${todayStr()}.json`;
   try {
     const file = new File([json], name, {type:'application/json'});
@@ -2581,6 +2522,12 @@ function confetti() {
     if (t < 2400) requestAnimationFrame(f); else ctx.clearRect(0, 0, innerWidth, innerHeight);
   };
   requestAnimationFrame(f);
+}
+// the hero cards and banners lean after the phone (Android gives the tilt without asking) or the mouse
+if (!RM.matches) {
+  let tl = 0; const lean = (x, y) => { const n = performance.now(); if (n - tl < 33) return; tl = n; document.querySelectorAll('#heroFan,.bn.on').forEach(e => { e.style.setProperty('--gx', x.toFixed(3)); e.style.setProperty('--gy', y.toFixed(3)); }); }, c1 = v => Math.max(-1, Math.min(1, v));
+  if (matchMedia('(pointer:coarse)').matches && window.DeviceOrientationEvent && !DeviceOrientationEvent.requestPermission) { let b0 = null; addEventListener('deviceorientation', e => { if (view !== 'domu' || e.gamma == null) return; b0 = b0 == null ? e.beta : b0 * .98 + e.beta * .02; lean(c1(e.gamma / 25), c1((e.beta - b0) / 25)); }, {passive:true}); }
+  else addEventListener('pointermove', e => { if (view === 'domu') lean(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1); }, {passive:true});
 }
 if (matchMedia('(hover:hover) and (pointer:fine)').matches && !RM.matches) {
   document.addEventListener('pointermove', e => {
@@ -2679,13 +2626,12 @@ function cgGrade() {
 }
 
 // ---- view ----
-const cgTabs = on => `<div class="chips seg2">${[['sbirka', 'Karty'], ['sady', 'Sady'], ['wishlist', 'Wishlist'], ['grading', 'Grading'], ['centering', 'Centering']].map(([k, n]) => `<a class="chip" href="#${k}" aria-pressed="${on === k}">${n}</a>`).join('')}</div>`;
 const d1 = v => v.toLocaleString('cs-CZ', {minimumFractionDigits:1, maximumFractionDigits:1});
 const d2 = v => v.toLocaleString('cs-CZ', {minimumFractionDigits:2, maximumFractionDigits:2});
 function renderCentering() {
   const el = $('v-centering'), P = cg[cg.side], C = cg.card;
   const slot = (k, n, s) => { const p = cg[k]; return `<button type="button" class="cgslot${cg.side === k && p ? ' on' : ''}" ${p ? `data-cgside="${k}"` : `data-cgshot="${k}"`}>${p ? `<img src="${p.thumb || (p.thumb = p.cv.toDataURL('image/jpeg', 0.6))}" alt="">` : `<i>${ICON.cam}</i>`}<span><b>${n}</b><small>${p ? (() => { const r = cgRatios(p); return r.A.lr === 'ok' ? `${d1(Math.max(r.lr, 100 - r.lr))} / ${d1(Math.min(r.lr, 100 - r.lr))}` : 'Zkontroluj čáry'; })() : s}</small></span></button>`; };
-  el.innerHTML = `${cgTabs('centering')}<div class="hhead"><h1>Centering</h1></div>
+  el.innerHTML = `<div class="hhead"><h1>Centering</h1></div>
     ${C ? `<div class="cgcard">${C.img ? `<img src="${esc(imgSrc(C.img))}" alt="">` : ''}<div><b>${esc(C.name)}</b><small>${esc([C.set, C.no ? '#' + C.no : ''].filter(Boolean).join(' · '))}${C.eur ? ` · raw ${kc(C.eur * rate())}` : ''}</small></div><button type="button" class="ib" data-cgclear aria-label="Zrušit kartu">✕</button></div>` : ''}
     ${!cg.front && !cg.back ? '<p class="mute cgintro">Ukaž kartu kameře a spočítám šířku okrajů na všech stranách, podívám se na hrany a rohy a odhadnu známku PSA a BGS. Polož ji na jednobarevný podklad, který má jinou barvu než okraj karty, bez blesku a nejlíp bez obalu.</p>' : ''}
     <div class="cgslots">${slot('front', 'Přední strana', 'Spustit kameru')}${slot('back', 'Zadní strana', 'Přidat – kvůli hranám')}</div>
@@ -2910,7 +2856,7 @@ function openCgPick() {
 }
 function renderPick() {
   const g = $('pickRes'); if (!g) return;
-  const all = [...owned.map(x => ({h:x, lang:x.lang, sn:(x.loc && x.loc.sn) || x.setName, ref:'own:' + x.uid, v:hitValue(x, x.lang)})), ...allPulls().map(({h, o, v}) => ({h, lang:o.lang, sn:o.setName, ref:`hit:${o.id}|${h.id}`, v}))].sort((a, b) => b.v - a.v);
+  const all = [...owned.map(x => ({h:x, lang:x.lang, sn:(x.loc && x.loc.sn) || x.setName, ref:'own:' + x.uid, v:hitValue(x, x.lang)})), ...allPulls().filter(p => left(p.h) > 0).map(({h, o, v}) => ({h, lang:o.lang, sn:o.setName, ref:`hit:${o.id}|${h.id}`, v}))].sort((a, b) => b.v - a.v);
   const q = norm(pickQ).trim().split(/\s+/).filter(Boolean), hay = x => norm([x.h.name, x.h.loc && x.h.loc.n, x.h.localId, x.h.loc && x.h.loc.l, x.sn].filter(Boolean).join(' '));
   const L = q.length ? all.filter(x => { const t = hay(x); return q.every(w => t.includes(w)); }) : all;
   g.innerHTML = L.length ? L.slice(0, 60).map(x => cardTile(x.h, {lang:x.lang, act:'cgref', key:x.ref, setLabel:(x.sn || '') + (x.lang !== 'en' ? ' · ' + langOf(x.lang).c : ''), qty:x.h.qty})).join('') : '<div class="empty">Takovou kartu ve sbírce nemáš.</div>';
@@ -2956,7 +2902,7 @@ const findHit = key => { const [oid, hid] = String(key).split('|'); const o = op
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
-  if (cgClick(d) || colClick(d, t)) return;
+  if (navClick(d, t) || cgClick(d) || colClick(d, t)) return;
   if (d.cgown != null) { const r = cgRec(d.cgown), x = r ? {h:r.x, lang:r.lang} : cgLast; if (x) openCentering(cgCardOf(x.h, x.lang, r && r.ref)); return; }
   if (d.cgscan != null) { const top = scanTop; openCentering(top && cgCardOf(top.h, top.lang), scanShot); return; }
   if (d.lang) {
@@ -2969,7 +2915,7 @@ document.addEventListener('click', async ev => {
     }
     eraFilter = 'all'; if (d.lang !== draft.lang) setQuery = '';
     draft.lang = d.lang; const p = prodDefaults(draft.product, draft.lang, draft.setId); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); goStep(1); }
-  else if (d.set) { const k = asiaKey(d.set), s = k ? (x => x && {id:d.set, name:x.name})(AX(k.lang) && AX(k.lang).setOf.get(k.sid)) : sets.find(x => x.id === d.set); if (!s) return; if (draft.setId !== s.id) { rarFilter = 'all'; hitQuery = ''; } Object.assign(draft, {setId:s.id, setName:s.name, setLogo:s.logo || ''}); hitScope = 'set'; { const p = prodDefaults(draft.product, draft.lang, s.id); if (!draft.priceTouched) draft.price = p.cz; } saveDraft(); ensureSetCards(s.id); goStep(2); }
+  else if (d.set) { const k = asiaKey(d.set), s = k ? (x => x && {id:d.set, name:x.name})(AX(k.lang) && AX(k.lang).setOf.get(k.sid)) : sets.find(x => x.id === d.set); if (!s) return; if (draft.setId !== s.id) { draft.boxUid = null; rarFilter = 'all'; hitQuery = ''; } Object.assign(draft, {setId:s.id, setName:s.name, setLogo:s.logo || ''}); hitScope = 'set'; { const p = prodDefaults(draft.product, draft.lang, s.id); if (!draft.priceTouched) draft.price = p.cz; } saveDraft(); ensureSetCards(s.id); goStep(2); }
   else if (d.lcard) { const c = liveCard(d.lcard); if (c) openCard(liveHit(c), 'en'); }
   else if (d.quickset) { const s = (sets.find(x => x.id === d.quickset)) || (live.sets.find(x => x.id === d.quickset)); if (!s) return; Object.assign(draft, blankDraft(), {lang:CJK(draft.lang) ? 'en' : draft.lang || 'en', setId:s.id, setName:s.name, setLogo:s.logo || '', step:2}); { const p = prodDefaults(draft.product, draft.lang, s.id); draft.packs = p.p; draft.price = p.cz; } saveDraft(); ensureSetCards(s.id); location.hash = 'novy'; if (view === 'novy') renderWizard(); }
   else if (d.era) { eraFilter = d.era; renderSetGrid(true); }
@@ -3047,7 +2993,7 @@ document.addEventListener('click', async ev => {
   else if (t.id === 'toastU') { if (undoFn) undoFn(); undoFn = null; $('toast').hidden = true; }
 });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } } });
-$('dlg').addEventListener('close', () => { stopCam(); lvC = null; if (['sbirka', 'sady', 'wishlist', 'grading'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
+$('dlg').addEventListener('close', () => { stopCam(); lvC = null; if (['sbirka', 'sady', 'wishlist', 'grading', 'mojeboxy', 'penize'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
 $('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
 document.addEventListener('input', ev => {
   const t = ev.target;
@@ -3063,12 +3009,18 @@ document.addEventListener('input', ev => {
   else if (t.id === 'fPlace') { draft.place = t.value; saveDraft(); }
   else if (t.id === 'fExtra') { draft.extra = t.value === '' ? 0 : Number(t.value); saveDraft(); renderFoot(); updLsc(); }
   else if (t.id === 'addQ') { addQ = t.value; renderAddRes(); }
+  else if (t.dataset.obuy) { const x = owned.find(o => o.uid === t.dataset.obuy); if (x) { if (t.value === '') delete x.buy; else x.buy = Math.max(0, Number(t.value)); persistOwned(); } }
+  else if (t.dataset.trc) { const x = trades.find(o => o.uid === t.dataset.trc); if (x) { x.cost = t.value === '' ? null : Math.max(0, Number(t.value)); persistTrades(); } }
+  else if (t.id === 'bxQ') { bxQ = t.value; renderBoxRows(); }
+  else if (t.id === 'bxP') { bx.price = t.value === '' ? null : Math.max(0, Number(t.value)); const x = bx.rec && boxes.find(o => o.uid === bx.rec); if (x) { x.buy = bx.price; persistBoxes(); } boxVerdict(); clearTimeout(bxT); bxT = setTimeout(() => { const b = bx && boxCalc(bx.sid, bx.k); if (b && b.ev != null && $('bxO')) loadPool(bx.sid).then(P => { if ($('bxO')) boxOpenInfo(P, b); }).catch(() => {}); }, 350); }
+  else if (t.id === 'sellQ') { sellQ = t.value; renderSellList(); }
   else if (t.dataset.oovr != null) { const x = owned.find(o => o.uid === t.dataset.oovr); if (x) { x.override = t.value === '' ? null : Number(t.value); persistOwned(); } }
   else if (t.dataset.ovr != null) { const h = draft.hits[+t.dataset.ovr]; if (h) { h.override = t.value === '' ? null : Number(t.value); saveDraft(); updLsc(); } }
 });
 document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.dataset.wt) { if (view === 'wishlist' && !$('dlg').open) renderWish(); }
+  else if (t.id === 'bxS') { bxSort = t.value; renderBoxRows(); }
   else if (t.id === 'setLangS') { setLang = t.value; setFind = ''; renderSets(); }
   else if (t.dataset.greal) cgMod(t.dataset.greal, +t.dataset.i, c => { if (t.value) c.real = +t.value; else delete c.real; });
   else if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
@@ -3090,6 +3042,7 @@ document.addEventListener('change', async ev => {
       let no = 0;
       if (Array.isArray(d.owned)) { const us = new Set(owned.map(x => x.uid)); d.owned.forEach(x => { if (x && x.uid && x.id && !us.has(x.uid)) { owned.push(x); no++; } }); persistOwned(); }
       if (Array.isArray(d.wish)) { const us = new Set(wish.map(x => x.uid)); d.wish.forEach(x => { if (x && x.uid && x.id && !us.has(x.uid)) wish.push(x); }); persistWish(); }
+      for (const [L, list, put] of [[d.boxes, boxes, persistBoxes], [d.trades, trades, persistTrades]]) if (Array.isArray(L)) { const us = new Set(list.map(x => x.uid)); L.forEach(x => { if (x && x.uid && !us.has(x.uid)) list.push(x); }); put(); }
       const ids = new Set(openings.map(o => o.id)); let n = 0;
       list.forEach(o => { if (o && o.id && o.setName && !ids.has(o.id)) { openings.push(Object.assign({hits:[]}, o)); n++; } });
       if (d.settings && typeof d.settings === 'object') { settings = Object.assign({}, DEF_SETTINGS, settings, d.settings); save(LS.set, settings); }
@@ -3098,10 +3051,499 @@ document.addEventListener('change', async ev => {
     t.value = '';
   }
 });
+// ---------------- NAVIGATION ----------------
+const I = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const NI = {
+  domu:I('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>'),
+  sbirka:I('<rect x="3" y="5" width="11" height="15" rx="2"/><path d="M17 7.5 20 8.6a1 1 0 0 1 .6 1.3l-3.4 9.4"/>'),
+  sady:I('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>'),
+  wishlist:I('<path d="M12 20s-7.5-4.6-9-9.3C1.8 6.9 4.3 4 7.3 4c2 0 3.6 1.1 4.7 2.8C13.100 5.1 14.700 4 16.700 4c3 0 5.500 2.900 4.300 6.700C19.500 15.400 12 20 12 20z"/>'),
+  historie:I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  statistiky:I('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+  novy:I('<path d="M12 5v14M5 12h14"/>'),
+  boxy:I('<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'),
+  mojeboxy:I('<path d="M4 8h16v12H4zM3 4h18v4H3zM10 12h4"/>'),
+  nanecisto:I('<path d="M6 3h12v18H6zM6 7h12"/><path d="m12 10 1.200 2.500 2.800.4-2 1.900.5 2.700-2.500-1.300-2.500 1.300.5-2.700-2-1.900 2.800-.4z"/>'),
+  centering:I('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 7v10M8.500 12h7"/>'),
+  grading:I('<path d="M12 3l2.600 2 3.300-.1.900 3.200 2.700 1.900-1.200 3.100 1.200 3.100-2.700 1.900-.9 3.200-3.300-.1L12 23l-2.600-1.800-3.300.1-.9-3.200-2.700-1.900 1.200-3.100L2.500 10l2.700-1.900.9-3.200 3.300.1z" transform="scale(.92) translate(1 -.6)"/><path d="m9 12 2 2 4-4"/>'),
+  penize:I('<path d="M3 7h18v12H3zM3 7l3-3h12l3 3"/><circle cx="12" cy="13" r="2.500"/>'),
+  trh:I('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+  menu:I('<rect x="4" y="4" width="6" height="6" rx="1.500"/><rect x="14" y="4" width="6" height="6" rx="1.500"/><rect x="4" y="14" width="6" height="6" rx="1.500"/><rect x="14" y="14" width="6" height="6" rx="1.500"/>'),
+};
+// every place of the app, once: the side panel, the phone menu and the tabs are all drawn from this
+const NAV = [
+  {k:'prehled', n:'Přehled', c:'#ff7a1a', c2:'#ff2d55', v:[['domu', 'Přehled', 'Co je nového']]},
+  {k:'sbirka', n:'Sbírka', c:'#3d8bff', c2:'#33e0ff', v:[['sbirka', 'Moje karty', 'Co máš a kolik to stojí'], ['sady', 'Sady', 'Kolik ti chybí do kompletu'], ['wishlist', 'Wishlist', 'Karty, které chceš']]},
+  {k:'boxy', n:'Boxy a ETB', c:'#a06bff', c2:'#ff6bcb', v:[['boxy', 'Poradce', 'Koupit, otevřít, prodat?'], ['mojeboxy', 'Moje boxy', 'Co máš doma zavřené'], ['nanecisto', 'Nanečisto', 'Otevři si box zadarmo']]},
+  {k:'openingy', n:'Openingy', c:'#ff4d6d', c2:'#ff9d3c', v:[['historie', 'Historie', 'Všechno, co jsi otevřel'], ['statistiky', 'Statistiky', 'Bilance a nejlepší sady'], ['novy', 'Nový opening', 'Zapsat otevření']]},
+  {k:'penize', n:'Peníze a trh', c:'#35d07f', c2:'#b6ff5c', v:[['penize', 'Nákupy a prodeje', 'Kolik jsi opravdu vydělal'], ['trh', 'Trh', 'Co roste, padá a vychází']]},
+  {k:'grading', n:'Grading', c:'#ffc400', c2:'#ff7a1a', v:[['centering', 'Centering', 'Změř okraje a odhadni PSA'], ['grading', 'Co poslat', 'Které karty se vyplatí']]},
+];
+const VIEWS = NAV.flatMap(g => g.v.map(x => x[0])), grpOf = v => NAV.find(g => g.v.some(x => x[0] === v)) || NAV[0];
+const navLink = ([v, n, d], long) => `<a href="#${v}" data-nav="${v}"><i>${NI[v]}</i><span><b>${n}</b>${long ? `<small>${d}</small>` : ''}</span></a>`;
+function drawNav() {
+  $('side').insertAdjacentHTML('beforeend', NAV.map(g => `<div class="sg" style="--ac:${g.c};--ac2:${g.c2}">${g.v.length > 1 ? `<h4>${g.n}</h4>` : ''}${g.v.map(x => navLink(x)).join('')}</div>`).join(''));
+  $('menuD').innerHTML = `<div class="mh"><b>Menu</b><button type="button" class="ib" data-menux aria-label="Zavřít menu">✕</button></div><div class="mg">${NAV.slice(1).map((g, i) => `<section style="--ac:${g.c};--ac2:${g.c2};--i:${i}"><h4>${g.n}</h4><div>${g.v.map(x => navLink(x, true)).join('')}</div></section>`).join('')}</div><div class="mf"><button type="button" class="btn sm" data-acc>Účet</button><button type="button" class="btn sm" data-cfg>Nastavení</button></div>`;
+}
+function openMenu() { const d = $('menuD'); if (!d.open) { d.classList.remove('out'); d.showModal(); } }
+function closeMenu() { const d = $('menuD'); if (!d.open) return; if (RM.matches) { d.close(); return; } d.classList.add('out'); setTimeout(() => { d.classList.remove('out'); if (d.open) d.close(); }, 180); }
+let tabGrp = null;
+function drawTabs() {
+  const g = grpOf(view), T = $('tabs'), show = g.v.length > 1 && view !== 'novy';
+  T.hidden = !show; if (!show) { tabGrp = null; return; }
+  if (tabGrp !== g.k) { tabGrp = g.k; T.innerHTML = `<div class="tb" role="navigation" aria-label="${g.n}"><i class="ind"></i>${g.v.map(([v, n]) => `<a href="#${v}" data-tab="${v}">${NI[v]}${n}</a>`).join('')}</div>`; }
+  const b = T.firstElementChild, a = b.querySelector(`[data-tab="${view}"]`), ind = b.firstElementChild;
+  b.querySelectorAll('a').forEach(x => x === a ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
+  if (a) { ind.style.width = a.offsetWidth + 'px'; ind.style.transform = `translateX(${a.offsetLeft}px)`; b.scrollTo({left:a.offsetLeft - (b.clientWidth - a.offsetWidth) / 2, behavior:RM.matches ? 'auto' : 'smooth'}); }
+}
+function openPlus() {
+  const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
+  sheet(`<div class="shd"><span class="grab"></span><h3>Co chceš přidat?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd qas">
+    ${row('data-goto="novy"', NI.boxy, 'Nový opening', 'Otevřel jsem balíček, ETB nebo box', '#ff4d6d')}${row('data-scan', ICON.cam, 'Naskenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', '#3d8bff')}${row('data-buyopen', NI.novy, 'Koupil jsem', 'Kartu, box nebo něco dalšího', '#a06bff')}${row('data-sellopen', NI.penize, 'Prodal jsem', 'Kartu nebo box', '#35d07f')}${row('data-goto="centering"', NI.centering, 'Změřit centering', 'A odhadnout známku PSA', '#ffc400')}</div>`);
+}
+
+// ---------------- BOXES: buy, open, keep or sell ----------------
+// prices, history and odds are prepared every day by scripts/build_boxes.py (branch `prices`)
+const BK = [['etb', 'ETB', 'Elite Trainer Box'], ['box', 'Booster box', 'Booster Box'], ['bundle', 'Bundle', 'Booster Bundle'], ['pcetb', 'PC ETB', 'Pokémon Center ETB'], ['upc', 'UPC', 'Ultra Premium Collection'], ['pack', 'Balíček', 'Booster']];
+const bkN = k => (BK.find(x => x[0] === k) || ['', k, k])[2], bkS = k => (BK.find(x => x[0] === k) || ['', k])[1];
+const SELL_FEE = 0.05; // Cardmarket
+let boxD = null, boxP = null, boxes = load(LS.boxes, []), trades = load(LS.trades, []);
+const persistBoxes = () => { if (!save(LS.boxes, boxes)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); };
+const persistTrades = () => { if (!save(LS.trades, trades)) toast('Nepodařilo se uložit – úložiště je plné. Udělej zálohu.'); };
+const loadBoxes = () => boxD ? Promise.resolve(boxD) : boxP = boxP || getJSON(HIST_URL + 'boxes.json').then(d => { d.by = new Map(d.sets.map(s => [s.id, s])); return boxD = d; }).catch(e => { boxP = null; throw e; });
+const poolP = {};
+const loadPool = sid => poolP[sid] = poolP[sid] || getJSON(`${HIST_URL}open/${encodeURIComponent(sid)}.json`).then(L => L.sort((a, b) => rarT(a.r) - rarT(b.r))).catch(e => { delete poolP[sid]; throw e; });
+const setLogo = sid => { const s = sets.find(x => x.id === sid); return s && s.logo ? s.logo + '.webp' : ''; };
+const monthY = iso => { const [y, m] = iso.split('-').map(Number); return `${['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'][m - 1]} ${y}`; };
+function boxCalc(sid, k) {
+  const s = boxD && boxD.by.get(sid), x = s && s.k[k]; if (!x) return null;
+  const R = rate(), S = x.p * R, C = boxD.curve[k], age = Math.max(0, (dayNo(todayStr()) - dayNo(s.d)) / 30.44), b = {sid, k, s, x, q:x.q, S, age, per:S / x.q, ev:s.ev != null ? x.q * (s.ev * R + (Number(settings.bulk) || 0)) : null};
+  const D = boxD.days, at = n => { const t = dayNo(boxD.day) - n; let j = -1; D.forEach((d, i) => { if (x.h[i] != null && d >= s.d && Math.abs(dayNo(d) - t) <= n * 0.12 + 4 && (j < 0 || Math.abs(dayNo(d) - t) < Math.abs(dayNo(D[j]) - t))) j = i; }); return j < 0 ? null : x.p / x.h[j] - 1; };
+  b.y1 = at(365); b.m3 = at(91);
+  if (C && C.l) {
+    const Y = C.y.filter(Boolean).map(v => v[1]), top = Math.max(...Y), yi = Math.min(Math.floor(age / 12), Y.length - 1);
+    b.fast = C.l[1] * Y[yi] / (Y.reduce((a, v) => a + v, 0) / Y.length); b.slow = b.fast / 2;
+    let e = Y.findIndex((v, i) => i > 0 && v < top * 0.75); if (e < 0) e = Y.length; b.peak = e; // age (years) when boxes of this kind stop growing fast
+    b.until = isoOf(dayNo(s.d) + Math.round(e * 365.25)); b.late = age >= e * 12;
+    const now = C.m[Math.max(0, Math.min(11, Math.round(age) - 1))], i = C.m.findIndex((v, j) => j + 1 > age && v >= now * 1.1);
+    if (age < 8 && now && i > 0 && i + 1 - age >= 2) b.wait = isoOf(dayNo(s.d) + Math.round((i + 0.5) * 30.44)); // young sets stand still for a few months
+  }
+  return b;
+}
+// c: y = good, m = so-so, n = bad
+function boxAdvice(b, price) {
+  const P = price > 0 ? price : b.S, r = P / b.S, A = {}, pc = v => Math.round(Math.abs(v) * 100);
+  A.buy = r <= 0.9 ? {c:'y', v:'Kup', s:`Je o ${kc(b.S - P)} levnější, než za kolik se běžně prodává.`} : r <= 1.05 ? (b.wait ? {c:'m', v:'Nespěchej', s:`Cena je běžná, ale nové sady první měsíce skoro nezdražují. Stačí koupit kolem ${monthY(b.wait)}, do té doby můžeš chytit slevu.`} : b.slow >= 0.1 ? {c:'y', v:'Klidně ano', s:`Cena je běžná a ${bkS(b.k)} v tomhle stáří ještě rostou. Ber ho na schování, ne na otevření.`} : {c:'m', v:'Jen s rezervou', s:'Cena je běžná, ale růst už je pomalý. Počkej si na slevu aspoň 10 %.'}) : {c:'n', v:'Nekupuj', s:`Je o ${kc(P - b.S)} dražší než běžná cena ${kc(b.S)}.`};
+  if (b.ev != null) { const d = b.ev - P; A.open = d >= 0 ? {c:'y', v:'Vyplatí se', s:`Karty uvnitř mají v průměru hodnotu ${kc(b.ev)}, tedy víc než cena.`} : b.ev >= P * 0.65 ? {c:'m', v:'Na hraně', s:`V průměru tě to bude stát ${kc(-d)}, ale při štěstí jsi v plusu.`} : {c:'n', v:'Jen pro radost', s:`Karty uvnitř mají v průměru hodnotu ${kc(b.ev)}. Otevřením tedy v průměru přijdeš o ${kc(-d)}.`}; }
+  else A.open = {c:'m', v:'Nevím', s:'Pro tuhle sadu nemám šance na hity.'};
+  if (b.fast == null) A.keep = {c:'m', v:'Málo dat', s:'Těchhle boxů se prodává málo, vývoj neodhadnu.'};
+  else if (b.late) A.keep = b.slow >= 0.12 ? {c:'m', v:'Můžeš', s:`Nejrychlejší růst už má za sebou. Dál bývá kolem ${pc(b.slow)} až ${pc(b.fast)} % za rok.`} : {c:'n', v:'Spíš ne', s:`Růst už je pomalý, kolem ${pc(b.slow)} až ${pc(b.fast)} % za rok.`};
+  else A.keep = b.slow >= 0.1 ? {c:'y', v:'Ano', s:`Za rok může stát ${kc(b.S * (1 + b.slow))} až ${kc(b.S * (1 + b.fast))}.`} : {c:'m', v:'Nic moc', s:`Za rok čekám jen ${kc(b.S * (1 + b.slow))} až ${kc(b.S * (1 + b.fast))}. Po poplatcích skoro nic nezbyde.`};
+  const net = b.S * (1 - SELL_FEE);
+  if (b.fast == null) A.sell = {c:'m', v:'Podle tebe', s:`Teď po poplatku dostaneš asi ${kc(net)}.`};
+  else if (b.late || b.slow < 0.1) A.sell = {c:'y', v:'Klidně teď', s:`Po poplatku dostaneš asi ${kc(net)}. Čekáním už moc nezískáš.`};
+  else A.sell = {c:'n', v:'Ještě ne', s:`Nejlepší doba bývá kolem ${monthY(b.until)}, kdy sadě ${b.peak === 1 ? 'bude 1 rok' : b.peak < 5 ? `budou ${b.peak} roky` : `bude ${b.peak} let`}. Pak růst zpomaluje.`};
+  return A;
+}
+// short result for lists
+function boxPill(b) { if (b.ev != null && b.ev >= b.S) return ['y', 'Vyplatí se otevřít']; if (b.fast == null) return ['m', 'Málo dat']; if (b.wait) return ['m', 'Nespěchej s koupí']; if (b.late || b.slow < 0.1) return ['m', 'Roste pomalu']; return ['y', `Drž do ${b.until.slice(0, 4)}`]; }
+let bxT = null, bxK = 'etb', bxSort = 'new', bxQ = '', bx = null;
+const boxWait = (id, again) => { const el = $(id); if (boxD) return true; el.innerHTML = '<div class="load"><span class="spin"></span>Načítám ceny boxů…</div>'; loadBoxes().then(() => { if ($(id) === el && el.isConnected) again(); }).catch(() => { if (el.isConnected) el.innerHTML = '<div class="err">Ceny boxů se nepodařilo načíst. Zkontroluj internet a otevři stránku znovu.</div>'; }); return false; };
+function renderBoxy() {
+  $('v-boxy').innerHTML = `<div class="hhead"><h1>Koupit, otevřít, nebo prodat?</h1></div><div id="bxTop"></div>
+    <div class="htools"><div class="srch">${ICON.search}<input type="search" id="bxQ" placeholder="Hledej sadu…" value="${esc(bxQ)}" autocomplete="off"></div><select id="bxS" aria-label="Řazení" style="width:auto;flex:none">${[['new', 'Nejnovější'], ['open', 'Nejlepší na otevření'], ['keep', 'Nejlepší na schování'], ['per', 'Nejlevnější balíček'], ['price', 'Nejlevnější box']].map(([k, n]) => `<option value="${k}"${bxSort === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div class="chips" style="margin-bottom:14px">${BK.map(([k, n]) => `<button type="button" class="chip" data-bxk="${k}" aria-pressed="${bxK === k}">${n}</button>`).join('')}</div><div id="bxL" class="bxl"></div>`;
+  renderBoxRows();
+}
+const boxAll = k => boxD.sets.map(s => boxCalc(s.id, k)).filter(Boolean);
+function renderBoxRows() {
+  if (!$('bxL') || !boxWait('bxL', renderBoxRows)) return;
+  const q = norm(bxQ), O = {open:(a, b) => (b.ev || 0) / b.S - (a.ev || 0) / a.S, keep:(a, b) => (b.late ? 0 : b.slow || 0) - (a.late ? 0 : a.slow || 0), per:(a, b) => a.per - b.per, price:(a, b) => a.S - b.S};
+  let L = boxAll(bxK).filter(b => !q || norm(b.s.n).includes(q)); if (O[bxSort]) L.sort(O[bxSort]);
+  const all = boxAll(bxK).filter(b => b.ev != null), best = all.slice().sort(O.open)[0], cheap = all.slice().sort(O.per)[0], T = $('bxTop');
+  if (T) T.innerHTML = best ? `<div class="bxh"><button type="button" class="bxc" data-box="${esc(best.sid)}|${best.k}" style="--ac:#ff4d6d;--ac2:#ffc400"><small>Na otevření bolí nejmíň</small><b>${esc(best.s.n)}</b><span>Z každé stovky se v průměru vrátí ${Math.round(best.ev / best.S * 100)} Kč</span>${setLogo(best.sid) ? `<img src="${esc(setLogo(best.sid))}" alt="" class="logo">` : ''}</button><button type="button" class="bxc" data-box="${esc(cheap.sid)}|${cheap.k}" style="--ac:#3d8bff;--ac2:#33e0ff"><small>Nejlevnější balíček</small><b>${esc(cheap.s.n)}</b><span>${kc(cheap.per)} za balíček, ${esc(bkS(cheap.k))} za ${kc(cheap.S)}</span>${setLogo(cheap.sid) ? `<img src="${esc(setLogo(cheap.sid))}" alt="" class="logo">` : ''}</button></div>` : '';
+  $('bxL').innerHTML = L.length ? L.map(boxRow).join('') + '<p class="note" style="grid-column:1/-1">Ceny jsou trend z Cardmarketu, aktualizují se jednou denně. Výhled je odhad podle toho, jak zdražovaly starší boxy. Není to jistota, ceny můžou i klesnout.</p>' : '<div class="empty">Takovou sadu v téhle kategorii nemám.</div>';
+}
+function boxRow(b) {
+  const [c, t] = boxPill(b), g = setLogo(b.sid), d = b.ev != null ? b.ev - b.S : null;
+  return `<button type="button" class="bxr" data-box="${esc(b.sid)}|${b.k}"><span class="lg">${g ? `<img src="${esc(g)}" alt="${esc(b.s.n)}" loading="lazy">` : esc(b.sid)}</span><span class="tx"><b>${esc(b.s.n)}</b><small>${kc(b.per)} za balíček${d != null ? ` · otevřením ${kcs(d)}` : ''}</small><em class="pill ${c}">${t}</em></span><span class="pr"><b>${kc(b.S)}</b>${b.m3 != null ? Math.abs(b.m3) < 0.005 ? '<small class="mute">beze změny za 3 měs.</small>' : `<small class="${b.m3 >= 0 ? 'pos' : 'neg'}">${b.m3 >= 0 ? '▲' : '▼'} ${dec(Math.abs(b.m3) * 100, 0)} % za 3 měs.</small>` : ''}</span></button>`;
+}
+// what the cards inside are worth, 4000 boxes opened by the computer
+function packValue(pool) { let v = 0; for (const p of pool) if (Math.random() < p.p) v += p.c[Math.random() * p.c.length | 0][2]; return v / 100; }
+const distC = {};
+function boxDist(pool, b) { const key = `${b.sid}|${b.k}|${rate()}|${settings.bulk}`; if (distC[key]) return distC[key]; const n = 4000, o = new Float64Array(n), R = rate(), bulk = b.q * (Number(settings.bulk) || 0); for (let i = 0; i < n; i++) { let v = 0; for (let j = 0; j < b.q; j++) v += packValue(pool); o[i] = v * R + bulk; } return distC[key] = o.sort(); }
+const below = (D, v) => { let a = 0, z = D.length; while (a < z) { const m = (a + z) >> 1; if (D[m] < v) a = m + 1; else z = m; } return a / D.length; };
+function openBox(sid, k, o) {
+  const b = boxCalc(sid, k); if (!b) return;
+  bx = Object.assign({sid, k, mode:'want', price:null, rec:null}, o || {});
+  const rec = bx.rec && boxes.find(x => x.uid === bx.rec); if (rec) { bx.mode = 'have'; bx.price = rec.buy; }
+  const g = setLogo(sid), ks = BK.filter(([kk]) => b.s.k[kk]);
+  sheet(`<div class="shd"><span class="grab"></span><h3>${esc(b.s.n)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd bxd"><div class="bxhead">${g ? `<img src="${esc(g)}" alt="" class="logo">` : ''}<div><small>${esc(bkN(k))} · ${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')}</small><b>${kc(b.S)}</b><small>běžná cena na Cardmarketu</small></div></div>
+     ${rec ? '' : `<div class="chips" style="margin:12px 0">${ks.map(([kk, n]) => `<button type="button" class="chip" data-box="${esc(sid)}|${kk}" aria-pressed="${kk === k}">${n}</button>`).join('')}</div>`}
+     <div class="bxq">${rec ? '' : `<div class="seg"><button type="button" data-bxm="want" aria-pressed="${bx.mode === 'want'}">Chci ho koupit</button><button type="button" data-bxm="have" aria-pressed="${bx.mode === 'have'}">Mám ho doma</button></div>`}
+       <div class="field money"><label for="bxP">${bx.mode === 'want' ? 'Za kolik ho nabízejí?' : 'Za kolik jsi ho koupil?'}</label><input type="number" id="bxP" min="0" step="1" inputmode="numeric" placeholder="${Math.round(b.S)}" value="${bx.price ?? ''}"></div></div>
+     <div id="bxV"></div>
+     <div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Kdyby sis ho otevřel</h2></div><div id="bxO">${b.ev == null ? '<p class="mute">Pro tuhle sadu nemám šance na hity.</p>' : '<div class="load"><span class="spin"></span>Otevírám 4 000 boxů nanečisto…</div>'}</div>
+     <div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Jak se vyvíjí cena</h2></div><div class="lc" id="bxCh"></div>
+     <p class="note">Průměr je spočítaný ze šancí na hity, které změřila komunita na tisících balíčků${b.s.est ? ' (u téhle nové sady zatím podle tří předchozích)' : ''}, a z dnešních cen karet. Promo karty a doplňky z krabice v něm nejsou. Horní odhad za rok počítá s růstem jako loni, dolní s polovinou. Ceny můžou i klesnout.</p></div>
+   <div class="sft">${rec ? `<button type="button" class="btn sm ghost" data-mbrm="${esc(rec.uid)}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm" data-sell="box:${esc(rec.uid)}">Prodal jsem</button><button type="button" class="btn sm fire" data-mbopen="${esc(rec.uid)}">Otevřel jsem</button>` : `${b.ev != null ? `<button type="button" class="btn sm ghost" data-ncgo="${esc(sid)}|${k}">Otevřít nanečisto</button>` : ''}<span class="sp"></span><button type="button" class="btn sm fire" data-mbadd>Přidat do mých boxů</button>`}</div>`);
+  boxVerdict();
+  const P = boxD.days.map((d, i) => ({n:dayNo(d), v:b.x.h[i] == null ? null : b.x.h[i] * rate()})).filter(p => p.v != null), t = dayNo(todayStr()); if (P.length && P[P.length - 1].n < t) P.push({n:t, v:b.S});
+  if (P.length > 2) lcMount($('bxCh'), {pts:P, est:dayNo(boxD.r)}, {range:'y', note:P[0].n < dayNo(boxD.r) ? LC_EST(boxD.r) : ''}); else $('bxCh').innerHTML = '<p class="lcnote">Vývoj ceny se teprve sbírá.</p>';
+  if (b.ev != null) loadPool(sid).then(pool => { setTimeout(() => { if (bx && bx.sid === sid && bx.k === k && $('bxO')) boxOpenInfo(pool, b); }, 60); }).catch(() => { if ($('bxO')) $('bxO').innerHTML = '<p class="mute">Šance se nepodařilo načíst. Zkontroluj internet.</p>'; });
+}
+function boxVerdict() {
+  const el = $('bxV'); if (!el || !bx) return; const b = boxCalc(bx.sid, bx.k), want = bx.mode === 'want', A = boxAdvice(b, want ? bx.price : b.S);
+  const R = want ? [['buy', 'Koupit?'], ['open', 'Otevřít?'], ['keep', 'Nechat zavřený?']] : [['keep', 'Nechat zavřený?'], ['sell', 'Prodat?'], ['open', 'Otevřít?']], m = {y:'✓', m:'~', n:'✕'};
+  el.innerHTML = `<div class="vds">${R.map(([k, n], i) => `<div class="vd ${A[k].c}" style="--i:${i}"><i>${m[A[k].c]}</i><div><small>${n}</small><b>${A[k].v}</b><p>${A[k].s}</p></div></div>`).join('')}</div>${!want && bx.price > 0 ? `<p class="bxgain">Koupil jsi za ${kc(bx.price)}, teď jsi ${b.S * (1 - SELL_FEE) >= bx.price ? 'v plusu' : 'v minusu'} <b class="${b.S * (1 - SELL_FEE) >= bx.price ? 'pos' : 'neg'}">${kcs(b.S * (1 - SELL_FEE) - bx.price)}</b> po poplatku.</p>` : ''}`;
+}
+function boxOpenInfo(pool, b) {
+  const D = boxDist(pool, b), P = bx.price > 0 ? bx.price : b.S, win = 1 - below(D, P), med = D[D.length >> 1], hi = D[Math.floor(D.length * 0.9)], mx = Math.max(D[Math.floor(D.length * 0.97)], P * 1.15), n = 26, B = Array(n).fill(0); D.forEach(v => B[Math.min(n - 1, v / mx * n | 0)]++);
+  const W = 320, H = 110, bw = W / n, top = Math.max(...B), px = Math.min(W - 2, P / mx * W), w100 = win * 100;
+  const chase = pool.flatMap(p => p.c.map(c => ({c, p:p.p / p.c.length, r:p.r}))).sort((x, y) => y.c[2] - x.c[2]).slice(0, 5);
+  $('bxO').innerHTML = `<p class="bxwin"><b>${w100 < 1 ? '<1' : Math.round(w100)} %</b><span>šance, že karty uvnitř budou mít větší cenu než ${kc(P)}</span></p>
+    <svg class="hist" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Rozložení hodnoty karet: polovina boxů do ${kc(med)}, desetina přes ${kc(hi)}">${B.map((v, i) => v ? `<rect x="${(i * bw + 1).toFixed(1)}" width="${(bw - 2).toFixed(1)}" y="${(H - Math.max(2, v / top * (H - 14))).toFixed(1)}" height="${Math.max(2, v / top * (H - 14)).toFixed(1)}" rx="2" class="${(i + 0.5) * bw > px ? 'w' : ''}" style="--i:${i}"><title>${kc(i / n * mx)} až ${kc((i + 1) / n * mx)}: ${dec(v / D.length * 100)} % boxů</title></rect>` : '').join('')}<line x1="${px}" x2="${px}" y1="0" y2="${H}"/><text x="${px > W * 0.6 ? px - 5 : px + 5}" y="10" text-anchor="${px > W * 0.6 ? 'end' : 'start'}">cena ${kc(P)}</text><text x="0" y="${H + 14}">0 Kč</text><text x="${W}" y="${H + 14}" text-anchor="end">${kc(mx)} a víc</text></svg>
+    <div class="kv" style="margin-top:12px"><div><span>V průměru</span><b>${kc(b.ev)}</b></div><div><span>Polovina boxů do</span><b>${kc(med)}</b></div><div><span>Každý desátý přes</span><b>${kc(hi)}</b></div></div>
+    <h3 style="font-size:16px;margin:18px 0 8px">Na co se loví</h3><div class="chs">${chase.map(({c, p, r}) => { const ch = 1 - (1 - p) ** b.q; return `<button type="button" class="mc" data-pcard="${esc(c[0])}"><span class="ni" data-pimg="${esc(c[0])}"></span><span class="t"><b>${esc(c[1])}</b><small>${esc(rarL(r))} · 1 z ${Math.round(1 / p).toLocaleString('cs-CZ')} balíčků</small></span><span class="pr"><b>${kc(c[2] / 100 * rate())}</b><em>${ch < 0.001 ? '<0,1' : dec(ch * 100)} % v boxu</em></span></button>`; }).join('')}</div>`;
+  loadIndex().then(() => document.querySelectorAll('[data-pimg]').forEach(e => { const h = fromIdx(cardIdx.byId.get(e.dataset.pimg) || {id:e.dataset.pimg}), u = imgOf(h); if (u) e.outerHTML = `<img src="${esc(imgSrc(u))}" data-cid="${esc(h.id)}" alt="" loading="lazy">`; })).catch(() => {});
+}
+// ---- boxes at home ----
+const boxVal = x => { const b = boxCalc(x.setId, x.kind); return b ? b.S : x.buy || 0; };
+function renderMyBoxes() {
+  const el = $('v-mojeboxy');
+  if (!boxes.length) { el.innerHTML = '<div class="hhead"><h1>Moje boxy</h1></div><div class="emptyb"><h3>Zatím žádný zavřený box</h3><p>Přidej ETB a boxy, které máš doma zavřené. Uvidíš, kolik mají dneska cenu a kdy je prodat.</p><button type="button" class="btn fire" data-goto="boxy">Vybrat box</button></div>'; return; }
+  if (!boxD) { el.innerHTML = '<div class="hhead"><h1>Moje boxy</h1></div><div id="mbL"></div>'; boxWait('mbL', () => { if (view === 'mojeboxy') renderMyBoxes(); }); return; }
+  const val = boxes.reduce((a, x) => a + boxVal(x) * x.qty, 0), P = boxes.filter(x => x.buy != null), cost = P.reduce((a, x) => a + x.buy * x.qty, 0), pv = P.reduce((a, x) => a + boxVal(x) * x.qty, 0);
+  el.innerHTML = `<div class="hhead"><h1>Moje boxy</h1><button type="button" class="btn sm fire" data-goto="boxy">+ Přidat box</button></div>
+    <div class="kpis" style="margin:0 0 16px"><div class="kpi"><span>Hodnota dnes</span><b>${cnt(val)}</b></div><div class="kpi"><span>Boxů doma</span><b>${boxes.reduce((a, x) => a + x.qty, 0)}</b></div>${P.length ? `<div class="kpi"><span>Proti nákupu</span><b class="${pv >= cost ? 'pos' : 'neg'}">${cnt(pv - cost, 'kcs')}</b></div>` : ''}</div>
+    <div class="bxl">${boxes.slice().sort((a, b) => boxVal(b) * b.qty - boxVal(a) * a.qty).map(x => { const b = boxCalc(x.setId, x.kind), [c, t] = b ? boxPill(b) : ['m', 'Bez ceny'], g = setLogo(x.setId), v = boxVal(x) * x.qty; return `<button type="button" class="bxr" data-mybox="${esc(x.uid)}"><span class="lg">${g ? `<img src="${esc(g)}" alt="${esc(x.setName)}" loading="lazy">` : esc(x.setId)}</span><span class="tx"><b>${esc(x.setName)}${x.qty > 1 ? ` ×${x.qty}` : ''}</b><small>${esc(bkN(x.kind))}${x.buy != null ? ` · koupeno za ${kc(x.buy)}` : ''}</small><em class="pill ${c}">${t === 'Nespěchej s koupí' ? 'Drž' : t}</em></span><span class="pr"><b>${kc(v)}</b>${x.buy != null ? `<small class="${v >= x.buy * x.qty ? 'pos' : 'neg'}">${kcs(v - x.buy * x.qty)}</small>` : ''}</span></button>`; }).join('')}</div>`;
+  animateIn(el);
+}
+function boxAdd() {
+  const b = boxCalc(bx.sid, bx.k), buy = bx.price != null && bx.price !== '' ? Number(bx.price) : null;
+  let x = boxes.find(o => o.setId === bx.sid && o.kind === bx.k && o.buy === buy);
+  if (x) x.qty++; else boxes.unshift(x = {uid:uid(), setId:bx.sid, setName:b.s.n, kind:bx.k, qty:1, buy, added:todayStr()});
+  persistBoxes(); closeSheet(); if (view === 'mojeboxy') render(); else location.hash = 'mojeboxy';
+  toast(`V tvých boxech: ${b.s.n} ${bkS(bx.k)}${buy == null ? '. Cenu nákupu doplníš klepnutím na box.' : ''}`, () => boxTake(x.uid, 1));
+}
+function boxTake(u, n) { const x = boxes.find(o => o.uid === u); if (!x) return null; const s = Object.assign({}, x, {qty:n}); x.qty -= n; if (x.qty <= 0) boxes.splice(boxes.indexOf(x), 1); persistBoxes(); if (view === 'mojeboxy' || view === 'penize') render(); return s; }
+function boxBack(s) { const x = boxes.find(o => o.uid === s.uid); if (x) x.qty += s.qty; else boxes.unshift(Object.assign({}, s)); persistBoxes(); render(); }
+function boxOpened(u) { // really opened: goes to the opening wizard, the box leaves the shelf when it is saved
+  const x = boxes.find(o => o.uid === u); if (!x) return; const s = sets.find(q => q.id === x.setId), b = boxCalc(x.setId, x.kind), p = prodDefaults(x.kind, 'en', x.setId);
+  draft = Object.assign(blankDraft(), {setId:x.setId, setName:x.setName, setLogo:s && s.logo || '', product:x.kind, packs:b ? b.q : p.p, price:x.buy != null ? x.buy : p.cz, priceTouched:true, step:3, boxUid:u});
+  saveDraft(); ensureSetCards(x.setId); closeSheet(); location.hash = 'novy'; if (view === 'novy') renderWizard();
+}
+
+// ---------------- OPENING FOR FUN ----------------
+let nc = null, ncSid = null, ncK = 'etb';
+const ncSets = () => boxD.sets.filter(s => s.ev != null);
+function renderNc() {
+  const el = $('v-nanecisto');
+  if (nc) return renderNcStage();
+  el.innerHTML = `<div class="hhead"><h1>Otevřít nanečisto</h1></div><p class="mute" style="margin:-8px 0 16px">Skutečné šance a dnešní ceny, ale bez placení. Vyber si sadu a produkt.</p><div id="ncS"></div>`;
+  if (!boxWait('ncS', renderNc)) return;
+  const L = ncSets(); if (!ncSid || !L.some(s => s.id === ncSid)) ncSid = L[0].id; const s = boxD.by.get(ncSid); if (!s.k[ncK]) ncK = s.k.etb ? 'etb' : Object.keys(s.k)[0];
+  const b = boxCalc(ncSid, ncK);
+  $('ncS').innerHTML = `<div class="ncsets" role="group" aria-label="Sada">${L.map(x => `<button type="button" data-ncset="${esc(x.id)}" aria-pressed="${x.id === ncSid}">${setLogo(x.id) ? `<img src="${esc(setLogo(x.id))}" alt="${esc(x.n)}" loading="lazy">` : `<b>${esc(x.n)}</b>`}</button>`).join('')}</div>
+    <div class="ncpick"><div class="pack" style="${packStyle(ncSid)}"><i class="crimp"></i>${setLogo(ncSid) ? `<img src="${esc(setLogo(ncSid))}" alt="" class="logo">` : `<b>${esc(s.n)}</b>`}<i class="crimp b"></i></div>
+    <div><h2>${esc(s.n)}</h2><div class="chips" style="margin:12px 0">${BK.filter(([k]) => s.k[k]).map(([k, n]) => `<button type="button" class="chip" data-nck="${k}" aria-pressed="${k === ncK}">${n}</button>`).join('')}</div><p class="mute">${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')} · ve skutečnosti by stál ${kc(b.S)}</p><button type="button" class="btn fire" data-ncstart>Otevřít</button></div></div>`;
+}
+const packStyle = sid => { let h = 0; for (const c of sid) h = (h * 31 + c.charCodeAt(0)) % 360; return `--h:${h}`; };
+async function ncStart(sid, k) {
+  ncSid = sid; ncK = k; nc = {sid, k, i:0, hits:[], sum:0, cards:null, phase:'load'}; if (view !== 'nanecisto') location.hash = 'nanecisto'; else renderNc();
+  try {
+    await loadBoxes(); const [pool] = await Promise.all([loadPool(sid), ensureSetCards(sid)]); if (!nc || nc.sid !== sid) return;
+    const b = boxCalc(sid, k), S = setCards[sid] || {cards:[], rar:{}}, img = new Map(S.cards.map(c => [c.id, c.image]));
+    Object.assign(nc, {b, pool, img, low:S.cards.filter(c => /^(Common|Uncommon)$/.test(S.rar[c.id] || '')), mid:S.cards.filter(c => /^(Rare|Holo Rare|Rare Holo)$/.test(S.rar[c.id] || '')), phase:'pack'});
+  } catch { nc = null; toast('Sadu se nepodařilo načíst. Zkontroluj internet.'); }
+  if (view === 'nanecisto') renderNc();
+}
+const pickOf = L => L[Math.random() * L.length | 0];
+function ncDraw() { // one pack: a few ordinary cards and whatever the odds bring
+  const H = [], R = rate();
+  for (const p of nc.pool) if (Math.random() < p.p) { const c = pickOf(p.c); H.push({id:c[0], name:c[1], localId:c[0].slice(c[0].lastIndexOf('-') + 1), eur:c[2] / 100, rarity:p.r, image:nc.img.get(c[0]) || null, setId:setIdOf(c[0]), setName:nc.b.s.n, v:c[2] / 100 * R}); }
+  const L = []; while (L.length < 3 && nc.low.length > 3) { const c = pickOf(nc.low); if (!L.includes(c)) L.push(c); }
+  if (!H.length && nc.mid.length) { const c = pickOf(nc.mid); H.push({id:c.id, name:c.name, localId:c.localId, image:c.image, rarity:'Rare', low:true, v:0}); }
+  return {L, H:H.sort((a, b) => rarT(a.rarity) - rarT(b.rarity) || a.v - b.v)};
+}
+function ncTake(P) { const h = P.H.filter(x => !x.low); nc.hits.push(...h); nc.sum += h.reduce((a, x) => a + x.v, 0) + (Number(settings.bulk) || 0); }
+function renderNcStage() {
+  const el = $('v-nanecisto'), b = nc.b;
+  if (nc.phase === 'load') { el.innerHTML = '<div class="load"><span class="spin"></span>Chystám balíčky…</div>'; return; }
+  if (nc.phase === 'end') return renderNcEnd();
+  el.innerHTML = `<div class="nch"><button type="button" class="btn sm ghost" data-ncquit>← Zpět</button><div><b>Balíček ${Math.min(nc.i + 1, b.q)} z ${b.q}</b><div class="tr"><i style="width:${nc.i / b.q * 100}%"></i></div></div><button type="button" class="btn sm ghost" data-ncrest>Zbytek najednou</button></div>
+    <div class="stage" id="stage" style="${packStyle(nc.sid)}"><div class="rays"></div><button type="button" class="pack big" data-nctear aria-label="Roztrhnout balíček"><i class="crimp"></i>${setLogo(nc.sid) ? `<img src="${esc(setLogo(nc.sid))}" alt="" class="logo">` : `<b>${esc(b.s.n)}</b>`}<i class="crimp b"></i></button><p class="hint" id="ncHint">Klepni a roztrhni balíček</p></div>
+    <div class="nct"><div><span>Vytáhl jsi</span><b id="ncSum">${kc(nc.sum)}</b></div><div><span>Stál by</span><b>${kc(b.S)}</b></div><div><span>Zatím</span><b class="${nc.sum >= b.S ? 'pos' : 'neg'}" id="ncBal">${kcs(nc.sum - b.S)}</b></div></div>
+    <div class="ncl" id="ncHits">${ncStrip()}</div>`;
+}
+const ncStrip = () => nc.hits.filter(h => rarT(h.rarity) >= 2).slice().sort((a, b) => b.v - a.v).slice(0, 12).map(h => `<button type="button" data-pcard="${esc(h.id)}" aria-label="${esc(h.name)} ${kc(h.v)}">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">` : '<i></i>'}<small>${kc(h.v)}</small></button>`).join('');
+const faceOf = h => imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="${esc(h.name)}">` : `<span class="ph">${esc(h.name)}</span>`;
+function ncTear(btn) {
+  if (nc.phase !== 'pack') return; nc.phase = 'tear'; const P = nc.cards = ncDraw(), st = $('stage'), n = P.L.length + P.H.length;
+  btn.classList.add('tear'); if (navigator.vibrate) try { navigator.vibrate([15, 40, 25]); } catch {}
+  [...P.L, ...P.H].forEach(h => { const u = imgOf(h); if (u) new Image().src = imgSrc(u); });
+  setTimeout(() => {
+    if (!nc || nc.cards !== P || !st.isConnected) return; nc.phase = 'flip'; nc.left = P.H.length;
+    btn.remove(); $('ncHint').textContent = P.H.length > 1 ? 'Klepni na karty a otoč je' : 'Klepni na kartu a otoč ji';
+    st.insertAdjacentHTML('beforeend', `<div class="spread" style="--n:${n}">${P.L.map((c, i) => `<div class="sc3 up" style="--i:${i}"><div class="f">${faceOf(c)}</div></div>`).join('')}${P.H.map((h, j) => `<button type="button" class="sc3 dn t${rarT(h.rarity)}" style="--i:${P.L.length + j}" data-ncflip="${j}" aria-label="Otočit kartu"><div class="in"><div class="bk"><i></i></div><div class="f">${faceOf(h)}</div></div></button>`).join('')}</div>`);
+  }, RM.matches ? 0 : 620);
+}
+function ncFlip(btn, j) {
+  if (!nc || nc.phase !== 'flip' || btn.classList.contains('fl')) return; const h = nc.cards.H[j], t = h.low ? 0 : rarT(h.rarity); btn.classList.add('fl'); btn.setAttribute('aria-label', h.name);
+  if (t >= 3) { btn.classList.add('glow'); if (navigator.vibrate) try { navigator.vibrate(t >= 5 ? [30, 50, 30, 50, 80] : 30); } catch {} }
+  if (t >= 5 || h.v >= 1000) { $('stage').classList.add('boom'); confetti(); }
+  btn.insertAdjacentHTML('beforeend', `<span class="tag">${h.low ? 'Běžná karta' : `${esc(rarL(h.rarity))}<b>${kc(h.v)}</b>`}</span>`);
+  if (--nc.left) return;
+  ncTake(nc.cards); nc.i++; nc.phase = 'done'; const s = $('ncSum'), z = $('ncBal'); s.textContent = kc(nc.sum); s.parentNode.classList.add('bump'); z.textContent = kcs(nc.sum - nc.b.S); z.className = nc.sum >= nc.b.S ? 'pos' : 'neg'; $('ncHits').innerHTML = ncStrip();
+  $('ncHint').innerHTML = `<button type="button" class="btn fire" data-ncnext>${nc.i >= nc.b.q ? 'Jak to dopadlo' : 'Další balíček'}</button>`;
+}
+function ncRest() { if (!nc || !nc.pool) return; if (nc.phase === 'tear' || nc.phase === 'flip') { ncTake(nc.cards); nc.i++; } while (nc.i < nc.b.q) { ncTake(ncDraw()); nc.i++; } nc.phase = 'end'; renderNc(); scrollTo(0, 0); }
+function renderNcEnd() {
+  const b = nc.b, D = boxDist(nc.pool, b), better = below(D, nc.sum), bal = nc.sum - b.S, H = nc.hits.slice().sort((x, y) => y.v - x.v), win = bal >= 0;
+  $('v-nanecisto').innerHTML = `<div class="hhead"><h1>${win ? 'Jsi v plusu!' : better > 0.7 ? 'Slušný box' : better > 0.35 ? 'Průměrný box' : 'Tentokrát nic moc'}</h1></div>
+    <div class="scard" style="--c1:${win ? '#35d07f' : '#ff2d55'};--c2:${win ? '#33e0ff' : '#ff7a1a'}"><div class="lbl">${esc(b.s.n)} · ${esc(bkN(b.k))}</div><div class="verd" style="font-size:clamp(30px,9vw,48px);margin:8px 0">${cnt(bal, 'kcs')}</div><p>Karty za ${kc(nc.sum)}, box by stál ${kc(b.S)}.</p><p>Líp než ${Math.round(better * 100)} % otevření tohohle produktu.</p></div>
+    <div class="ncbtn"><button type="button" class="btn fire" data-ncagain>Znovu</button><button type="button" class="btn ghost" data-ncquit>Jiná sada</button><button type="button" class="btn ghost" data-box="${esc(b.sid)}|${b.k}">Vyplatí se doopravdy?</button></div>
+    <div class="sh"><h2>Co padlo</h2><span class="mute" style="font-size:13px">${H.length} ${plural(H.length, 'hit', 'hity', 'hitů')}</span></div><div class="cgrid reveal">${H.slice(0, 40).map(h => cardTile(h, {act:'pcard'})).join('')}</div>`;
+  if (win && !nc.cheered) { nc.cheered = true; confetti(); } animateIn($('v-nanecisto'));
+}
+
+// ---------------- MONEY: purchases, sales, real profit ----------------
+const left = h => (h.qty || 1) - (h.sold || 0);
+function ledger() {
+  const L = [], nm = x => (x.loc && x.loc.n) || x.name;
+  openings.forEach(o => { if (Number(o.price) > 0) L.push({d:o.date, czk:-Number(o.price), n:o.setName, s:`Opening · ${prodOf(o.product).n}`, t:'open', act:`data-open="${esc(o.id)}"`, sid:o.setId}); });
+  owned.forEach(x => { if (x.buy != null) L.push({d:x.added, czk:-x.buy * x.qty, n:nm(x), s:`Karta · koupeno${x.qty > 1 ? ` ${x.qty}×` : ''}`, t:'buy', act:`data-own="${esc(x.uid)}"`, img:imgOf(x)}); });
+  boxes.forEach(x => { if (x.buy != null) L.push({d:x.added, czk:-x.buy * x.qty, n:x.setName, s:`${bkN(x.kind)} · koupeno${x.qty > 1 ? ` ${x.qty}×` : ''}`, t:'buy', act:`data-mybox="${esc(x.uid)}"`, sid:x.setId}); });
+  trades.forEach(t => {
+    if (t.t === 'buy') { L.push({d:t.d, czk:-t.czk, n:t.name, s:'Nákup', t:'buy', act:`data-trade="${esc(t.uid)}"`}); return; }
+    if (t.cost != null) L.push({d:(t.x && t.x.added) || t.d, czk:-t.cost, n:t.name, s:`${t.kind === 'box' ? t.sub : 'Karta'} · koupeno`, t:'buy', act:`data-trade="${esc(t.uid)}"`, img:t.img, sid:t.sid});
+    const net = t.czk - (t.fee || 0); L.push({d:t.d, czk:net, n:t.name, s:`Prodej${t.qty > 1 ? ` ${t.qty}×` : ''}${t.from ? ' · z openingu' : ''}`, t:'sell', act:`data-trade="${esc(t.uid)}"`, img:t.img, sid:t.sid, gain:t.cost != null ? net - t.cost : null, nc:!!t.x && t.cost == null});
+  });
+  return L.sort((a, b) => (b.d || '').localeCompare(a.d || '') || (b.t === 'sell') - (a.t === 'sell'));
+}
+function money() {
+  const L = ledger(), spent = -L.reduce((a, x) => a + Math.min(0, x.czk), 0), got = L.reduce((a, x) => a + (x.nc ? 0 : Math.max(0, x.czk)), 0), odd = L.filter(x => x.nc);
+  const hv = o => (o.hits || []).reduce((s, h) => s + hitValue(h, o.lang) * Math.max(0, left(h)), 0) + (Number(o.extra) || 0), paid = o => Number(o.price) > 0, unpaid = openings.filter(o => !paid(o) && hv(o) > 0), hits = openings.filter(paid).reduce((a, o) => a + hv(o), 0), ownB = owned.filter(x => x.buy != null).reduce((a, x) => a + hitValue(x, x.lang) * x.qty, 0), free = owned.filter(x => x.buy == null), boxB = boxes.filter(x => x.buy != null).reduce((a, x) => a + boxVal(x) * x.qty, 0), boxF = boxes.filter(x => x.buy == null);
+  const home = hits + ownB + boxB, freeV = free.reduce((a, x) => a + hitValue(x, x.lang) * x.qty, 0) + boxF.reduce((a, x) => a + boxVal(x) * x.qty, 0) + unpaid.reduce((a, o) => a + hv(o), 0);
+  return {L, spent, got, home, odd:odd.length, oddV:odd.reduce((a, x) => a + x.czk, 0), free:free.length + boxF.length + unpaid.length, freeV, total:got + home - spent, cards:openings.reduce((a, o) => a + (o.hits || []).reduce((s, h) => s + hitValue(h, o.lang) * Math.max(0, left(h)), 0), 0) + owned.reduce((a, x) => a + hitValue(x, x.lang) * x.qty, 0), boxes:boxes.reduce((a, x) => a + boxVal(x) * x.qty, 0)};
+}
+let monF = 'all';
+function renderMoney() {
+  if (boxes.length && !boxD) loadBoxes().then(() => { if (view === 'penize') renderMoney(); }).catch(() => {});
+  const M = money(), el = $('v-penize'), L = M.L.filter(x => monF === 'all' || (monF === 'sell') === (x.t === 'sell')), mx = Math.max(M.spent, M.got + M.home, 1);
+  const G = []; L.slice(0, 400).forEach(x => { const m = (x.d || '').slice(0, 7); if (!G.length || G[G.length - 1].m !== m) G.push({m, L:[]}); G[G.length - 1].L.push(x); });
+  el.innerHTML = `<div class="hhead"><h1>Nákupy a prodeje</h1><button type="button" class="btn sm ghost" data-buyopen>+ Koupil jsem</button><button type="button" class="btn sm fire" data-sellopen>+ Prodal jsem</button></div>
+    ${M.L.length ? `<div class="monh"><small>${M.total >= 0 ? 'Celkem jsi v plusu' : 'Celkem jsi v minusu'}</small><div class="bal ${M.total >= 0 ? 'pos' : 'neg'}">${cnt(M.total, 'kcs')}</div>
+      <div class="flow"><span>Utratil jsi</span><div class="tr"><i class="out" style="width:${M.spent / mx * 100}%"></i></div><b>${kc(M.spent)}</b><span>Prodal jsi a máš doma</span><div class="tr"><i class="in" style="width:${M.got / mx * 100}%"></i><i class="hm" style="width:${M.home / mx * 100}%"></i></div><b>${kc(M.got + M.home)}</b></div>
+      <p class="lg2"><span><i class="in"></i>Prodeje po poplatcích ${kc(M.got)}</span><span><i class="hm"></i>Co máš doma ${kc(M.home)}</span></p>
+      ${M.free ? `<p class="note">${M.free} ${plural(M.free, 'věc nemá', 'věci nemají', 'věcí nemá')} nákupní cenu (${kc(M.freeV)}), proto v zisku ${plural(M.free, 'není', 'nejsou', 'nejsou')}. Doplníš ji v detailu karty, boxu nebo openingu.</p>` : ''}${M.odd ? `<p class="note">Chybí i u ${M.odd} ${plural(M.odd, 'prodeje', 'prodejů', 'prodejů')} za ${kc(M.oddV)}. Klepni na prodej a doplň ji.</p>` : ''}</div>
+    <div class="chips" style="margin:16px 0 4px">${[['all', 'Všechno'], ['buy', 'Nákupy'], ['sell', 'Prodeje']].map(([k, n]) => `<button type="button" class="chip" data-monf="${k}" aria-pressed="${monF === k}">${n}</button>`).join('')}</div>
+    ${G.map(g => `<div class="mgr"><h3>${g.m ? monthY(g.m) : 'Bez data'}</h3><b class="${g.L.reduce((a, x) => a + x.czk, 0) >= 0 ? 'pos' : 'mute'}">${kcs(g.L.reduce((a, x) => a + x.czk, 0))}</b></div><div class="led">${g.L.map(x => { const lg = !x.img && x.sid && setLogo(x.sid); return `<button type="button" class="ler ${x.t}" ${x.act}><span class="im">${x.img ? `<img src="${esc(imgSrc(x.img))}" alt="" loading="lazy">` : lg ? `<img class="lo" src="${esc(lg)}" alt="" loading="lazy">` : NI[x.t === 'open' ? 'boxy' : 'penize']}</span><span class="tx"><b>${esc(x.n)}</b><small>${esc(x.s)} · ${esc(fmtDate(x.d))}</small></span><span class="pr"><b class="${x.czk >= 0 ? 'pos' : ''}">${kcs(x.czk)}</b>${x.gain != null ? `<small class="${x.gain >= 0 ? 'pos' : 'neg'}">zisk ${kcs(x.gain)}</small>` : ''}</span></button>`; }).join('')}</div>`).join('') || '<div class="empty">Tady zatím nic není.</div>'}` :
+    '<div class="emptyb"><h3>Zatím žádné nákupy ani prodeje</h3><p>Zapiš, za kolik jsi karty a boxy koupil a prodal, a uvidíš skutečný zisk. Openingy s cenou se sem počítají samy.</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button type="button" class="btn fire" data-sellopen>Zapsat prodej</button><button type="button" class="btn ghost" data-buyopen>Zapsat nákup</button></div></div>'}`;
+  animateIn(el);
+}
+let sellQ = '';
+function openSell() {
+  sellQ = ''; const any = owned.length + boxes.length + allPulls().some(p => left(p.h) > 0);
+  sheet(`<div class="shd"><span class="grab"></span><h3>Co jsi prodal?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${any ? `<div class="srch">${ICON.search}<input type="search" id="sellQ" placeholder="Hledej kartu nebo box" autocomplete="off"></div><div id="sellR"></div>` : '<p class="mute">Ve sbírce ani v boxech nic nemáš. Můžeš ale zapsat prodej čehokoli jiného.</p>'}</div><div class="sft"><button type="button" class="btn sm ghost" data-sell="other">Něco jiného</button></div>`);
+  if (any) renderSellList();
+}
+function renderSellList() {
+  const g = $('sellR'); if (!g) return; const q = norm(sellQ).split(/\s+/).filter(Boolean), ok = t => { const n = norm(t); return q.every(w => n.includes(w)); };
+  const B = boxes.filter(x => ok(`${x.setName} ${bkN(x.kind)}`)), C = [...owned.map(x => ({h:x, lang:x.lang, sn:(x.loc && x.loc.sn) || x.setName, ref:'own:' + x.uid, n:x.qty})), ...allPulls().filter(p => left(p.h) > 0).map(({h, o}) => ({h, lang:o.lang, sn:o.setName, ref:`hit:${o.id}|${h.id}`, n:left(h)}))].filter(x => ok([x.h.name, x.h.loc && x.h.loc.n, x.h.localId, x.sn].filter(Boolean).join(' '))).sort((a, b) => hitValue(b.h, b.lang) - hitValue(a.h, a.lang));
+  g.innerHTML = `${B.length ? `<div class="bxl" style="margin-top:14px">${B.map(x => `<button type="button" class="bxr" data-sell="box:${esc(x.uid)}"><span class="lg">${setLogo(x.setId) ? `<img src="${esc(setLogo(x.setId))}" alt="${esc(x.setName)}">` : esc(x.setId)}</span><span class="tx"><b>${esc(x.setName)}</b><small>${esc(bkN(x.kind))}${x.qty > 1 ? ` · máš ${x.qty}×` : ''}</small></span><span class="pr"><b>${kc(boxVal(x))}</b></span></button>`).join('')}</div>` : ''}<div class="cgrid" style="margin-top:14px">${C.slice(0, 60).map(x => cardTile(x.h, {lang:x.lang, act:'sell', key:x.ref, setLabel:x.sn, qty:x.n})).join('')}</div>${!B.length && !C.length ? '<div class="empty">Nic takového nemáš.</div>' : ''}`;
+}
+let sale = null;
+function sellInfo(ref) {
+  const i = ref.indexOf(':'), k = i < 0 ? ref : ref.slice(0, i), id = ref.slice(i + 1);
+  if (k === 'box') { const x = boxes.find(o => o.uid === id); return x && {ref, kind:'box', name:x.setName, sub:bkN(x.kind), max:x.qty, v:boxVal(x), buy:x.buy, sid:x.setId}; }
+  if (k === 'own' || k === 'hit') { const r = cgRec(ref); return r && {ref, kind:'card', name:(r.x.loc && r.x.loc.n) || r.x.name, sub:r.sn || (r.x.loc && r.x.loc.sn) || r.x.setName || '', max:k === 'own' ? r.x.qty : left(r.x), v:hitValue(r.x, r.lang), buy:k === 'own' ? r.x.buy : null, img:imgOf(r.x), from:k === 'hit'}; }
+  return {ref:'other', kind:'other', name:'', sub:'', max:99, v:0, buy:null};
+}
+function openSellForm(ref, buy) {
+  const s = sale = buy ? {ref:'other', kind:'buy'} : sellInfo(ref); if (!s) return; const o = s.ref === 'other';
+  sheet(`<div class="shd"><span class="grab"></span><h3>${buy ? 'Zapsat nákup' : o ? 'Zapsat prodej' : `Prodej: ${esc(s.name)}`}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd">${o ? '' : `<p class="mute" style="margin:0 0 12px">${esc(s.sub)} · běžná cena ${kc(s.v)}</p>`}<div class="frow" style="margin-top:0">
+    ${o ? `<div class="field"><label for="sfN">Co to bylo?</label><input type="text" id="sfN" placeholder="${buy ? 'Třeba obaly na karty' : 'Třeba balík běžných karet'}" maxlength="80"></div>` : ''}
+    <div class="field money"><label for="sfP">${buy ? 'Kolik jsi zaplatil' : s.max > 1 && !o ? 'Cena celkem' : 'Za kolik'}</label><input type="number" id="sfP" min="0" step="1" inputmode="numeric" placeholder="${s.v ? Math.round(s.v) : ''}"></div>
+    ${!o && s.max > 1 ? `<div class="field"><label for="sfQ">Kolik kusů (máš ${s.max})</label><input type="number" id="sfQ" min="1" max="${s.max}" step="1" inputmode="numeric" value="1"></div>` : ''}
+    ${buy ? '' : '<div class="field money"><label for="sfF">Poplatky a poštovné</label><input type="number" id="sfF" min="0" step="1" inputmode="numeric" placeholder="0"></div>'}
+    <div class="field"><label for="sfD">Datum</label><input type="date" id="sfD" value="${todayStr()}" max="${todayStr()}"></div></div>
+    ${s.from ? '<p class="note">Karta je z openingu. V openingu zůstane, ale ze sbírky zmizí.</p>' : !o && s.buy == null ? '<p class="note">Nákupní cenu tu nemáš, takže prodej nepočítám do zisku. Můžeš ji doplnit později.</p>' : ''}<p class="err" id="sfE" hidden></p></div>
+   <div class="sft"><button type="button" class="btn sm ghost" ${buy ? 'data-buyopen' : 'data-sellopen'}>Zpět</button><span class="sp"></span><button type="button" class="btn sm fire" data-selldo>Uložit</button></div>`);
+}
+function sellSave() {
+  const v = id => { const e = $(id); return e ? e.value.trim() : ''; }, czk = v('sfP') === '' ? NaN : Number(v('sfP')), qty = v('sfQ') === '' ? 1 : Math.round(Number(v('sfQ'))), fee = Math.max(0, Number(v('sfF')) || 0), d = v('sfD') || todayStr(), s = sale, err = t => { $('sfE').textContent = t; $('sfE').hidden = false; };
+  if (s.ref === 'other' && !v('sfN')) return err('Napiš, co to bylo.'); if (!(czk >= 0)) return err('Napiš částku.'); if (!(qty >= 1 && qty <= s.max) && s.kind !== 'buy') return err(`Máš jen ${s.max} ${plural(s.max, 'kus', 'kusy', 'kusů')}.`);
+  const t = {uid:uid(), t:s.kind === 'buy' ? 'buy' : 'sell', kind:s.kind === 'buy' ? 'other' : s.kind, name:s.name || v('sfN'), sub:s.sub || '', img:s.img || null, sid:s.sid || null, qty, czk, fee, d, cost:s.buy != null ? s.buy * qty : null, ref:s.ref, from:s.from || undefined}, id = s.ref.slice(4);
+  if (/^own:/.test(s.ref)) { const x = owned.find(o => o.uid === id); if (!x) return; t.x = JSON.parse(JSON.stringify(Object.assign({}, x, {qty}))); delete t.x.ql; if (x.qty > qty) setQty(x, x.qty - qty); else owned.splice(owned.indexOf(x), 1); persistOwned(); }
+  else if (/^hit:/.test(s.ref)) { const f = findHit(id); if (!f || !f.h) return; f.h.sold = (f.h.sold || 0) + qty; persistOpenings(); }
+  else if (/^box:/.test(s.ref)) t.x = boxTake(id, qty);
+  trades.unshift(t); persistTrades(); closeSheet(); render();
+  if (t.t === 'sell' && t.cost != null && czk - fee > t.cost) confetti();
+  toast(t.t === 'buy' ? 'Nákup zapsaný.' : `Prodáno: ${t.name} za ${kc(czk)}${t.cost != null ? `, zisk ${kcs(czk - fee - t.cost)}` : ''}`, () => tradeRemove(t.uid));
+}
+function tradeRemove(u) { // the sold thing comes back
+  const i = trades.findIndex(t => t.uid === u); if (i < 0) return null; const [t] = trades.splice(i, 1); persistTrades();
+  if (/^own:/.test(t.ref) && t.x) { const x = owned.find(o => o.uid === t.x.uid); if (x) setQty(x, x.qty + t.qty); else owned.unshift(t.x); persistOwned(); }
+  else if (/^hit:/.test(t.ref)) { const f = findHit(t.ref.slice(4)); if (f && f.h) { f.h.sold = Math.max(0, (f.h.sold || 0) - t.qty); if (!f.h.sold) delete f.h.sold; persistOpenings(); } }
+  else if (/^box:/.test(t.ref) && t.x) boxBack(t.x);
+  render(); return t;
+}
+function openTrade(u) {
+  const t = trades.find(x => x.uid === u); if (!t) return; const net = t.czk - (t.fee || 0);
+  sheet(`<div class="shd"><span class="grab"></span><h3>${esc(t.name)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd"><p class="mute" style="margin:0 0 12px">${t.t === 'buy' ? 'Nákup' : 'Prodej'} · ${esc(fmtDate(t.d))}${t.sub ? ' · ' + esc(t.sub) : ''}${t.qty > 1 ? ` · ${t.qty} kusů` : ''}</p><div class="kv"><div><span>${t.t === 'buy' ? 'Zaplaceno' : 'Prodáno za'}</span><b>${kc(t.czk)}</b></div>${t.fee ? `<div><span>Poplatky</span><b>${kc(t.fee)}</b></div>` : ''}${t.cost != null ? `<div><span>Koupeno za</span><b>${kc(t.cost)}</b></div><div><span>Zisk</span><b class="${net >= t.cost ? 'pos' : 'neg'}">${kcs(net - t.cost)}</b></div>` : ''}</div>${t.x ? `<div class="frow"><div class="field money"><label for="trC">Za kolik jsi ${t.qty > 1 ? 'je koupil celkem' : 'to koupil'}</label><input type="number" id="trC" data-trc="${esc(t.uid)}" min="0" step="1" inputmode="numeric" placeholder="nevyplněno" value="${t.cost ?? ''}"></div></div>` : ''}${t.t === 'sell' && t.ref !== 'other' ? '<p class="note">Když záznam smažeš, věc se ti vrátí do sbírky.</p>' : ''}</div><div class="sft"><button type="button" class="btn sm ghost" data-trrm="${esc(t.uid)}" style="color:var(--bad)">Smazat záznam</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>`);
+}
+function openBuy() {
+  const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
+  sheet(`<div class="shd"><span class="grab"></span><h3>Co jsi koupil?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd qas">${row('data-goto="boxy"', NI.boxy, 'Box nebo ETB', 'Vyber sadu a přidej ho do svých boxů', '#a06bff')}${row('data-addopen', ICON.search, 'Kartu', 'Najdi ji podle jména a napiš cenu', '#3d8bff')}${row('data-scan', ICON.cam, 'Kartu – naskenovat', 'Vyfoť ji a napiš cenu', '#ff7a1a')}${row('data-buyother', NI.penize, 'Něco jiného', 'Obaly, alba, grading, poštovné', '#35d07f')}</div>`);
+}
+
+// ---------------- NOTIFICATIONS ----------------
+// the service worker checks the wishlist by itself (installed app on Android); the list lives in IndexedDB where it can read it
+async function watchSave() {
+  try { const W = (await Promise.all(wish.filter(x => x.target > 0).map(async x => { const s = await histOf(x, x.lang).catch(() => null); if (!s) return null; const id = s.l === 'ja' ? (/~/.test(jaKey(x)) ? (asiaCard(jaKey(x), x.lang) || {}).jp : jaKey(x)) : x.en || x.id; if (!id) return null; const sid = setIdOf(id); return {uid:x.uid, n:(x.loc && x.loc.n) || x.name, f:`${s.l}/${encodeURIComponent(sid)}.json`, c:id.slice(sid.length + 1), k:s.k * rate(), t:x.target}; }))).filter(Boolean); await idbDo('readwrite', s => s.put({L:W, url:HIST_URL}, 'watch')); } catch {}
+}
+let watchT = null; const watchSoon = () => { clearTimeout(watchT); watchT = setTimeout(watchSave, 1200); };
+let ntf = 'no'; // no = this browser cannot, off, on, denied
+async function ntfState() {
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) return ntf = 'no';
+  const r = await Promise.race([navigator.serviceWorker.ready, sleep(1500)]).catch(() => null); if (!r || !r.periodicSync) return ntf = 'no';
+  const pm = await navigator.permissions.query({name:'periodic-background-sync'}).catch(() => null); if (!pm || pm.state !== 'granted') return ntf = 'no';
+  if (Notification.permission === 'denied') return ntf = 'denied';
+  const t = await r.periodicSync.getTags().catch(() => []); return ntf = Notification.permission === 'granted' && t.includes('ceny') ? 'on' : 'off';
+}
+async function ntfToggle() {
+  const r = await navigator.serviceWorker.ready;
+  if (ntf === 'on') { await r.periodicSync.unregister('ceny'); ntf = 'off'; renderWish(); toast('Upozornění vypnutá.'); return; }
+  if (await Notification.requestPermission() !== 'granted') { ntf = Notification.permission === 'denied' ? 'denied' : 'off'; renderWish(); toast('Bez povolení ti upozornění poslat nemůžu.'); return; }
+  try { await r.periodicSync.register('ceny', {minInterval:12 * 3600e3}); ntf = 'on'; await watchSave(); toast('Zapnuto. Ozvu se, až karta klesne na tvoji cenu.'); } catch { ntf = 'no'; toast('Upozornění fungují jen v appce přidané na plochu telefonu.'); }
+  renderWish();
+}
+const ntfBox = () => wish.some(x => x.target > 0) ? `<div class="ntf"><i>${I('<path d="M6 9a6 6 0 0 1 12 0c0 6 2.500 7 2.500 7h-17S6 15 6 9M10 20h4"/>')}</i><p><b>Upozornění na mobil</b>${ntf === 'on' ? 'Zapnutá. Ceny kontroluju asi jednou denně.' : ntf === 'denied' ? 'Máš je zakázaná v nastavení telefonu. Povol je tam a vrať se sem.' : ntf === 'off' ? 'Ozvu se, až karta klesne na tvoji cílovou cenu.' : 'Tenhle prohlížeč je neumí. Fungují v Chromu na Androidu, když máš appku na ploše. Jinak cenu uvidíš v Přehledu.'}</p>${ntf === 'on' || ntf === 'off' ? `<button type="button" class="btn sm ${ntf === 'on' ? 'ghost' : 'fire'}" data-ntf>${ntf === 'on' ? 'Vypnout' : 'Zapnout'}</button>` : ''}</div>` : '';
+
+// ---------------- HOME ----------------
+let bnT = null, cdT = null;
+function renderHome() {
+  const T = totals(), M = money(), val = M.cards + M.boxes, any = openings.length + owned.length + boxes.length > 0, W = wishHits();
+  const recent = T.ev.slice().sort((a, b) => (b.o.date || '').localeCompare(a.o.date || '') || (b.o.createdAt || 0) - (a.o.createdAt || 0)).slice(0, 8);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone, ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const qa = (act, ico, n, c, c2) => `<button type="button" class="qk" ${act} style="--ac:${c};--ac2:${c2}"><i>${ico}</i><b>${n}</b></button>`;
+  $('v-domu').innerHTML = `
+    <div class="hero2"><canvas id="heroFx" aria-hidden="true"></canvas><svg class="spark" id="heroSp" aria-hidden="true" preserveAspectRatio="none"></svg>
+      <div class="htx"><div class="lbl">${any ? 'Tvoje sbírka má dnes hodnotu' : 'Vítej v deníku openingů'}</div><div class="bal${any ? '' : ' txt'}">${any ? cnt(val) : 'Otevři první balíček'}</div><p id="heroCh">${any ? '' : 'Naskenuj karty, zapisuj openingy a uvidíš, kolik to všechno stojí.'}</p>
+        ${any ? `<div class="hst"><a href="#sbirka"><span>Karty</span><b>${kc(M.cards)}</b></a><a href="#mojeboxy"><span>Boxy</span><b>${kc(M.boxes)}</b></a><a href="#penize"><span>${M.total >= 0 ? 'V plusu' : 'V minusu'}</span><b class="${M.total >= 0 ? 'pos' : 'neg'}">${kcs(M.total)}</b></a></div>` : '<button type="button" class="btn fire" data-plus>Začít</button>'}</div>
+      <div class="hfan" id="heroFan" aria-hidden="true"></div></div>
+    <div class="qks">${qa('data-scan', ICON.cam, 'Skenovat', '#3d8bff', '#33e0ff')}${qa('data-goto="novy"', NI.novy, 'Opening', '#ff2d55', '#ff9d3c')}${qa('data-goto="boxy"', NI.boxy, 'Vyplatí se box?', '#8a4dff', '#ff6bcb')}${qa('data-goto="nanecisto"', NI.nanecisto, 'Nanečisto', '#ff7a1a', '#ffc400')}</div>
+    ${W.length ? `<a class="up1 wnote" href="#wishlist"><div><b>${W.length === 1 ? `${esc((W[0].loc && W[0].loc.n) || W[0].name)} je pod tvojí cílovou cenou` : `${W.length} ${plural(W.length, 'karta', 'karty', 'karet')} z wishlistu pod cílovou cenou`}</b><small>${W.slice(0, 3).map(x => `${esc((x.loc && x.loc.n) || x.name)} ${kc(hitValue(x, x.lang))}`).join(' · ')}</small></div><span class="cd">Otevřít</span></a>` : ''}
+    <div id="liveBox"><div class="load"><span class="spin"></span>Načítám novinky…</div></div>
+    <div class="sh"><h2>Poslední openingy</h2>${openings.length ? '<a href="#historie">Všechny</a>' : ''}</div>
+    ${recent.length ? `<div class="hrow">${recent.map(x => openingCard(x.o, x.e)).join('')}</div>` : `<div class="emptyb"><h3>Zatím prázdno</h3><p>Tvoje openingy se ukážou tady.</p><a class="btn fire" href="#novy">Zapsat opening</a></div>`}
+    ${bestPullsHTML(6)}
+    ${!accUser && !hasSess() ? `<div class="install acc" id="accBox"><svg viewBox="0 0 24 24" fill="none" stroke="#33e0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12a3.5 3.5 0 0 0 1 6.9z"/><path d="m9 14 2 2 4-4"/></svg><p><b>Ulož si data do účtu</b>Openingy a sbírka pak budou v mobilu i na počítači.</p><button type="button" class="btn sm fire" data-acc>Přihlásit</button></div>` : ''}
+    ${!standalone ? `<div class="install" id="installBox"><svg viewBox="0 0 24 24" fill="none" stroke="#ff7a1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><p><b>Měj appku na ploše telefonu</b>${ios ? 'V Safari klepni na Sdílet a pak na Přidat na plochu.' : installEvt ? 'Nainstaluj si ji jedním klepnutím.' : 'V prohlížeči v telefonu zvol Přidat na plochu / Nainstalovat aplikaci.'}</p>${installEvt ? '<button type="button" class="btn sm fire" id="installBtn">Nainstalovat</button>' : ''}</div>` : ''}`;
+  renderLiveParts(); heroExtra(val); heroFx($('heroFx')); animateIn($('v-domu'));
+  if (!boxD) loadBoxes().then(() => { if (view !== 'domu') return; if (boxes.length) renderHome(); else renderLiveParts(); }).catch(() => {});
+}
+// the best cards in the hero, the line behind them and how the month went
+async function heroExtra() {
+  const top = [...owned.map(x => ({h:x, v:hitValue(x, x.lang)})), ...allPulls().filter(p => left(p.h) > 0).map(p => ({h:p.h, v:p.v}))].sort((a, b) => b.v - a.v).map(x => x.h).filter(h => imgOf(h)), f = $('heroFan');
+  const show = L => { if (f && f.isConnected) f.innerHTML = L.slice(0, 3).map((u, i) => `<img src="${esc(u)}" alt="" style="--i:${i}">`).join(''); };
+  if (top.length) show(top.map(h => imgSrc(imgOf(h)))); else if (live && live.top) show(live.top.map(c => staticImg(c.id) || imgStore[c.id] || c.img).filter(Boolean).map(u => imgSrc(u)));
+  if (!owned.length && !openings.length) return;
+  const s = await colSeries('cards', 'all', true).catch(() => null), el = $('heroCh'), sp = $('heroSp'); if (!s || !el || s.pts.length < 3) return;
+  const z = s.pts[s.pts.length - 1], a = lineAt(s.pts, z.n - 30), d = z.v - a, P = s.pts.filter(p => p.n >= z.n - 180), mn = Math.min(...P.map(p => p.v)), mx = Math.max(...P.map(p => p.v)), X = p => (p.n - P[0].n) / (z.n - P[0].n || 1) * 100, Y = p => 38 - (p.v - mn) / (mx - mn || 1) * 32;
+  if (Math.abs(d) >= 1) el.innerHTML = `<b class="${d >= 0 ? 'pos' : 'neg'}">${d >= 0 ? '▲' : '▼'} ${kcs(d)}</b> se za měsíc pohnuly ceny tvých karet`;
+  if (sp && P.length > 2) { const l = P.map((p, i) => `${i ? 'L' : 'M'}${X(p).toFixed(1)},${Y(p).toFixed(1)}`).join(''); sp.setAttribute('viewBox', '0 0 100 40'); sp.innerHTML = `<path class="a" d="${l}L100,40L0,40Z"/><path class="l" d="${l}"/>`; }
+}
+function heroFx(cv) { // sparks rising behind the number
+  if (!cv || RM.matches) return; const c = cv.getContext('2d'), dpr = Math.min(2, devicePixelRatio || 1); let W = 0, H = 0;
+  const fit = () => { W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; c.setTransform(dpr, 0, 0, dpr, 0, 0); }; fit();
+  const N = W > 700 ? 46 : 26, mk = y => ({x:Math.random() * W, y:y ?? H + 10, r:Math.random() * 2 + .7, s:Math.random() * .5 + .18, w:Math.random() * 6, h:[18, 35, 48, 330, 200][Math.random() * 5 | 0]}), P = Array.from({length:N}, () => mk(Math.random() * H));
+  let last = 0, seen = true; const io = new IntersectionObserver(e => { seen = e[0].isIntersecting; }); io.observe(cv);
+  const f = t => { if (!cv.isConnected) { io.disconnect(); return; } requestAnimationFrame(f); if (!seen || t - last < 30) return; last = t; if (cv.clientWidth !== W) fit();
+    c.clearRect(0, 0, W, H); c.globalCompositeOperation = 'lighter'; P.forEach((p, i) => { p.y -= p.s * 1.6; p.x += Math.sin(t / 900 + p.w) * .25; if (p.y < -10) P[i] = mk(); const a = Math.min(1, p.y / (H * .5)) * (.45 + .35 * Math.sin(t / 420 + p.w)); c.fillStyle = `hsl(${p.h} 100% 70% / ${Math.max(0, a * .28)})`; c.beginPath(); c.arc(p.x, p.y, p.r * 3.2, 0, 7); c.fill(); c.fillStyle = `hsl(${p.h} 100% 82% / ${Math.max(0, a)})`; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.fill(); }); };
+  requestAnimationFrame(f);
+}
+const liveImg = c => staticImg(c.id) || imgStore[c.id] || c.img;
+function banners() {
+  const B = [], R = rate(), img = (c, i) => liveImg(c) ? `<img src="${esc(imgSrc(liveImg(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" style="--i:${i}">` : '';
+  const u = (live.upcoming || []).filter(x => x.date > todayStr())[0], up = (live.up || []).filter(liveImg)[0], dn = (live.down || []).filter(liveImg)[0], s = live.sets[0];
+  if (s) B.push({f:'aurora', c:['#ff2d55', '#ff9d3c', '#7a1fff'], tag:'Nejnovější sada', h:s.name, p:`${s.top[0] ? `Nejdražší je ${esc(s.top[0].n)} za <b>${kc(s.top[0].e * R)}</b>.` : ''}${s.sealed && s.sealed.etb ? ` ETB stojí kolem ${kc(s.sealed.etb)}.` : ''}`, a:`data-quickset="${esc(s.id)}"`, b:'Otevřel jsem ji', art:`<div class="fan3">${s.top.filter(liveImg).slice(0, 3).map(img).join('')}</div>`, logo:s.logo});
+  if (up) B.push({f:'rise', c:['#00b36b', '#9dff5c', '#00c2ff'], tag:'Skokan týdne', h:up.n, p:`Průměr za týden je o <b>${dec(up.ch)} %</b> nad měsíčním. Teď stojí ${kc(up.e * R)}.`, a:`data-lcard="${esc(up.id)}"`, b:'Ukázat kartu', art:`<div class="one">${img(up, 0)}</div>`});
+  if (boxD) {
+    const L = boxAll('etb').filter(b => b.ev != null), o = L.slice().sort((a, b) => b.ev / b.S - a.ev / a.S)[0], w = L.slice().sort((a, b) => a.ev / a.S - b.ev / b.S)[0];
+    if (o) B.push({f:'rays', c:['#7a2cff', '#ff4dc4', '#33e0ff'], tag:'Poradce boxů', h:`${o.s.n} ETB`, p:`Na otevření teď bolí nejmíň. Z ceny ${kc(o.S)} se v průměru vrátí <b>${kc(o.ev)}</b>.`, a:`data-box="${esc(o.sid)}|etb"`, b:'Vyplatí se?', art:`<div class="pk3" style="${packStyle(o.sid)}"><div class="pack"><i class="crimp"></i>${setLogo(o.sid) ? `<img src="${esc(setLogo(o.sid))}" alt="" class="logo">` : `<b>${esc(o.s.n)}</b>`}<i class="crimp b"></i></div></div>`});
+    const n = ncSets().find(x => x.id === 'sv08.5') || ncSets()[0];
+    if (n) B.push({f:'grid', c:['#ff5a1f', '#ffc400', '#ff2d55'], tag:'Zadarmo', h:'Otevři si box nanečisto', p:`${esc(n.n)} a dalších ${ncSets().length - 1} sad se skutečnými šancemi.`, a:`data-ncgo="${esc(n.id)}|${n.k.etb ? 'etb' : 'pack'}"`, b:'Roztrhnout', art:`<div class="pk3" style="${packStyle(n.id)}"><div class="pack"><i class="crimp"></i>${setLogo(n.id) ? `<img src="${esc(setLogo(n.id))}" alt="" class="logo">` : ''}<i class="crimp b"></i></div></div>`});
+  }
+  if (u) B.push({f:'aurora', c:['#2f6bff', '#00e0ff', '#7a1fff'], tag:'Odpočet', h:u.name, p:`<span class="cdn" data-cd="${esc(u.date)}"></span>`, a:'data-goto="trh"', b:'Co se chystá', art:u.logo ? `<div class="big"><img src="${esc(u.logo)}.webp" alt="" class="logo" loading="lazy"></div>` : ''});
+  if (dn) B.push({f:'fall', c:['#1d4ed8', '#7c3aed', '#ff3b6b'], tag:'Zlevňuje', h:dn.n, p:`Průměr za týden je o <b>${dec(Math.abs(dn.ch))} %</b> pod měsíčním. Teď stojí ${kc(dn.e * R)}.`, a:`data-lcard="${esc(dn.id)}"`, b:'Ukázat kartu', art:`<div class="one">${img(dn, 0)}</div>`});
+  return B;
+}
+const tickerHTML = () => { const R = rate(), L = (live.up && live.up.length ? [...live.up, ...(live.down || [])].map(c => Object.assign({}, c, {set:c.s})) : live.sets.flatMap(s => s.top.map(c => Object.assign({}, c, {set:s.name}))).sort((a, b) => b.e - a.e)).slice(0, 16), t = L.map(c => { const ch = c.e7 && c.e30 ? (c.e7 - c.e30) / c.e30 * 100 : null; return `<button type="button" class="ti" data-lcard="${esc(c.id)}"><b>${esc(c.n)}</b><span class="mute">${esc(c.set)}</span><span>${kc(c.e * R)}</span>${ch != null && Math.abs(ch) >= 0.5 ? `<em class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</em>` : ''}</button>`; }).join(''); return L.length ? `<div class="ticker"><div class="tl"><i></i>Živě</div><div class="tt">${t}<span aria-hidden="true" class="tw">${t.replace(/<button type="button"/g, '<button type="button" tabindex="-1"')}</span></div></div>` : ''; };
+function renderLiveParts() {
+  if (view === 'trh') return renderTrh();
+  const box = $('liveBox'); if (!box || !live || !live.sets || !live.sets.length) return;
+  const B = banners(), at = box.querySelector('.bns') ? slideIdx($('slides')) : 0;
+  box.innerHTML = `<div class="bns" id="slides">${B.map((b, i) => `<div class="bn ${b.f}" data-slide="${i}" style="--c1:${b.c[0]};--c2:${b.c[1]};--c3:${b.c[2]}"><div class="fx"><i></i><i></i><i></i></div><div class="tx"><span class="tag"><i></i>${b.tag}</span><h3>${esc(b.h)}</h3><p>${b.p}</p><button type="button" class="btn sm" ${b.a}>${b.b}</button></div>${b.art}</div>`).join('')}</div>
+    <div class="dots" id="dots">${B.map((s, i) => `<button type="button" data-dot="${i}" aria-label="Banner ${i + 1}" aria-current="${i === at}"><i></i></button>`).join('')}</div>${tickerHTML()}`;
+  const sl = $('slides'); if (at) sl.scrollLeft = sl.children[Math.min(at, sl.children.length - 1)].offsetLeft - sl.firstElementChild.offsetLeft;
+  const mark = () => { const i = slideIdx(sl); sl.querySelectorAll('.bn').forEach((b, j) => b.classList.toggle('on', i === j)); document.querySelectorAll('#dots button').forEach((d, j) => d.setAttribute('aria-current', i === j)); };
+  sl.addEventListener('scroll', mark, {passive:true}); mark();
+  let touched = 0; sl.addEventListener('pointerdown', () => { touched = Date.now(); }, {passive:true});
+  clearInterval(slideTimer); if (!RM.matches) slideTimer = setInterval(() => { const s = $('slides'); if (!s || s.matches(':hover') || document.hidden || Date.now() - touched < 12000) return; slideTo(s, (slideIdx(s) + 1) % s.children.length); }, 6000);
+  clearInterval(cdT); const cd = () => { const e = document.querySelector('[data-cd]'); if (!e) return clearInterval(cdT); const t = Math.max(0, new Date(e.dataset.cd + 'T00:00:00') - Date.now()), d = t / 864e5 | 0, p = (v, n) => `<span><b>${String(v).padStart(2, '0')}</b>${n}</span>`; e.innerHTML = p(d, plural(d, 'den', 'dny', 'dní')) + p(t / 36e5 % 24 | 0, 'hod') + p(t / 6e4 % 60 | 0, 'min') + p(t / 1e3 % 60 | 0, 's'); }; cd(); if (document.querySelector('[data-cd]')) cdT = setInterval(cd, 1000);
+  if (!owned.length && !openings.length && $('heroFan') && !$('heroFan').innerHTML) heroExtra();
+}
+function renderTrh() {
+  const el = $('v-trh'); if (!live || !live.sets || !live.sets.length) { el.innerHTML = '<div class="hhead"><h1>Trh</h1></div><div class="load"><span class="spin"></span>Načítám ceny a novinky…</div>'; return; }
+  el.innerHTML = `<div class="hhead"><h1>Trh</h1><span class="mute" style="font-size:13px">Aktualizováno ${new Date(live.t).toLocaleString('cs-CZ', {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'})}</span></div>${tickerHTML()}${liveMoreHTML()}`;
+}
+
+// clicks of everything above
+function navClick(d, t) {
+  if ((d.acc !== undefined || d.cfg !== undefined) && $('menuD').open) { $('menuD').close(); if (d.cfg !== undefined) openSettings(); else openAccount(); return true; }
+  if (d.nav !== undefined || d.tab !== undefined) { if ($('menuD').open) closeMenu(); return false; }
+  if (d.menu !== undefined) openMenu();
+  else if (d.menux !== undefined) closeMenu();
+  else if (d.plus !== undefined) openPlus();
+  else if (d.goto) { closeSheet(); location.hash = d.goto; }
+  else if (d.bxk) { bxK = d.bxk; document.querySelectorAll('[data-bxk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.bxk === bxK))); renderBoxRows(); }
+  else if (d.box) { const i = d.box.lastIndexOf('|'), keep = bx && $('dlg').open ? {mode:bx.mode} : null; openBox(d.box.slice(0, i), d.box.slice(i + 1), keep); }
+  else if (d.bxm) openBox(bx.sid, bx.k, {mode:d.bxm, price:bx.price});
+  else if (d.mybox) { const x = boxes.find(o => o.uid === d.mybox); if (x) { if (boxCalc(x.setId, x.kind)) openBox(x.setId, x.kind, {rec:x.uid}); else if (!boxD) loadBoxes().then(() => openBox(x.setId, x.kind, {rec:x.uid})).catch(() => toast('Ceny boxů se nepodařilo načíst.')); else toast('Pro tenhle box teď nemám cenu.'); } }
+  else if (d.mbadd !== undefined) boxAdd();
+  else if (d.mbrm) { const s = boxTake(d.mbrm, 1); closeSheet(); render(); if (s) toast(`Odebráno: ${s.setName}`, () => boxBack(s)); }
+  else if (d.mbopen) boxOpened(d.mbopen);
+  else if (d.pcard) { const id = d.pcard, p = nc && nc.hits && nc.hits.find(h => h.id === id); if (p && view === 'nanecisto') openCard(p, 'en'); else loadIndex().then(() => openCard(fromIdx(cardIdx.byId.get(id) || {id}), 'en')).catch(() => {}); }
+  else if (d.ncset) { ncSid = d.ncset; const k = document.querySelector('.ncsets'), sl = k ? k.scrollLeft : 0; renderNc(); const n = document.querySelector('.ncsets'); if (n) n.scrollLeft = sl; }
+  else if (d.nck) { ncK = d.nck; const k = document.querySelector('.ncsets'), sl = k ? k.scrollLeft : 0; renderNc(); const n = document.querySelector('.ncsets'); if (n) n.scrollLeft = sl; }
+  else if (d.ncstart !== undefined) ncStart(ncSid, ncK);
+  else if (d.ncgo) { const i = d.ncgo.lastIndexOf('|'); closeSheet(); ncStart(d.ncgo.slice(0, i), d.ncgo.slice(i + 1)); }
+  else if (d.nctear !== undefined) ncTear(t);
+  else if (d.ncflip !== undefined) ncFlip(t, +d.ncflip);
+  else if (d.ncnext !== undefined) { if (nc.i >= nc.b.q) nc.phase = 'end'; else nc.phase = 'pack'; renderNc(); if (nc.phase === 'end') scrollTo(0, 0); }
+  else if (d.ncrest !== undefined) ncRest();
+  else if (d.ncagain !== undefined) ncStart(nc.sid, nc.k);
+  else if (d.ncquit !== undefined) { nc = null; renderNc(); scrollTo(0, 0); }
+  else if (d.sellopen !== undefined) openSell();
+  else if (d.sell) openSellForm(d.sell);
+  else if (d.selldo !== undefined) sellSave();
+  else if (d.buyopen !== undefined) openBuy();
+  else if (d.buyother !== undefined) openSellForm('other', true);
+  else if (d.trade) openTrade(d.trade);
+  else if (d.trrm) { closeSheet(); const s = trades.find(x => x.uid === d.trrm), i = JSON.parse(JSON.stringify([owned, openings, boxes, trades])); if (!s) return true; tradeRemove(d.trrm); toast('Záznam smazaný.', () => { [owned, openings, boxes, trades] = i; persistOwned(); persistOpenings(); persistBoxes(); persistTrades(); render(); }); }
+  else if (d.monf) { monF = d.monf; renderMoney(); }
+  else if (d.ntf !== undefined) ntfToggle();
+  else return false;
+  return true;
+}
+
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (view === 'domu') renderHome(); });
 
 // ---------------- routing ----------------
-const VIEWS = ['domu', 'novy', 'historie', 'sbirka', 'sady', 'wishlist', 'grading', 'centering', 'statistiky'];
 function render() {
   if (view === 'domu') renderHome();
   else if (view === 'novy') renderWizard();
@@ -3112,20 +3554,32 @@ function render() {
   else if (view === 'wishlist') renderWish();
   else if (view === 'grading') renderGrading();
   else if (view === 'statistiky') renderStats();
+  else if (view === 'boxy') renderBoxy();
+  else if (view === 'mojeboxy') renderMyBoxes();
+  else if (view === 'nanecisto') renderNc();
+  else if (view === 'penize') renderMoney();
+  else if (view === 'trh') renderTrh();
 }
+let entT = null, ntfWas = 'no';
 function route() {
   const h = location.hash.slice(1);
   const nv = VIEWS.includes(h) ? h : 'domu';
   const changed = nv !== view; view = nv;
   document.body.dataset.view = view;
   VIEWS.forEach(v => { const el = $('v-' + v); el.hidden = v !== view; });
-  document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === view || (a.dataset.nav === 'sbirka' && (['sady', 'wishlist', 'grading'].includes(view) || (view === 'centering' && a.closest('.bnav')))) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  const g = grpOf(view), cur = (a, on) => on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  document.documentElement.style.setProperty('--ac', g.c); document.documentElement.style.setProperty('--ac2', g.c2);
+  document.querySelectorAll('.side [data-nav],.menu [data-nav]').forEach(a => cur(a, a.dataset.nav === view));
+  const bn = {prehled:'domu', sbirka:'sbirka', boxy:'boxy'}[g.k] || 'menu'; document.querySelectorAll('.bnav>a,.bnav>button').forEach(a => cur(a, (a.dataset.nav || 'menu') === bn && a.dataset.plus === undefined));
+  $('bInd').style.transform = `translateX(${({domu:0, sbirka:1, boxy:3, menu:4})[bn] * 100}%)`;
   if (view !== 'domu') clearInterval(slideTimer);
   if (view === 'novy' && draft.setId) ensureSetCards(draft.setId);
   render();
   if (changed) scrollTo(0, 0);
-  wishDot(); segShow();
-  const el = $('v-' + view); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+  wishDot(); drawTabs();
+  if (view === 'wishlist') ntfState().then(x => { if (view === 'wishlist' && x !== ntfWas) { ntfWas = x; if (!$('dlg').open) renderWish(); } }).catch(() => {});
+  if (!changed) return;
+  const el = $('v-' + view); el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); clearTimeout(entT); entT = setTimeout(() => el.classList.remove('enter'), 1100);
 }
 addEventListener('hashchange', route);
 
@@ -3133,9 +3587,10 @@ addEventListener('hashchange', route);
 { // one-time: known states of records for the sync, without prices
   const m = load(LS.sync, null); if (m && m.hv !== 2 && m.h) { const fix = (k, o) => { if (m.h[k] && m.h[k] === hashOf(o)) m.h[k] = hashRec(o); }; openings.forEach(o => fix('id:' + o.id, o)); owned.forEach(x => fix('uid:' + x.uid, x)); m.hv = 2; save(LS.sync, m); }
 }
+drawNav();
 view = '';
 route();
-loadSets(); loadRate(); loadSealed(); setTimeout(asiaBackfill, 2500); setTimeout(freshPrices, 3500);
+loadSets(); loadRate(); loadSealed(); setTimeout(asiaBackfill, 2500); setTimeout(freshPrices, 3500); setTimeout(watchSave, 9000);
 if (hasSess() || /[?&](code|error_description)=/.test(location.search)) loadSB().catch(() => {});
 Promise.resolve(window.IMG_FALLBACK || {}).then(d => {
   imgStatic = d || {};

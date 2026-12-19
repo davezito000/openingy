@@ -28,20 +28,16 @@
       <svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff2d55"/><stop offset=".5" stop-color="#ff5a1f"/><stop offset="1" stop-color="#ffc400"/></linearGradient></defs><circle cx="50" cy="50" r="44" fill="none" stroke="url(#lg)" stroke-width="10"/><path d="M6 50h28M66 50h28" stroke="url(#lg)" stroke-width="10"/><circle cx="50" cy="50" r="12" fill="none" stroke="#fff" stroke-width="9"/></svg>
       <b>Deník <span>openingů</span></b>
     </a>
-    <nav class="dnav" aria-label="Hlavní">
-      <a href="#domu" data-nav="domu">Přehled</a>
-      <a href="#historie" data-nav="historie">Historie</a>
-      <a href="#sbirka" data-nav="sbirka">Sbírka</a>
-      <a href="#centering" data-nav="centering">Centering</a>
-      <a href="#statistiky" data-nav="statistiky">Statistiky</a>
-    </nav>
     <span class="sp"></span>
-    <a class="btn fire sm cta-top" href="#novy">+ Nový opening</a>
+    <button type="button" class="btn fire sm cta-top" data-plus>+ Přidat</button>
     <button class="ib acc" id="accBtn" type="button" aria-label="Přihlásit se"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button>
     <button class="ib" id="setBtn" type="button" aria-label="Nastavení"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
 </header>
 
+<aside class="side" id="side" aria-label="Hlavní menu"><a class="brand" href="#domu" aria-label="Deník openingů – domů"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="lg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff2d55"/><stop offset=".5" stop-color="#ff5a1f"/><stop offset="1" stop-color="#ffc400"/></linearGradient></defs><circle cx="50" cy="50" r="44" fill="none" stroke="url(#lg2)" stroke-width="10"/><path d="M6 50h28M66 50h28" stroke="url(#lg2)" stroke-width="10"/><circle cx="50" cy="50" r="12" fill="none" stroke="#fff" stroke-width="9"/></svg><b>Deník <span>openingů</span></b></a></aside>
+
+<div class="tabs" id="tabs" hidden></div>
 <main class="wrap">
   <section class="view" id="v-domu"><p class="mute">Načítám…</p></section>
   <section class="view" id="v-novy" hidden></section>
@@ -52,16 +48,23 @@
   <section class="view" id="v-grading" hidden></section>
   <section class="view" id="v-centering" hidden></section>
   <section class="view" id="v-statistiky" hidden></section>
+  <section class="view" id="v-boxy" hidden></section>
+  <section class="view" id="v-mojeboxy" hidden></section>
+  <section class="view" id="v-nanecisto" hidden></section>
+  <section class="view" id="v-penize" hidden></section>
+  <section class="view" id="v-trh" hidden></section>
   <footer>Karty, rarity a ceny: <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a> (trend na Cardmarketu v EUR, denně). Vývoj cen: ceník Cardmarketu, starší část odhad podle <a href="https://tcgcsv.com" target="_blank" rel="noopener">TCGCSV</a>. Kurz EUR→CZK: ECB přes Frankfurter. Neanglické karty = EN cena × koeficient jazyka. PSA, BGS a CGC ceny jsou odhad z ceny raw karty – skutečné prodeje najdeš přes odkazy u karty. Historie se ukládá v tomto zařízení; zálohu uděláš v Nastavení.</footer>
 </main>
 
 <nav class="bnav" aria-label="Spodní navigace">
+  <i class="ind" id="bInd" aria-hidden="true"></i>
   <a href="#domu" data-nav="domu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Přehled</a>
-  <a href="#historie" data-nav="historie"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Historie</a>
-  <a href="#novy" data-nav="novy" class="plus" aria-label="Nový opening"><span class="pb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></a>
   <a href="#sbirka" data-nav="sbirka"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="11" height="15" rx="2"/><path d="M17 7.5 20 8.6a1 1 0 0 1 .6 1.3l-3.4 9.4"/></svg>Sbírka</a>
-  <a href="#statistiky" data-nav="statistiky"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Statistiky</a>
+  <button type="button" class="plus" data-plus aria-label="Přidat"><span class="pb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>
+  <a href="#boxy" data-nav="boxy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Boxy</a>
+  <button type="button" data-menu><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>Menu</button>
 </nav>
+<dialog class="menu" id="menuD" aria-label="Menu"></dialog>
 
 <dialog class="sheet" id="dlg"></dialog>
 <div class="toast" id="toast" hidden role="status"><span id="toastT"></span><button type="button" id="toastU">Zpět</button></div>

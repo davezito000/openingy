@@ -54,6 +54,8 @@ jobs:
           python-version: '3.12'
       - name: Přidat dnešní ceny
         run: python scripts/build_prices.py prices
+      - name: Ceny boxů a hodnota balíčku
+        run: python scripts/build_boxes.py prices
       - name: Uložit
         working-directory: prices
         run: |

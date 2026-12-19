@@ -16,6 +16,7 @@
   ],
   "shortcuts": [
     {"name": "Nový opening", "url": "./#novy"},
-    {"name": "Historie", "url": "./#historie"}
+    {"name": "Vyplatí se box?", "url": "./#boxy"},
+    {"name": "Moje karty", "url": "./#sbirka"}
   ]
 }
