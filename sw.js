@@ -1,5 +1,5 @@
 // Offline shell + cache for card data and images.
-const V = 'denik-v14';
+const V = 'denik-v15';
 const OCR = 'denik-ocr-1'; // reading models: big and unchanging, kept across versions
 const SHELL = ['./', './index.html', './app.css', './app.js', './vision.js', './manifest.webmanifest', './img-fallback.js', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 

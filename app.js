@@ -1540,16 +1540,22 @@ function liveOutline(R, q) {
   const g = document.querySelector('#lvQ polygon'); if (!g) return;
   g.setAttribute('points', q ? q.map(p => ((R.sx + p[0]) * R.sc + R.ox).toFixed(1) + ',' + ((R.sy + p[1]) * R.sc + R.oy).toFixed(1)).join(' ') : '');
 }
+// the edges known from the last frame, if they are still there (a full search runs every fifth frame)
+function liveTrack(L, im) {
+  if (!L.q || L.miss || (L.tr = (L.tr || 0) + 1) % 5 === 0) return null;
+  const r = Vision.refine(im, L.q), w = Vision.dist(L.q[0], L.q[1]); if (!r.every((p, i) => Vision.dist(p, L.q[i]) < w * 0.02)) return null;
+  const o = Vision.outline(im, r); return o.round > 0.4 && Math.min(...o.edge) > 14 ? r : null;
+}
 // phones have little memory for big canvases: keep the one that is no longer needed
 function liveDrop(L) { if (L.w && L.w.best) L.spare = L.w.best.cv; L.w = null; }
 function liveLook(L, t) {
   const R = camRect(), cv = grabFrame(L.work, R), W = cv.width, H = cv.height, k = Math.min(1, 460 / Math.max(W, H)), M = L.m;
   const sw = Math.round(W * k), sh = Math.round(H * k); if (L.sm.width !== sw || L.sm.height !== sh) { L.sm.width = sw; L.sm.height = sh; }
   const sx = L.sm.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'medium'; sx.drawImage(cv, 0, 0, sw, sh);
-  const im = cvData(L.sm), f = Vision.findQuad(im, true), all = [[0, 0], [sw - 1, 0], [sw - 1, sh - 1], [0, sh - 1]];
-  const A = Vision.look(im, all); let q = f && f.ok ? f.q : null;
+  const im = cvData(L.sm), ex = Vision.expose(im), tr = liveTrack(L, ex), f = tr ? null : Vision.findQuad(ex, true), all = [[0, 0], [sw - 1, 0], [sw - 1, sh - 1], [0, sh - 1]];
+  const A = Vision.look(im, all); let q = tr || (f && f.ok ? f.q : null);
   // lost for a moment: follow the edges from the previous frame
-  if (!q && L.q && L.miss < 6) { const r = Vision.refine(im, L.q), w = Vision.dist(L.q[0], L.q[1]); if (r.every((p, i) => Vision.dist(p, L.q[i]) < w * 0.02)) { q = r; L.miss++; } } else if (q) L.miss = 0;
+  if (!q && L.q && L.miss < 6) { const r = Vision.refine(ex, L.q), w = Vision.dist(L.q[0], L.q[1]); if (r.every((p, i) => Vision.dist(p, L.q[i]) < w * 0.02)) { q = r; L.miss++; } } else if (q) L.miss = 0;
   let I = q ? Vision.look(im, q) : A;
   if (q && I.std < 10) { q = null; I = A; } // an empty table, a sheet of paper
   const big = q && q.map(p => [(p[0] + 0.5) * W / sw - 0.5, (p[1] + 0.5) * H / sh - 0.5]);
@@ -1560,9 +1566,9 @@ function liveLook(L, t) {
   else if (L.grid) { let d = 0; for (let i = 0; i < A.grid.length; i++) d += Math.abs(A.grid[i] - L.grid[i]); mv = d / A.grid.length / 255; }
   L.q = q; L.grid = A.grid;
   // the card that was just taken has to go away (or be turned over) first
-  if (liveLast && Vision.same(A.sig, liveLast.all) > 0.82) { liveDrop(L); L.seen = t; return liveSay(L, L.grade ? 'Otoč kartu na zadní stranu' : 'Ukaž další kartu', ''); }
-  if (liveLast && q && Vision.same(I.sig, liveLast.q) > 0.7) { liveDrop(L); L.seen = t; return liveSay(L, L.grade ? 'Otoč kartu na zadní stranu' : 'Ukaž další kartu', ''); }
-  if (q && (!L.grade || cgSide === 'front') && Vision.same(I.sig, LV_BACK) > 0.72) { liveDrop(L); L.seen = t; return liveSay(L, 'Tohle je zadní strana, otoč kartu', 'seen'); }
+  const isBack = q && Vision.same(I.sig, LV_BACK) > 0.55, again = liveLast && !(isBack && L.grade && cgSide === 'back') && (q ? Vision.same(I.sig, liveLast.q) > 0.7 : Vision.same(A.sig, liveLast.all) > 0.85);
+  if (again) { liveDrop(L); L.seen = t; return liveSay(L, L.grade ? 'Otoč kartu na zadní stranu' : 'Ukaž další kartu', ''); }
+  if (isBack && (!L.grade || cgSide === 'front')) { liveDrop(L); L.seen = t; return liveSay(L, 'Tohle je zadní strana, otoč kartu', 'seen'); }
   let hard = '', weak = false;
   if (q) {
     L.seen = t; L.still = 0; const out = q.some(p => p[0] < 1.5 || p[1] < 1.5 || p[0] > sw - 2.5 || p[1] > sh - 2.5);
@@ -1589,7 +1595,8 @@ function liveLook(L, t) {
   const w = L.w, b = w.best; w.n++;
   if (!b || s > b.s) { if (!b || s > b.s * 1.04) w.up = t; L.work = b ? b.cv : L.spare || mkCv(); if (!b) L.spare = null; w.best = {s, cv, q:big, sig:I.sig, all:A.sig, fine:!dark && !hot && !blur && !skew, sharp, glare:I.glare, t}; }
   const age = t - w.t;
-  if (w.n >= M.n && ((w.best.fine && age > M.hold && t - w.up > M.quiet) || age > M.max)) return liveShoot(L, w.best, weak);
+  const fast = L.grade && cgSide === 'back' ? 0.55 : 1; // the hand is already there
+  if (w.n >= M.n * fast && ((w.best.fine && age > M.hold * fast && t - w.up > M.quiet * fast) || age > M.max * fast)) return liveShoot(L, w.best, weak);
   liveSay(L, blur ? 'Zaostřuji…' : dark ? (L.grade ? 'Málo světla, přisviť si lampou' : 'Málo světla, zapni blesk') : hot ? 'Odlesk, zkus kartu trochu natočit' : skew ? 'Drž telefon rovně nad kartou' : 'Drž, vybírám nejlepší snímek', 'lock');
 }
 function liveShoot(L, b, weak) {
@@ -2146,7 +2153,7 @@ document.addEventListener('error', e => {
 // measures the printed borders of a straightened card, looks for whitening along edges and corners
 // and turns it into a PSA/BGS estimate
 const CG_S = 12, CG_M = 24, CG_W = 63 * CG_S, CG_H = 88 * CG_S; // px per mm, margin around the card
-let cg = {card:null, front:null, back:null, side:'front', surf:0, sel:null, corners:false, busy:false}, cgSide = 'front', camMode = 'scan', cgNew = false, cgFlow = false;
+let cg = {card:null, front:null, back:null, side:'front', surf:0, sel:null, corners:false, busy:false}, cgSide = 'front', camMode = 'scan', cgNew = false, cgFlow = false, cgTry = null;
 
 // PSA: official grading standards (front / back, worse axis). BGS: Beckett scale.
 const PSA_C = [[10, 55, 75], [9, 60, 90], [8, 65, 90], [7, 70, 90], [6, 80, 90], [5, 85, 90], [3, 90, 90]];
@@ -2160,52 +2167,52 @@ const cvData = cv => { const c = cv.getContext('2d', {willReadFrequently:true}).
 const dataCv = im => { const c = document.createElement('canvas'); c.width = im.w; c.height = im.h; c.getContext('2d', {willReadFrequently:true}).putImageData(new ImageData(im.d, im.w, im.h), 0, 0); return c; };
 // scanner: the card on a photo, straightened (null when its edges are not clear)
 function cardFromPhoto(cv, cam, quad) {
-  try { const im = cvData(cv); let q = Vision.findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:Vision.refine(im, quad), ok:true}; if (!q || !q.ok) return null; return {cv:dataCv(Vision.warp(im, q.q, CG_W, CG_H, 0)), q:q.q, full:!!q.full}; } catch { return null; }
+  try { const im = Vision.expose(cvData(cv)); let q = Vision.findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:Vision.refine(im, quad), ok:true}; if (!q || !q.ok) return null; return {cv:dataCv(Vision.warp(im, q.q, CG_W, CG_H, 0)), q:q.q, full:!!q.full}; } catch { return null; }
 }
 
 // ---- measuring ----
 function cgMeasure(src, quad, cam) {
-  const im = cvData(src), f = quad ? {q:Vision.refine(im, quad), ok:true} : Vision.findQuad(im, cam);
+  const im = Vision.expose(cvData(src)), rq = quad && Vision.refine(im, quad), f = rq ? {q:rq, ok:Vision.outline(im, rq).round > 0.3} : Vision.findQuad(im, cam);
   let q = f && f.q, ok = !!(f && f.ok);
   if (!q || !ok) { const h = Math.min(im.h * 0.8, im.w * 0.8 * Vision.AR), w = h / Vision.AR, x = (im.w - w) / 2, y = (im.h - h) / 2; q = q && ok ? q : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
   return cgWarp(src, im, q, ok);
 }
 function cgWarp(src, im, q, ok) {
-  const c = Vision.warp(im, q, CG_W, CG_H, CG_M), b = Vision.borders(c, CG_M), wear = Vision.wear(c, CG_M), dm = 2.5 * CG_S;
-  const g = k => b[k].v != null && b[k].conf >= 0.25 ? b[k].v : dm;
-  return {src, q, ok, cv:dataCv(c), L:{ol:0, or:0, ot:0, ob:0, il:g('l'), ir:g('r'), it:g('t'), ib:g('b')}, conf:b.conf, hand:false, wear, glare:Vision.glare(c, CG_M),
+  const c = Vision.warp(im, q, CG_W, CG_H, CG_M), b = Vision.borders(c, CG_M), wear = Vision.wear(c, CG_M), dm = 2.5 * CG_S, k = {};
+  // a side counts only when the end of the border was really seen; otherwise its line is just a starting point for the finger
+  for (const x of 'lrtb') k[x] = ok && b[x].v != null && b[x].conf >= 0.3 && b[x].v > 0.6 * CG_S && b[x].v < 7.5 * CG_S;
+  const g = x => k[x] ? b[x].v : dm;
+  return {src, q, ok, cv:dataCv(c), L:{ol:0, or:0, ot:0, ob:0, il:g('l'), ir:g('r'), it:g('t'), ib:g('b')}, k, sure:{}, wear, glare:Vision.glare(c, CG_M),
     ppm:(Vision.dist(q[0], q[1]) + Vision.dist(q[3], q[2])) / 126, tilt:Math.abs((b.l.slope - b.r.slope) / 2) * 180 / Math.PI};
 }
 function cgRatios(p) {
   const L = p.L, l = Math.max(0.1, L.il - L.ol), r = Math.max(0.1, L.ir - L.or), t = Math.max(0.1, L.it - L.ot), b = Math.max(0.1, L.ib - L.ob), lr = 100 * l / (l + r), tb = 100 * t / (t + b);
   // measuring error: ~0.35 source pixel on each side
-  const u = 35 / (Math.max(3, p.ppm) * Math.min(l + r, t + b) / CG_S);
-  return {l:l / CG_S, r:r / CG_S, t:t / CG_S, b:b / CG_S, lr, tb, worst:Math.max(lr, 100 - lr, tb, 100 - tb), u};
+  const u = 35 / (Math.max(3, p.ppm) * Math.min(l + r, t + b) / CG_S), off = v => Math.max(v, 100 - v);
+  // 'odd' = so far off that a wrong line is likelier than such a miscut: the person confirms it first
+  const ax = (a, c, v, n) => !p.k[a] || !p.k[c] ? 'no' : off(v) > 72 && !p.sure[n] ? 'odd' : 'ok', A = {lr:ax('l', 'r', lr, 'lr'), tb:ax('t', 'b', tb, 'tb')};
+  const good = [A.lr === 'ok' ? off(lr) : 0, A.tb === 'ok' ? off(tb) : 0], worst = Math.max(...good);
+  return {l:l / CG_S, r:r / CG_S, t:t / CG_S, b:b / CG_S, lr, tb, A, worst:worst || null, all:good[0] > 0 && good[1] > 0, u};
 }
-// what the photo shows on corners/edges -> sub-grades; a photo never proves more than 9.5
+// whitening seen on corners/edges -> sub-grades; a photo never proves more than 9.5
 function cgWear(p) {
-  const out = {corners:0, edges:0, list:[], noisy:[]};
-  for (const [k, v] of Object.entries(p.wear.parts)) {
-    const corner = k.length === 2;
-    // long weak "damage" is a shadow or the sleeve, not whitening
-    if (v.noisy || (v.bad > v.len * 0.22 && v.worst < 55)) { out.noisy.push(k); continue; }
-    if (!v.bad || (v.worst < 26 && v.bad < 1) || (v.worst < 45 && v.bad < 0.8)) continue;
-    const w = v.bad * (v.worst < 45 ? 0.5 : 1); out[corner ? 'corners' : 'edges'] += w;
-    const s = p.wear.spots.filter(x => x.part === k), dark = s.filter(x => x.kind === 'dark').length > s.length / 2;
-    out.list.push({k, mm:v.bad, strong:v.worst >= 45, dark});
+  const out = {corners:0, edges:0, list:[], blind:[], off:!p.ok};
+  if (p.ok) for (const [k, v] of Object.entries(p.wear.parts)) {
+    if (!v.seen) { out.blind.push(k); continue; }
+    if (!v.bad || (v.worst < 45 && v.bad < 0.8)) continue;
+    out[k.length === 2 ? 'corners' : 'edges'] += v.bad * (v.worst < 55 ? 0.5 : 1);
+    out.list.push({k, mm:v.bad, strong:v.worst >= 55});
   }
-  // "damage" all around means the outline does not sit on the card – not judged
-  out.off = !p.ok || out.list.length + out.noisy.length >= 5;
-  if (out.off) { out.corners = out.edges = 0; out.list = []; }
   const c = out.corners, e = out.edges;
-  out.cs = c <= 0.15 ? 9.5 : c < 0.8 ? 9 : c < 1.8 ? 8.5 : c < 3.5 ? 8 : c < 7 ? 7 : 6;
-  out.es = e <= 0.25 ? 9.5 : e < 2 ? 9 : e < 5 ? 8.5 : e < 10 ? 8 : e < 22 ? 7 : 6;
+  out.cs = c <= 0.4 ? 9.5 : c < 1.2 ? 9 : c < 2.2 ? 8.5 : c < 4 ? 8 : c < 8 ? 7 : 6;
+  out.es = e <= 0.5 ? 9.5 : e < 2 ? 9 : e < 4 ? 8.5 : e < 7 ? 8 : e < 14 ? 7 : e < 30 ? 6 : 5;
   return out;
 }
 function cgGrade() {
   const F = cg.front, B = cg.back; if (!F) return null;
   const rf = cgRatios(F), rb = B && cgRatios(B), wf = cgWear(F), wb = B && cgWear(B), sf = CG_SURF[cg.surf];
-  const psaC = Math.min(cgTab(PSA_C, rf.worst, 0, 2), rb ? cgTab(PSA_C, rb.worst, 1, 2) : 10), bgsC = Math.min(cgTab(BGS_C, rf.worst, 0, 2), rb ? cgTab(BGS_C, rb.worst, 1, 2) : 10);
+  // an axis that was not measured does not lower the grade (the result says so)
+  const ct = (T, r, back) => r && r.worst ? cgTab(T, r.worst, back, 2) : 10, psaC = Math.min(ct(PSA_C, rf, 0), ct(PSA_C, rb, 1)), bgsC = Math.min(ct(BGS_C, rf, 0), ct(BGS_C, rb, 1));
   const cs = Math.min(wf.cs, wb ? wb.cs : 10), es = Math.min(wf.es, wb ? wb.es : 10), p = s => s >= 9.5 ? 10 : Math.floor(s);
   const psa = Math.min(psaC, p(cs), p(es), sf[1]);
   const sub = [bgsC, cs, es, sf[2]], s = sub.slice().sort((a, b) => a - b);
@@ -2213,8 +2220,8 @@ function cgGrade() {
   const bgs = s[0] === s[1] ? s[0] : Math.min(s[0] + 0.5, s[1]);
   const why = [['centering', psaC], ['rohy', p(cs)], ['hrany', p(es)], ['povrch', sf[1]]].filter(x => x[1] === psa && psa < 10).map(x => x[0]);
   // with the measuring error taken into account: could the centering grade be a different one?
-  const edge = [cgTab(PSA_C, Math.max(50, rf.worst - rf.u), 0, 2), cgTab(PSA_C, rf.worst + rf.u, 0, 2)];
-  return {psa, bgs, sub, psaC, why, off:wf.off || !!(wb && wb.off), rf, rb, wf, wb, edge, low:Math.max(1, psa - 1)};
+  const edge = rf.worst ? [cgTab(PSA_C, Math.max(50, rf.worst - rf.u), 0, 2), cgTab(PSA_C, rf.worst + rf.u, 0, 2)] : [0, 0];
+  return {psa, bgs, sub, psaC, why, off:wf.off || !!(wb && wb.off), blind:wf.blind.length + (wb ? wb.blind.length : 0), open:!rf.all || !!(rb && !rb.all), rf, rb, wf, wb, edge, low:Math.max(1, psa - 1)};
 }
 
 // ---- view ----
@@ -2223,7 +2230,7 @@ const d1 = v => v.toLocaleString('cs-CZ', {minimumFractionDigits:1, maximumFract
 const d2 = v => v.toLocaleString('cs-CZ', {minimumFractionDigits:2, maximumFractionDigits:2});
 function renderCentering() {
   const el = $('v-centering'), P = cg[cg.side], C = cg.card;
-  const slot = (k, n, s) => { const p = cg[k]; return `<button type="button" class="cgslot${cg.side === k && p ? ' on' : ''}" ${p ? `data-cgside="${k}"` : `data-cgshot="${k}"`}>${p ? `<img src="${p.thumb || (p.thumb = p.cv.toDataURL('image/jpeg', 0.6))}" alt="">` : `<i>${ICON.cam}</i>`}<span><b>${n}</b><small>${p ? (() => { const r = cgRatios(p); return `${d1(Math.max(r.lr, 100 - r.lr))} / ${d1(Math.min(r.lr, 100 - r.lr))}`; })() : s}</small></span></button>`; };
+  const slot = (k, n, s) => { const p = cg[k]; return `<button type="button" class="cgslot${cg.side === k && p ? ' on' : ''}" ${p ? `data-cgside="${k}"` : `data-cgshot="${k}"`}>${p ? `<img src="${p.thumb || (p.thumb = p.cv.toDataURL('image/jpeg', 0.6))}" alt="">` : `<i>${ICON.cam}</i>`}<span><b>${n}</b><small>${p ? (() => { const r = cgRatios(p); return r.A.lr === 'ok' ? `${d1(Math.max(r.lr, 100 - r.lr))} / ${d1(Math.min(r.lr, 100 - r.lr))}` : 'Zkontroluj čáry'; })() : s}</small></span></button>`; };
   el.innerHTML = `${cgTabs('centering')}<div class="hhead"><h1>Centering</h1></div>
     ${C ? `<div class="cgcard">${C.img ? `<img src="${esc(imgSrc(C.img))}" alt="">` : ''}<div><b>${esc(C.name)}</b><small>${esc([C.set, C.no ? '#' + C.no : ''].filter(Boolean).join(' · '))}${C.eur ? ` · raw ${kc(C.eur * rate())}` : ''}</small></div><button type="button" class="ib" data-cgclear aria-label="Zrušit kartu">✕</button></div>` : ''}
     ${!cg.front && !cg.back ? '<p class="mute cgintro">Ukaž kartu kameře a spočítám šířku okrajů na všech stranách, podívám se na hrany a rohy a odhadnu známku PSA a BGS. Polož ji na jednobarevný podklad, který má jinou barvu než okraj karty, bez blesku a nejlíp bez obalu.</p>' : ''}
@@ -2244,34 +2251,37 @@ function cgEditor(P) {
       ${P.wear.spots.filter(s => bad.has(s.part)).map(s => `<i class="cgs" style="left:${100 * s.x / (CG_W + 2 * CG_M)}%;top:${100 * s.y / (CG_H + 2 * CG_M)}%"></i>`).join('')}
       <canvas class="cgloupe" id="cgLo" width="240" height="240" hidden></canvas></div>
     <div class="cgnudge" id="cgNu">${cgNudge()}</div>
-    <div class="cgbtns"><button type="button" class="btn sm ghost" data-cgshot="${cg.side}">Vyfotit znovu</button><button type="button" class="btn sm ghost" data-cgcorners>Upravit rohy</button></div>`;
+    <div class="cgbtns"><button type="button" class="btn sm ghost" data-cgshot="${cg.side}">Vyfotit znovu</button><button type="button" class="btn sm ghost" data-cgcorners>Upravit rohy</button><button type="button" class="btn sm ghost" data-cgnext>Další karta</button></div>`;
 }
 const cgNudge = () => cg.sel ? `<button type="button" data-cgn="-1" aria-label="Ven">−</button><span>${CG_LINE[cg.sel]}</span><button type="button" data-cgn="1" aria-label="Dovnitř">+</button>` : '<span class="mute">Modré čáry = hrana karty, žluté = konec okraje. Když některá nesedí, chyť ji a posuň.</span>';
 function cgResult() {
   const P = cg[cg.side], g = cgGrade(); let h = '';
   if (P) {
-    const r = cgRatios(P), back = cg.side === 'back', row = (n1, v1, n2, v2, m1, m2) => { const w = Math.max(v1, v2), gr = cgTab(PSA_C, w, back, 2); return `<div class="cgax"><div><span>${n1}<b>${d1(v1)} %</b><small>${d2(m1)} mm</small></span><span>${n2}<b>${d1(v2)} %</b><small>${d2(m2)} mm</small></span></div><div class="cgbar"><i style="left:${v1}%"></i></div><p>${w < 51 ? 'Skoro dokonalé' : `Posunuté ${v1 > v2 ? (n1 === 'Vlevo' ? 'doprava' : 'dolů') : (n1 === 'Vlevo' ? 'doleva' : 'nahoru')}`} · stačí na PSA ${gr}</p></div>`; };
-    h += row('Vlevo', r.lr, 'Vpravo', 100 - r.lr, r.l, r.r) + row('Nahoře', r.tb, 'Dole', 100 - r.tb, r.t, r.b);
+    const r = cgRatios(P), back = cg.side === 'back', row = (ax, n1, v1, n2, v2, m1, m2) => {
+      const st = r.A[ax], w = Math.max(v1, v2), gr = cgTab(PSA_C, w, back, 2), a = ax === 'lr';
+      if (st === 'no') return `<div class="cgax no"><b>${a ? 'Vlevo a vpravo' : 'Nahoře a dole'}: nezměřeno</b><p>Konec okraje ${['l', 'r', 't', 'b'].filter(x => (a ? 'lr' : 'tb').includes(x) && !P.k[x]).map(x => ({l:'vlevo', r:'vpravo', t:'nahoře', b:'dole'})[x]).join(' a ')} na fotce nevidím. Posuň tam žlutou čáru, nebo vyfoť znovu. Do známky to zatím nepočítám.</p></div>`;
+      return `<div class="cgax"><div><span>${n1}<b>${d1(v1)} %</b><small>${d2(m1)} mm</small></span><span>${n2}<b>${d1(v2)} %</b><small>${d2(m2)} mm</small></span></div><div class="cgbar"><i style="left:${v1}%"></i></div>${st === 'odd' ? `<p>Tohle vychází podezřele mimo, nejspíš nesedí některá čára. Do známky to nepočítám.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-cgsure="${ax}">Čáry sedí, započítat</button>` : `<p>${w < 51 ? 'Skoro dokonalé' : `Posunuté ${v1 > v2 ? (a ? 'doprava' : 'dolů') : (a ? 'doleva' : 'nahoru')}`} · stačí na PSA ${gr}</p>`}</div>`; };
+    h += row('lr', 'Vlevo', r.lr, 'Vpravo', 100 - r.lr, r.l, r.r) + row('tb', 'Nahoře', r.tb, 'Dole', 100 - r.tb, r.t, r.b);
     const warn = [];
     if (!P.ok) warn.push('Hrany karty jsem na fotce nenašel. Klepni na „Upravit rohy“ a nastav je ručně.');
-    else if (!P.hand && P.conf < 0.4) warn.push('U téhle karty není konec okraje všude zřetelný. Zkontroluj žluté čáry.');
-    if (P.ok && cgWear(P).off) warn.push('Obrys asi nesedí přesně na kartě, takže hrany a rohy nehodnotím. Zkontroluj modré čáry nebo klepni na „Upravit rohy“.');
     if (P.ppm < 9) warn.push(`Karta je na fotce malá, takže měření může být vedle až o ${d1(r.u)} %. Vyfoť ji zblízka.`);
     if (P.glare > 0.006) warn.push('Na kartě je odlesk světla. Pod ním vady nevidím, zkus to bez blesku.');
-    if (P.tilt > 0.35) warn.push(`Tisk je vůči kartě pootočený asi o ${d1(P.tilt)}°.`);
+    if (P.tilt > 0.35 && r.all) warn.push(`Tisk je vůči kartě pootočený asi o ${d1(P.tilt)}°.`);
     if (warn.length) h += `<ul class="cgwarn">${warn.map(x => `<li>${x}</li>`).join('')}</ul>`;
   }
   if (!g) return h + '<p class="note">Pro odhad známky vyfoť i přední stranu.</p>';
   const list = [...g.wf.list.map(x => ['Vpředu', x]), ...(g.wb ? g.wb.list.map(x => ['Vzadu', x]) : [])];
-  h += `<h3 class="cgh3">Stav karty</h3>${list.length ? `<ul class="cgfind">${list.map(([s, x]) => `<li class="${x.strong ? 'bad' : ''}"><b>${s}: ${CG_PART[x.k]}</b><span>${x.dark ? 'tmavší místo, možná otlak' : x.strong ? 'bělení' : 'možné lehké bělení'}, asi ${d1(x.mm)} mm</span></li>`).join('')}</ul>` : g.off ? '<p class="cglab">Hrany a rohy jsem z téhle fotky nedokázal posoudit. Známka níž s nimi počítá jako s bezvadnými.</p>' : `<p class="cgok">Na hranách a rozích ${cg.back ? '' : 'přední strany '}nevidím žádné bělení ani poškození.</p>`}
+  h += `<h3 class="cgh3">Stav karty</h3>${list.length ? `<ul class="cgfind">${list.map(([s, x]) => `<li class="${x.strong ? 'bad' : ''}"><b>${s}: ${CG_PART[x.k]}</b><span>${x.strong ? 'bělení' : 'možné lehké bělení'}, asi ${d1(x.mm)} mm</span></li>`).join('')}</ul>` : g.off ? '<p class="cglab">Hrany a rohy jsem z téhle fotky nedokázal posoudit. Známka níž s nimi počítá jako s bezvadnými.</p>' : `<p class="cgok">Na hranách a rozích ${cg.back ? '' : 'přední strany '}nevidím bělení.</p>`}
+    ${!g.off && g.blind ? '<p class="cglab">Na světlém nebo stříbrném okraji a pod odleskem bělení z fotky poznat nejde, tam se podívej sám. Známku to nesnižuje.</p>' : ''}
     <p class="cglab">Povrch z jedné fotky spolehlivě nepoznám. Nakloň kartu pod lampou a vyber, co vidíš:</p>
     <div class="chips cgsurf">${CG_SURF.map((s, i) => `<button type="button" class="chip" data-cgsurf="${i}" aria-pressed="${cg.surf === i}">${s[0]}</button>`).join('')}</div>
     <h3 class="cgh3">Odhad známky</h3>
-    <div class="gtable"><div class="gt psa"><span>PSA</span><b>${g.psa}</b><small>${g.psa > 1 ? `reálně ${g.low}–${g.psa}` : ''}</small></div><div class="gt bgs"><span>BGS</span><b>${dec(g.bgs)}</b><small>${['Cent.', 'Rohy', 'Hrany', 'Povrch'].map((n, i) => `${n} ${dec(g.sub[i])}`).join(' · ')}</small></div></div>
+    ${!g.rf.worst ? '<p class="cglab">Nejdřív potřebuju změřený centering přední strany. Posuň čáry na konec okrajů, nebo ji vyfoť znovu.</p>' : `<div class="gtable"><div class="gt psa"><span>PSA</span><b>${g.psa}</b><small>${g.psa > 1 ? `reálně ${g.low}–${g.psa}` : ''}</small></div><div class="gt bgs"><span>BGS</span><b>${dec(g.bgs)}</b><small>${['Cent.', 'Rohy', 'Hrany', 'Povrch'].map((n, i) => `${n} ${dec(g.sub[i])}`).join(' · ')}</small></div></div>
+    ${g.open ? '<p class="cglab">Centering není změřený celý, takže známka může být nižší.</p>' : ''}
     ${g.why.length ? `<p class="cglab">Známku sráží ${g.why.join(' a ')}.</p>` : ''}
     ${g.edge[0] !== g.edge[1] ? `<p class="cglab">Centering je na hraně mezi PSA ${g.edge[1]} a ${g.edge[0]}. PSA u hezké karty dovoluje vpředu toleranci 5 %.</p>` : ''}
     ${cg.back ? '' : '<p class="cglab">Bez zadní strany je odhad optimistický, bělení hran bývá hlavně vzadu.</p>'}
-    ${cgWorth(g)}
+    ${cgWorth(g)}`}
     ${cg.card && cg.card.uid ? `<button type="button" class="btn fire cgsave" data-cgsave>Uložit ke kartě</button>` : ''}
     <p class="note">Je to odhad z fotky, ne posudek. Škrábance, vady lesku a tisku může grader vidět i tam, kde je fotka neukáže. Limity centeringu: PSA podle oficiálních pravidel (10 = 55/45 vpředu, 75/25 vzadu), BGS jen orientačně, zdroje se v nich mírně liší.</p>`;
   return h;
@@ -2307,7 +2317,7 @@ function cgLoupe(cv, x, y, k) { // x, y in picture pixels
   if (!k || 'lr'.includes(k[1])) { g.moveTo(120, 0); g.lineTo(120, 240); } if (!k || 'tb'.includes(k[1])) { g.moveTo(0, 120); g.lineTo(240, 120); } g.stroke();
   l.style.left = x > cv.width / 2 ? '10px' : 'auto'; l.style.right = x > cv.width / 2 ? 'auto' : '10px'; l.style.top = y > cv.height / 2 ? '10px' : 'auto'; l.style.bottom = y > cv.height / 2 ? 'auto' : '10px'; ed.classList.add('drag');
 }
-function cgSet(k, v) { const P = cg[cg.side], x = 'lr'.includes(k[1]); P.L[k] = Math.max(-CG_M + 2, Math.min((x ? CG_W : CG_H) * 0.3, v)); P.hand = true; cgLines(); }
+function cgSet(k, v) { const P = cg[cg.side], x = 'lr'.includes(k[1]); P.L[k] = Math.max(-CG_M + 2, Math.min((x ? CG_W : CG_H) * 0.3, v)); if (k[0] === 'i') P.k[k[1]] = true; P.sure[x ? 'lr' : 'tb'] = true; cgLines(); }
 function cgBind() {
   cgDraw();
   const ed = $('cgEd'); let drag = null;
@@ -2335,7 +2345,7 @@ function openCentering(card, shot) {
   if (location.hash === '#centering') { if (view === 'centering') renderCentering(); } else location.hash = 'centering';
 }
 function openCgCam(side) {
-  cgSide = side; camMode = 'grade'; liveLast = null; cgFlow = false;
+  cgSide = side; camMode = 'grade'; liveLast = null; cgFlow = false; cgTry = null;
   const n = side === 'back' ? 'zadní stranu' : 'přední stranu';
   sheet(`<div class="shd"><span class="grab"></span><h3>Ukaž ${n}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd"><div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>${torchBtn()}${liveUi()}
@@ -2351,15 +2361,22 @@ async function cgTake(cv, quad) {
   const L = lvC && lvC.tok === camTok && camStream ? lvC : null;
   try {
     let p = cgMeasure(cv, null, !!camStream); if (!p.ok && quad) p = cgMeasure(cv, quad);
+    const sc = (p.ok ? 2 : 0) + (cgRatios(p).all ? 2 : 0) + Object.values(p.k).filter(Boolean).length / 4;
+    if (L && quad) {
+      if (!cgTry || sc > cgTry.sc) cgTry = {p, sc, n:cgTry ? cgTry.n : 0};
+      if (sc < 4 && ++cgTry.n < 3) { if (o) o.innerHTML = ''; liveLast = cgFlow ? liveSig(cg.front.src, cg.front.q) : null; L.state = 'look'; L.w = null; liveSay(L, 'Ještě jeden snímek, drž', 'lock', true); return; }
+      p = cgTry.p;
+    }
+    cgTry = null;
     cg[cgSide] = p; cg.side = cgSide; cg.sel = null; cg.corners = false; cgNew = true;
   } catch { if (o) o.innerHTML = '<div class="err">Fotku se nepodařilo změřit. Zkus to znovu.</div>'; if (L) { liveLast = null; L.state = 'look'; } return; }
   if (!L || cgSide === 'back' || cg.back) { closeSheet(); return; }
   // front done – the camera stays on and waits for the back
-  const r = cgRatios(cg.front); cgSide = 'back';
+  const r = cgRatios(cg.front); cgSide = 'back'; liveLast = null;
   if (!liveLast) liveLast = liveSig(cv, cg.front.q);
   cgFlow = true;
   const h = document.querySelector('#dlg h3'); if (h) h.textContent = 'Teď otoč kartu';
-  if (o) o.innerHTML = `<div class="cgnext"><img src="${cg.front.thumb || (cg.front.thumb = cg.front.cv.toDataURL('image/jpeg', 0.6))}" alt=""><div><b>Přední strana hotová</b><span>${d1(Math.max(r.lr, 100 - r.lr))}/${d1(Math.min(r.lr, 100 - r.lr))} a ${d1(Math.max(r.tb, 100 - r.tb))}/${d1(Math.min(r.tb, 100 - r.tb))}</span></div><button type="button" class="btn sm ghost" data-cgdone>Přeskočit</button></div>`;
+  if (o) o.innerHTML = `<div class="cgnext"><img src="${cg.front.thumb || (cg.front.thumb = cg.front.cv.toDataURL('image/jpeg', 0.6))}" alt=""><div><b>Přední strana hotová</b><span>${r.all ? `${d1(Math.max(r.lr, 100 - r.lr))}/${d1(Math.min(r.lr, 100 - r.lr))} a ${d1(Math.max(r.tb, 100 - r.tb))}/${d1(Math.min(r.tb, 100 - r.tb))}` : 'Čáry pak zkontroluj'}</span></div><button type="button" class="btn sm ghost" data-cgdone>Přeskočit</button></div>`;
   liveResume(false);
 }
 function cgCardOf(h, lang, uid) {
@@ -2368,8 +2385,10 @@ function cgCardOf(h, lang, uid) {
 }
 function cgClick(d) {
   if (d.cgshot) openCgCam(d.cgshot);
+  else if (d.cgnext != null) { openCentering(null); openCgCam('front'); }
   else if (d.cgside) { cg.side = d.cgside; cg.sel = null; cg.corners = false; renderCentering(); }
   else if (d.cgclear != null) { cg.card = null; renderCentering(); }
+  else if (d.cgsure) { cg[cg.side].sure[d.cgsure] = true; renderCentering(); }
   else if (d.cgsurf) { cg.surf = +d.cgsurf; $('cgRes').innerHTML = cgResult(); }
   else if (d.cgn) { cgSet(cg.sel, cg[cg.side].L[cg.sel] + Number(d.cgn) * 0.5); $('cgRes').innerHTML = cgResult(); cgLoupeLine(cg.sel); clearTimeout(cgClick.t); cgClick.t = setTimeout(() => { const l = $('cgLo'); if (l) l.hidden = true; }, 1200); }
   else if (d.cgcorners != null) { cg.corners = true; cg.q = cg[cg.side].q.map(p => p.slice()); renderCentering(); }
@@ -2378,7 +2397,7 @@ function cgClick(d) {
     // a finger is less exact than the edge itself: snap to it when it is right there
     const im = cvData(P.src); let q = cg.q; try { const r = Vision.refine(im, q), lim = Vision.dist(q[0], q[1]) * 0.015; if (r && r.every((p, i) => Vision.dist(p, q[i]) < lim)) q = r; } catch {}
     cg[cg.side] = cgWarp(P.src, im, q, true); renderCentering(); }
-  else if (d.cgsave != null) { const x = owned.find(o => o.uid === cg.card.uid), g = cgGrade(); if (x && g) { x.cg = {lr:+g.rf.lr.toFixed(1), tb:+g.rf.tb.toFixed(1), psa:g.psa, bgs:g.bgs, back:!!cg.back, d:todayStr()}; persistOwned(); toast(`Uloženo ke kartě ${cg.card.name}`); } }
+  else if (d.cgsave != null) { const x = owned.find(o => o.uid === cg.card.uid), g = cgGrade(); if (g && !g.rf.all) toast('Nejdřív zkontroluj čáry okraje, centering není změřený celý'); else if (x && g) { x.cg = {lr:+g.rf.lr.toFixed(1), tb:+g.rf.tb.toFixed(1), psa:g.psa, bgs:g.bgs, back:!!cg.back, d:todayStr()}; persistOwned(); toast(`Uloženo ke kartě ${cg.card.name}`); } }
   else return false;
   return true;
 }

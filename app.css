@@ -571,3 +571,4 @@ footer a{color:var(--mute)}
 .scanbar .shutter{width:50px;height:50px}
 .cgnext{display:flex;align-items:center;gap:12px;background:var(--s2);border-radius:16px;padding:10px 12px;margin-top:14px}
 .cgnext img{width:40px;border-radius:4px;flex:none}.cgnext div{flex:1}.cgnext b,.cgnext span{display:block;font-size:14px;line-height:1.3}.cgnext span{color:var(--mute);font-variant-numeric:tabular-nums}.cgnext .btn{flex:none}
+.cgax.no b{font-size:15px}.cgax.no p{margin-top:4px}
