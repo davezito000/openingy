@@ -108,12 +108,14 @@ function findQuad(im, cam) {
   for (const c of seeds) { const g = grow(im, up(c.q)); if (g && (!best || g.score > best.score)) best = g; if (best && best.score > 6.3) break; }
   if (best && best.score < 6) { const g = grow(im, best.q); if (g && g.score > best.score) best = g; }
   if (root.DBG) root.DBG.pool = pool;
-  const fine = !!best && best.mn >= 0.5 && best.mean >= 0.68 && best.score >= 4.6 && best.round > 0.25;
+  const fine = !!best && best.mn >= 0.5 && best.mean >= 0.68 && (best.score >= 4.6 && best.round > 0.25 ||
+    // borderless artwork is never calm along the edge: four complete strong edges with rounded corners are enough
+    !cam && best.score >= 3.4 && best.mn >= 0.85 && best.mean >= 0.95 && best.round > 0.42 && Math.min(...best.edge) > 60);
   // the photo may be nothing but the card (a scan, a cropped picture): uniform frame right at the image edge
   if (!cam && Math.abs(h / w - AR) < 0.07 && !fine) {
     const b = Math.max(2, w * 0.018), f = [[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]];
     const S = [side(f[0], f[3], 1, 0, b), side(f[1], f[2], -1, 0, b), side(f[0], f[1], 0, 1, b), side(f[3], f[2], 0, -1, b)], dev = (S[0].dev + S[1].dev + S[2].dev + S[3].dev) / 4;
-    if (dev < 30) return {q:[[-0.5, -0.5], [im.w - 0.5, -0.5], [im.w - 0.5, im.h - 0.5], [-0.5, im.h - 0.5]], score:0, ok:dev < 30, full:true, info:{dev}};
+    if (dev < 30) return {q:[[-0.5, -0.5], [im.w - 0.5, -0.5], [im.w - 0.5, im.h - 0.5], [-0.5, im.h - 0.5]], score:0, ok:dev < 30, full:true, info:{dev, best}};
   }
   if (!best) return null;
   const q = refine(im, best.q);
