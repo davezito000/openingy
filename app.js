@@ -922,8 +922,9 @@ async function refreshPrices(list) {
 }
 
 // ---------------- card detail ----------------
+let cgLast = null, scanTop = null;
 async function openCard(h, lang, ctx) {
-  lang = lang || 'en';
+  lang = lang || 'en'; cgLast = {h, lang};
   const L = h.loc, J = isJaLoc(L), enName = h.name, K = J ? asiaRatio(lang) : coef(lang);
   if (L) h = Object.assign({}, h, {name:L.n || h.name, localId:L.l || h.localId, setName:L.sn || h.setName, rarity:h.rarity || L.r});
   const draw = info => {
@@ -949,6 +950,8 @@ async function openCard(h, lang, ctx) {
          <div class="verdict-g ${g.psa10Profit > 0 && g.gradeProfit > -((Number(settings.gradeCost) || 0) * 0.3) ? 'y' : 'n'}">${g.psa10Profit > 0 && g.gradeProfit > -((Number(settings.gradeCost) || 0) * 0.3)
            ? `Gradování dává smysl: s PSA 10 vyděláš ~${kc(g.psa10Profit * R)} po odečtení ${kc((Number(settings.gradeCost) || 0) * R)} za grading. Ale jen u karty bez vad – centrování, rohy, hrany.`
            : `Gradovat se spíš nevyplatí: rozdíl proti raw ceně nepokryje ${kc((Number(settings.gradeCost) || 0) * R)} za grading, pokud to nebude PSA 10.`}</div>` : '<p class="mute">Bez ceny na Cardmarketu nejde graded hodnotu odhadnout.</p>'}
+         <button type="button" class="btn sm ghost" style="margin-top:12px;width:100%" data-cgown="${ctx && ctx.own ? 'own:' + esc(ctx.own) : 'h:'}">Změřit centering a odhadnout známku</button>
+         ${ctx && ctx.own && (owned.find(o => o.uid === ctx.own) || {}).cg ? (({cg:c}) => `<p class="note">Naposledy ${esc(fmtDate(c.d))}: centering ${dec(Math.max(c.lr, 100 - c.lr))}/${dec(Math.min(c.lr, 100 - c.lr))} a ${dec(Math.max(c.tb, 100 - c.tb))}/${dec(Math.min(c.tb, 100 - c.tb))}, odhad PSA ${c.psa}, BGS ${dec(c.bgs)}${c.back ? '' : ' (bez zadní strany)'}.</p>`)(owned.find(o => o.uid === ctx.own)) : ''}
          <div class="links"><a href="https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(enName)}" target="_blank" rel="noopener">Cardmarket</a><a href="https://www.pricecharting.com/search-products?type=prices&q=${q}" target="_blank" rel="noopener">PriceCharting (PSA)</a><a href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(h.name + ' ' + (h.localId || '') + ' PSA 10')}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">eBay prodané PSA 10</a></div>
          <p class="note">Graded ceny nejsou v žádném veřejném API zdarma, proto je odhaduji z ceny raw karty podle typické přirážky (levné karty mají vyšší násobek, vintage mnohem vyšší). Pro prodej si ověř skutečné prodeje přes odkazy.</p>
          ${ctx && ctx.edit != null ? editBlock(ctx.edit) : ctx && ctx.own ? ownBlock(ctx.own) : ''}
@@ -1079,7 +1082,7 @@ function renderCollection() {
   const psa = items.reduce((a, x) => a + (psaOf(x) || x.v) * x.h.qty, 0);
   items.sort((a, b) => colSort === 'psa' ? psaOf(b) - psaOf(a) : colSort === 'date' ? (b.date || '').localeCompare(a.date || '') : colSort === 'rarity' ? rarT(b.h.rarity) - rarT(a.h.rarity) || b.v - a.v : b.v - a.v);
   const any = nOpen + nOwn > 0;
-  $('v-sbirka').innerHTML = `<div class="hhead"><h1>Sbírka</h1>${any ? `<button type="button" class="btn sm ghost" data-addopen>+ Přidat kartu</button><button type="button" class="btn sm fire" data-scan>${ICON.cam} Skenovat</button>` : ''}</div>
+  $('v-sbirka').innerHTML = `${cgTabs('sbirka')}<div class="hhead"><h1>Sbírka</h1>${any ? `<button type="button" class="btn sm ghost" data-addopen>+ Přidat kartu</button><button type="button" class="btn sm fire" data-scan>${ICON.cam} Skenovat</button>` : ''}</div>
     ${any ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Karet</span><b>${cnt(items.reduce((a, x) => a + x.h.qty, 0), 'int')}</b></div><div class="kpi"><span>Hodnota raw</span><b>${cnt(tot)}</b></div><div class="kpi"><span>Kdyby vše PSA 10</span><b>${cnt(psa)}</b></div></div>
     ${nOpen && nOwn ? `<div class="chips" style="margin-bottom:10px">${[['all', 'Všechno'], ['open', 'Z openingů'], ['own', 'Přidané']].map(([k, n]) => `<button type="button" class="chip" data-csrc="${k}" aria-pressed="${colSrc === k}">${n}</button>`).join('')}</div>` : ''}
     <div class="chips" style="margin-bottom:14px">${[['value', 'Nejcennější'], ['psa', 'PSA 10'], ['rarity', 'Rarita'], ['date', 'Nejnovější']].map(([k, n]) => `<button type="button" class="chip" data-csort="${k}" aria-pressed="${colSort === k}">${n}</button>`).join('')}</div>
@@ -1320,10 +1323,10 @@ function desc8(v16) {
   return q;
 }
 function visTop(vis, me16, k) {
-  const q = desc8(me16), {ids, v, n} = vis, out = [];
+  const q = desc8(me16), {ids, v, n} = vis, out = [], M = me16.mask && new Uint8Array(144);
+  if (M) for (let y = 0; y < 12; y++) for (let x = 0; x < 16; x++) if (me16.mask[(y * 16 + x) * 3]) for (let k = 0; k < 3; k++) M[((y >> 1) * 8 + (x >> 1)) * 3 + k] = 1;
   for (let i = 0; i < ids.length; i++) {
-    let s = 0; const o = i * n; for (let j = 0; j < n; j++) s += q[j] * v[o + j];
-    s /= n * 40;
+    let s = 0; const o = i * n; if (M) s = corrM(q, v, M, o); else { for (let j = 0; j < n; j++) s += q[j] * v[o + j]; s /= n * 40; }
     if (out.length < k || s > out[out.length - 1].s) { out.push({id:ids[i], s}); out.sort((a, b) => b.s - a.s); if (out.length > k) out.pop(); }
   }
   return out;
@@ -1360,7 +1363,7 @@ function loadOCR(lang) {
 // PaddleOCR (PP-OCRv5 text-line recogniser, ONNX, runs on the phone): reads Japanese/Chinese and Korean far better
 // than Tesseract. No text detector needed – the card's name and number sit in known strips, we read several of them.
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-const PADDLE = {ja:'cjk', zh:'cjk', ko:'ko'}, padP = {};
+const PADDLE = {ja:'cjk', zh:'cjk', ko:'ko', en:'latin', de:'latin', fr:'latin', es:'latin', it:'latin', pt:'latin'}, padP = {};
 const loadPaddle = lang => {
   const k = PADDLE[lang]; if (!k) return Promise.reject(new Error('no model'));
   return padP[k] = padP[k] || (async () => {
@@ -1432,28 +1435,40 @@ function cjkScores(lines, lang, out) {
   return out;
 }
 // flashlight: the camera's torch (Chrome on Android, Safari on iOS 18+)
-let torchOn = false;
+let torchOn = false, torchUsed = false, camPaused = false, camTok = 0;
 async function toggleTorch() {
   const t = camStream && camStream.getVideoTracks()[0], b = $('torchB'); if (!t) return;
-  const on = !torchOn;
+  const on = !torchOn; torchUsed = true;
   try {
     const caps = (t.getCapabilities && t.getCapabilities()) || {};
     await t.applyConstraints({advanced:[{torch:on}]});
     // "advanced" constraints are best-effort: make sure the torch really switched
     const st = (t.getSettings && t.getSettings()) || {};
     if (!('torch' in caps) && st.torch !== on) throw new Error('no torch');
+    if (camStream == null || camStream.getVideoTracks()[0] !== t) { t.applyConstraints({advanced:[{torch:false}]}).catch(() => {}); return; } // closed meanwhile
     torchOn = on; if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   } catch {
     const m = $('scanMsg'); if (m) { m.hidden = false; m.innerHTML = '<span>Tenhle telefon nebo prohlížeč nedovolí zapnout blesk z webové stránky. Posviť si lampičkou, nebo vyfoť kartu fotoaparátem a nahraj ji přes „Fotka“.</span>'; }
   }
 }
-function stopCam() { torchOn = false; if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
+// switch the light off first – iOS keeps it burning when the track is only stopped
+function stopCam() {
+  camTok++; const st = camStream, v = $('camV'), tr = st && st.getVideoTracks()[0]; camStream = null; torchOn = false;
+  if (!st) return;
+  const kill = () => { st.getTracks().forEach(t => t.stop()); if (v && v.srcObject === st) v.srcObject = null; };
+  let caps = {}; try { caps = (tr && tr.getCapabilities && tr.getCapabilities()) || {}; } catch {}
+  if (tr && ('torch' in caps || torchUsed)) { torchUsed = false; const off = () => tr.applyConstraints({advanced:[{torch:false}]}).catch(() => {}); Promise.race([off(), new Promise(r => setTimeout(r, 500))]).then(kill, kill); } else kill();
+}
+const torchBtn = () => '<button type="button" class="torch" id="torchB" aria-label="Blesk" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg></button>';
+// leaving the app (home screen, another tab) must not leave the camera and the light on
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { camPaused = !!camStream; const b = $('torchB'), c = $('cam'); stopCam(); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); } if (c) c.classList.remove('on'); } else if (camPaused && $('camV')) { camPaused = false; if (camMode === 'grade') startCam(3840, 2160); else startCam(); } });
+addEventListener('pagehide', () => stopCam());
 function openScanner() {
-  stopCam();
+  camMode = 'scan';
   sheet(`<div class="shd"><span class="grab"></span><h3>Skenovat kartu</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">
      <div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>
-       <button type="button" class="torch" id="torchB" aria-label="Blesk" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg></button>
+       ${torchBtn()}
        <label class="camfb" for="scanF"><b>${ICON.cam}</b><span>Vyfotit kartu</span><small>Karta přes celou fotku, rovně, bez odlesku</small></label></div>
      <div class="scanbar">
        <select id="scanLang" aria-label="Jazyk karty">${LANGS.map(l => `<option value="${l.k}"${l.k === scanLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select>
@@ -1463,36 +1478,36 @@ function openScanner() {
      <div id="scanMsg" class="amsg" hidden></div>
      <div id="scanOut"></div>
    </div>`);
-  loadIndex().catch(() => {}); loadOCR().catch(() => {});
+  loadIndex().catch(() => {}); loadPaddle(scanLang).catch(() => {});
   startCam();
 }
-async function startCam() {
-  const box = $('cam'); if (!box) return;
+async function startCam(W = 1920, H = 1440) {
+  const box = $('cam'); if (!box) return; const tok = ++camTok;
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || !isSecureContext) return;
   try {
-    const st = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1440}}, audio:false});
+    const st = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:W}, height:{ideal:H}}, audio:false});
     const v = $('camV');
-    if (!$('dlg').open || !v) { st.getTracks().forEach(t => t.stop()); return; }
+    if (!$('dlg').open || !v || tok !== camTok || document.visibilityState === 'hidden') { st.getTracks().forEach(t => t.stop()); return; }
     camStream = st; v.srcObject = st; await v.play().catch(() => {});
     box.classList.add('on'); $('shot').disabled = false;
   } catch {}
 }
 // crop exactly what is inside the on-screen frame
-function grabFrame() {
+function grabFrame(pad = 0.08) {
   const v = $('camV'), fr = document.querySelector('#cam .frame i');
   const vr = v.getBoundingClientRect(), r = fr.getBoundingClientRect(), vw = v.videoWidth, vh = v.videoHeight;
   const sc = Math.max(vr.width / vw, vr.height / vh), ox = (vr.width - vw * sc) / 2, oy = (vr.height - vh * sc) / 2;
-  const sx = Math.max(0, (r.left - vr.left - ox) / sc), sy = Math.max(0, (r.top - vr.top - oy) / sc);
-  const sw = Math.min(vw - sx, r.width / sc), sh = Math.min(vh - sy, r.height / sc);
+  const sx = Math.max(0, (r.left - vr.left - ox - pad * r.width) / sc), sy = Math.max(0, (r.top - vr.top - oy - pad * r.height) / sc);
+  const sw = Math.min(vw - sx, r.width / sc + (r.left - vr.left - ox) / sc - sx + pad * r.width / sc), sh = Math.min(vh - sy, r.height / sc + (r.top - vr.top - oy) / sc - sy + pad * r.height / sc);
   const cv = document.createElement('canvas'); cv.width = Math.round(sw); cv.height = Math.round(sh);
   cv.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
   return cv;
 }
-async function fileCanvas(f) {
+async function fileCanvas(f, max = 2200) {
   const url = URL.createObjectURL(f);
   try {
     const im = new Image(); im.src = url; await im.decode();
-    const k = Math.min(1, 2200 / Math.max(im.naturalWidth, im.naturalHeight));
+    const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
     const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
     cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
     return cv;
@@ -1573,6 +1588,15 @@ function fixNum(tok) {
   if (!/^\d{1,3}$/.test(body)) return null;
   return (p || '') + String(Number(body));
 }
+// black star promos print the set code instead of a total: "MEP EN 101", "SVP 045", "SWSH284", "SM210", "XY121"
+function promoIds(t) {
+  const u = t.toUpperCase().replace(/[^A-Z0-9]/g, ''), out = []; let m;
+  if ((m = /(M[EF]P|SVP)(?:E[NM]|DE|FR|ES|IT|PT)?([0-9OIL]{3})(?!\d)/.exec(u))) { const n = m[2].replace(/O/g, '0').replace(/[IL]/g, '1'); out.push((m[1] === 'SVP' ? 'svp-' : 'mep-') + n); }
+  if ((m = /SWSH(\d{2,3})(?!\d)/.exec(u))) out.push('swshp-SWSH' + m[1].padStart(3, '0'));
+  if ((m = /(?:^|[^A-Z])SM(\d{2,3})(?!\d)/.exec(u))) out.push('smp-SM' + m[1]);
+  if ((m = /(?:^|[^A-Z])XY(\d{2,3})(?!\d)/.exec(u))) out.push('xyp-XY' + m[1]);
+  return out;
+}
 function parseNums(text) {
   const out = [], t = text.replace(/[|\\]/g, '/').replace(/\s*\/[\s,.'`]*/g, '/').replace(/[,.'`]+\//g, '/');
   const re = /([A-Za-z0-9]{1,6})\/([A-Za-z0-9]{1,6})/g; let m;
@@ -1642,11 +1666,16 @@ function artDesc(src, R) {
   const sx = s.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'high'; sx.drawImage(a, 0, 0, 16, 12);
   const d = sx.getImageData(0, 0, 16, 12).data, v = new Float32Array(16 * 12 * 3);
   for (let i = 0, j = 0; i < d.length; i += 4) { v[j++] = d[i]; v[j++] = d[i + 1]; v[j++] = d[i + 2]; }
+  // cells burnt out by a flash reflection say nothing about the picture
+  let mask = null; for (let i = 0; i < v.length; i += 3) if (v[i] > 236 && v[i + 1] > 236 && v[i + 2] > 228) { mask = mask || new Uint8Array(v.length); mask[i] = mask[i + 1] = mask[i + 2] = 1; }
+  if (mask && mask.reduce((x, y) => x + y) > v.length * 0.35) mask = null; // a white card, not glare
   let m = 0; v.forEach(x => m += x); m /= v.length; let sd = 0; v.forEach(x => sd += (x - m) ** 2); sd = Math.sqrt(sd / v.length) || 1;
   for (let i = 0; i < v.length; i++) v[i] = (v[i] - m) / sd;
+  if (mask) v.mask = mask;
   return v;
 }
-const corr = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s / a.length; };
+const corrM = (a, b, M, o = 0) => { let n = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0; for (let i = 0; i < a.length; i++) if (!M[i]) { const p = a[i], q = b[o + i]; n++; x += p; y += q; xx += p * p; yy += q * q; xy += p * q; } return (n * xy - x * y) / (Math.sqrt((n * xx - x * x) * (n * yy - y * y)) || 1); };
+const corr = (a, b) => { if (a.mask) return corrM(a, b, a.mask); let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s / a.length; };
 const descCache = new Map();
 function imgDesc(c) {
   if (descCache.has(c.id)) return descCache.get(c.id);
@@ -1690,24 +1719,25 @@ function pickCrop(cv, det, detRect, cropped, vis) {
 }
 async function scanCanvas(cv, cropped) {
   if (scanBusy) return; scanBusy = true;
-  const det = findCard(cv), detOk = det && (!cropped || det.width >= cv.width * 0.6);
-  let card = detOk ? det : cropped ? cv : null, src = card || cv;
+  // exact: all four edges found, the card is straightened (sleeve, table and perspective are gone)
+  const exact = cardFromPhoto(cv), det = exact ? exact.cv : findCard(cv), detOk = !!exact || (det && (!cropped || det.width >= cv.width * 0.6));
+  let card = detOk ? det : cropped ? cv : null, src = card || cv; scanShot = cv;
   let thumb = src.toDataURL('image/jpeg', 0.7);
   const stage = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><span class="spin"></span><b>${t}</b><div class="pbar"><i id="ocrP"></i></div></div></div>`; };
   stage('Připravuji čtení karty…');
   ocrLog = m => { const b = $('ocrP'); if (b && m && typeof m.progress === 'number') b.style.width = Math.round(m.progress * 100) + '%'; if (m && /loading|initializ/i.test(m.status || '') && $('scanOut')) { const s = $('scanOut').querySelector('b'); if (s && m.progress < 1) s.textContent = `Stahuji čtení textu${scanLang !== 'en' ? ' pro ' + langOf(scanLang).n.toLowerCase() : ''} (jen poprvé, ${CJK(scanLang) ? '~10' : '~4'} MB)…`; } };
   try {
     const lang = scanLang, asian = CJK(lang);
-    if (asian && !padP[PADDLE[lang]]) stage(`Stahuji čtení textu pro ${({ja:'japonštinu', zh:'čínštinu', ko:'korejštinu'})[lang]} (jen poprvé, ~${lang === 'ko' ? 14 : 17} MB)…`);
-    const P = asian ? await loadPaddle(lang).catch(() => null) : null;
+    stage(`Připravuji čtení${asian ? ' pro ' + ({ja:'japonštinu', zh:'čínštinu', ko:'korejštinu'})[lang] : ' textu'} (poprvé se stahuje)…`);
+    const P = await loadPaddle(lang).catch(() => null);
     const [w, , , vis] = await Promise.all([P ? null : loadOCR(lang), loadIndex(), lang !== 'en' ? loadNames().catch(() => null) : null, loadVis(asian ? 'ja' : 'en').catch(() => null)]);
-    if (vis) {
+    if (vis && !exact) {
       stage('Hledám kartu na fotce…');
       const p = pickCrop(cv, det, detOk ? det._r : null, cropped || !det, vis);
       if (p && (p.s >= 0.45 || !card)) { card = src = p.c; thumb = src.toDataURL('image/jpeg', 0.7); }
     }
     stage('Čtu jméno a číslo karty…');
-    const lines = [], texts = [];
+    const lines = [], texts = [], promo = [], lone = [];
     const read = async (c, psm, wt) => {
       await w.setParameters({tessedit_pageseg_mode:String(psm), preserve_interword_spaces:asian ? '1' : '0'});
       const {data} = await w.recognize(c);
@@ -1717,16 +1747,17 @@ async function scanCanvas(cv, cropped) {
     if (card && P) {
       // name: strips across the top of the card (the crop may be a bit off), number: strips at the bottom left
       const strips = async cc => {
-        for (let y = 0; y <= 0.15; y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
+        for (let y = exact ? 0.012 : 0; y <= (exact ? 0.075 : 0.15); y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
           const r = await padRead(P, cc, x0, y, ww, 0.055);
           if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); }
         }
-        for (let y = 0.84; y <= 0.975; y += 0.0125) {
-          const r = await padRead(P, cc, 0, y, 0.7, 0.04);
+        for (let y = exact ? 0.9 : 0.84; y <= (exact ? 0.96 : 0.975); y += 0.0125) for (const [x0, ww, hh] of asian ? [[0, 0.7, 0.04]] : [[0.02, 0.4, 0.035], [0.5, 0.48, 0.035]]) {
+          const r = await padRead(P, cc, x0, y, ww, hh);
           if (!r.t || r.c < 0.5 || !/\d/.test(r.t)) continue;
           // "104103" → 104/103; "120/013/172" (damage + number) → both readings, the set total decides
           const t1 = r.t.replace(/(?<!\d)(\d{3})(\d{3})(?!\d)/, '$1/$2'), ms = [...t1.matchAll(/(?=(?<!\d)(\d{1,3})\/(\d{2,3})(?!\d))/g)].map(m => m[1] + '/' + m[2]);
           texts.push(...(ms.length ? ms : [t1]));
+          if (!asian) { promo.push(...promoIds(t1)); const m = !ms.length && x0 < 0.1 && /(?:^|\D)(\d{3})\D*$/.exec(t1); if (m) lone.push(m[1]); }
         }
       };
       await strips(card);
@@ -1764,9 +1795,11 @@ async function scanCanvas(cv, cropped) {
       if (!parseNums(texts.join('\n')).length) await read(region(card, 0, 0.86, 1, 0.14, 1500), 11, () => 0.6);
     }
     // Asian prints are numbered differently from the English ones – the number would mislead
-    const numsOf = () => asian ? [] : parseNums(texts.join('\n'));
+    // (promos have no total: "MEP 101" – a lone number only supports a name that was read)
+    const numsOf = () => { if (asian) return []; const n = parseNums(texts.join('\n')); return n.length ? n : [...new Set(lone)].map(x => ({num:numKey(x), total:null})); };
+    const promoUp = l => { const want = new Set(promo); want.forEach(id => { const c = cardIdx.byId.get(id); if (!c) return; let x = l.find(y => y.c === c); if (!x) l.push(x = {c, s:0}); x.s += x.s > 1.5 ? 4.5 : 2; x.n = true; }); return want.size ? l.sort((a, b) => b.s - a.s) : l; };
     let names = nameScores(lines, lang), nums = numsOf();
-    let best = rankCards(names, nums);
+    let best = promoUp(rankCards(names, nums));
     if (P && !card) {
       stage('Čtu celou kartu…');
       for (let y = 0; y < 0.98; y += 0.03) { const r = await padRead(P, src, 0, y, 1, 0.06); if (r.t && r.c > 0.6) { texts.push(r.t); lines.push({t:r.t, w:Math.min(0.9, r.c)}); } }
@@ -1831,15 +1864,17 @@ async function scanCanvas(cv, cropped) {
   } finally { scanBusy = false; ocrLog = null; }
 }
 if (location.hostname === 'localhost') window.__scanCanvas = (c, k) => scanCanvas(c, k);
-let scanCands = [], scanJa = [];
+let scanCands = [], scanJa = [], scanShot = null;
 function scanResultJa(thumb, best, lang = 'ja') {
   const o = $('scanOut'); if (!o) return;
   const top = best[0], sure = (top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2)) || (top.v >= 0.75 && (!best[1] || (best[1].v || 0) < top.v - 0.25));
   scanJa = best.slice(0, 12).map(x => x.c);
+  scanTop = {h:Object.assign(jaTile(top.c, lang), {loc:jaLoc(top.c, lang)}), lang};
   const tile = (c, i) => cardTile(jaTile(c, lang), {lang:'en', act:'jadd', key:c.id, picked:ownedQtyJa(c.id, lang), setLabel:jaSetNm(c.sid), loading:!cardCache['ja:' + c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
   scanRerender = () => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanJa.map(tile).join(''); };
   o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(jaName(top.c, lang))}</b><span class="mute" style="font-size:13px">${esc(jaSetNm(top.c.sid))} · #${esc(top.c.l)}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? 'Našel jsem ji – klepni pro přidání.' : 'Klepni na tu správnou verzi.'}</span></div></div>
     <div class="cgrid">${scanJa.map(tile).join('')}</div>
+    <button type="button" class="btn sm ghost" style="margin:12px 0;width:100%" data-cgscan>Změřit centering z téhle fotky</button>
     <p class="note">${lang === 'ja' ? 'Japonské karty s cenou z Cardmarketu (JP).' : lang === 'ko' ? 'Korejské karty mají stejnou ilustraci a číslo jako japonské – obrázek je z japonské verze, cena je odhad podle japonské (koeficient v Nastavení).' : 'Čínské karty: obrázek čínské verze, kde je k dispozici, jinak japonské. Cena je odhad podle japonské (koeficient v Nastavení).'} Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(jaName(top.c, lang))}">Hledat podle jména</button></p>`;
   scanJa.filter(c => !cardCache['ja:' + c.id]).forEach(c => jaInfo(c.id).then(() => { if (!$('scanOut') || !scanJa.includes(c)) return; clearTimeout(addT); addT = setTimeout(() => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanJa.map(tile).join(''); }, 300); }).catch(() => {}));
 }
@@ -1847,15 +1882,17 @@ const langHint = () => CJK(scanLang) ? `<p class="note">${langOf(scanLang).n}: h
 function scanResult(thumb, best, names, nums) {
   const o = $('scanOut'); if (!o) return;
   const top = best[0], sure = top && top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2), nameK = [...names.entries()].sort((a, b) => b[1] - a[1])[0];
-  const read = [nameK ? (cardIdx.byK.get(nameK[0]) || [{name:nameK[0]}])[0].name : null, nums[0] ? `${nums[0].num}/${nums[0].total}` : null].filter(Boolean).join(' · ');
+  const read = [nameK ? (cardIdx.byK.get(nameK[0]) || [{name:nameK[0]}])[0].name : null, nums[0] ? nums[0].num + (nums[0].total ? '/' + nums[0].total : '') : null].filter(Boolean).join(' · ');
   scanCands = best.slice(0, 12).map(x => x.c);
   if (!top) {
     o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><b>Kartu jsem nepoznal</b><p class="mute" style="margin:4px 0 0;font-size:14px">${read ? `Přečetl jsem jen „${esc(read)}“. ` : ''}Zkus víc světla a kartu rovně přes celý rámeček – nebo ji najdi podle jména.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-addopen>Najít podle jména</button></div></div>${langHint()}`;
     return;
   }
+  scanTop = {h:withLoc(fromIdx(top.c), scanLang), lang:scanLang};
   const tile = (c, i) => cardTile(withLoc(fromIdx(c), scanLang), {lang:scanLang, act:'sadd', info:true, picked:ownedQty(c.id, scanLang), setLabel:setNm(c.sid), loading:!cardCache[c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
   o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(top.c.name)}</b><span class="mute" style="font-size:13px">${esc(setNm(top.c.sid))} · #${esc(top.c.localId)}${read ? ` · přečteno „${esc(read)}“` : ''}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? 'Našel jsem ji – klepni pro přidání.' : best.length > 1 ? 'Klepni na tu správnou verzi.' : 'Je to ona? Klepni pro přidání.'}</span></div></div>
     <div class="cgrid">${scanCands.map(tile).join('')}</div>
+    <button type="button" class="btn sm ghost" style="margin:12px 0;width:100%" data-cgscan>Změřit centering z téhle fotky</button>
     <p class="note">Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(nameK ? (cardIdx.byK.get(nameK[0]) || [{name:''}])[0].name : '')}">Hledat podle jména</button></p>${!sure || CJK(scanLang) ? langHint() : ''}`;
   scanCands.slice(0, 12).filter(c => !cardCache[c.id]).forEach(c => cardInfo(c.id).then(() => { if (!$('scanOut') || !scanCands.includes(c)) return; clearTimeout(addT); addT = setTimeout(() => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanCands.map(tile).join(''); }, 300); }).catch(() => {}));
 }
@@ -1950,8 +1987,8 @@ async function exportData() {
 }
 
 // ---------------- sheet, toast, confetti, tilt ----------------
-function sheet(html) { const d = $('dlg'); d.innerHTML = html; if (!d.open) d.showModal(); }
-function closeSheet() { const d = $('dlg'); if (d.open) d.close(); }
+function sheet(html) { const d = $('dlg'); stopCam(); d.innerHTML = html; if (!d.open) d.showModal(); }
+function closeSheet() { const d = $('dlg'); stopCam(); if (d.open) d.close(); }
 function toast(t, undo) {
   $('toastT').textContent = t; undoFn = undo || null; $('toastU').hidden = !undo;
   const el = $('toast'); el.hidden = true; void el.offsetWidth; el.hidden = false;
@@ -1991,11 +2028,244 @@ document.addEventListener('error', e => {
   else { im.style.visibility = 'hidden'; if (im.dataset.cid && !im.dataset.fb) { im.dataset.fb = 1; fixImage(im.dataset.cid); } }
 }, true);
 
+// ---------------- CENTERING ----------------
+// measures the printed borders of a straightened card, looks for whitening along edges and corners
+// and turns it into a PSA/BGS estimate
+const CG_S = 12, CG_M = 24, CG_W = 63 * CG_S, CG_H = 88 * CG_S; // px per mm, margin around the card
+let cg = {card:null, front:null, back:null, side:'front', surf:0, sel:null, corners:false, busy:false}, cgSide = 'front', camMode = 'scan';
+
+// PSA: official grading standards (front / back, worse axis). BGS: Beckett scale.
+const PSA_C = [[10, 55, 75], [9, 60, 90], [8, 65, 90], [7, 70, 90], [6, 80, 90], [5, 85, 90], [3, 90, 90]];
+const BGS_C = [[10, 51.5, 55], [9.5, 55, 60], [9, 55, 70], [8.5, 57.5, 75], [8, 60, 80], [7.5, 62.5, 85], [7, 65, 90], [6, 70, 95], [5, 75, 95], [4, 80, 100], [3, 85, 100]];
+const cgTab = (T, v, back, low) => { const r = T.find(x => v <= x[back ? 2 : 1] + 0.05); return r ? r[0] : low; };
+const CG_SURF = [['Čistý', 10, 9.5], ['Drobné škrábance', 9, 9], ['Viditelné škrábance', 7, 7.5], ['Ohyb, prasklina', 4, 4.5]];
+const CG_PART = {t:'horní hrana', r:'pravá hrana', b:'dolní hrana', l:'levá hrana', tl:'levý horní roh', tr:'pravý horní roh', br:'pravý dolní roh', bl:'levý dolní roh'};
+const CG_LINE = {ol:'Levá hrana karty', or:'Pravá hrana karty', ot:'Horní hrana karty', ob:'Dolní hrana karty', il:'Levý okraj tisku', ir:'Pravý okraj tisku', it:'Horní okraj tisku', ib:'Dolní okraj tisku'};
+
+const cvData = cv => { const c = cv.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, cv.width, cv.height); return {w:cv.width, h:cv.height, d:c.data}; };
+const dataCv = im => { const c = document.createElement('canvas'); c.width = im.w; c.height = im.h; c.getContext('2d', {willReadFrequently:true}).putImageData(new ImageData(im.d, im.w, im.h), 0, 0); return c; };
+// scanner: the card on a photo, straightened (null when its edges are not clear)
+function cardFromPhoto(cv) {
+  try { const im = cvData(cv), q = Vision.findQuad(im); if (!q || !q.ok) return null; return {cv:dataCv(Vision.warp(im, q.q, CG_W, CG_H, 0)), q:q.q, full:!!q.full}; } catch { return null; }
+}
+
+// ---- measuring ----
+function cgMeasure(src, quad) {
+  const im = cvData(src), f = quad ? {q:Vision.refine(im, quad), ok:true} : Vision.findQuad(im);
+  let q = f && f.q, ok = !!(f && f.ok);
+  if (!q || !ok) { const h = Math.min(im.h * 0.8, im.w * 0.8 * Vision.AR), w = h / Vision.AR, x = (im.w - w) / 2, y = (im.h - h) / 2; q = q && ok ? q : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
+  return cgWarp(src, im, q, ok);
+}
+function cgWarp(src, im, q, ok) {
+  const c = Vision.warp(im, q, CG_W, CG_H, CG_M), b = Vision.borders(c, CG_M), wear = Vision.wear(c, CG_M), dm = 2.5 * CG_S;
+  const g = k => b[k].v != null && b[k].conf >= 0.25 ? b[k].v : dm;
+  return {src, q, ok, cv:dataCv(c), L:{ol:0, or:0, ot:0, ob:0, il:g('l'), ir:g('r'), it:g('t'), ib:g('b')}, conf:b.conf, hand:false, wear, glare:Vision.glare(c, CG_M),
+    ppm:(Vision.dist(q[0], q[1]) + Vision.dist(q[3], q[2])) / 126, tilt:Math.abs((b.l.slope - b.r.slope) / 2) * 180 / Math.PI};
+}
+function cgRatios(p) {
+  const L = p.L, l = Math.max(0.1, L.il - L.ol), r = Math.max(0.1, L.ir - L.or), t = Math.max(0.1, L.it - L.ot), b = Math.max(0.1, L.ib - L.ob), lr = 100 * l / (l + r), tb = 100 * t / (t + b);
+  // measuring error: ~0.35 source pixel on each side
+  const u = 35 / (Math.max(3, p.ppm) * Math.min(l + r, t + b) / CG_S);
+  return {l:l / CG_S, r:r / CG_S, t:t / CG_S, b:b / CG_S, lr, tb, worst:Math.max(lr, 100 - lr, tb, 100 - tb), u};
+}
+// what the photo shows on corners/edges -> sub-grades; a photo never proves more than 9.5
+function cgWear(p) {
+  const out = {corners:0, edges:0, list:[], noisy:[]};
+  for (const [k, v] of Object.entries(p.wear.parts)) {
+    const corner = k.length === 2;
+    // long weak "damage" is a shadow or the sleeve, not whitening
+    if (v.noisy || (v.bad > v.len * 0.22 && v.worst < 55)) { out.noisy.push(k); continue; }
+    if (!v.bad || (v.worst < 26 && v.bad < 1) || (v.worst < 45 && v.bad < 0.8)) continue;
+    const w = v.bad * (v.worst < 45 ? 0.5 : 1); out[corner ? 'corners' : 'edges'] += w;
+    const s = p.wear.spots.filter(x => x.part === k), dark = s.filter(x => x.kind === 'dark').length > s.length / 2;
+    out.list.push({k, mm:v.bad, strong:v.worst >= 45, dark});
+  }
+  // "damage" all around means the outline does not sit on the card – not judged
+  out.off = !p.ok || out.list.length + out.noisy.length >= 5;
+  if (out.off) { out.corners = out.edges = 0; out.list = []; }
+  const c = out.corners, e = out.edges;
+  out.cs = c <= 0.15 ? 9.5 : c < 0.8 ? 9 : c < 1.8 ? 8.5 : c < 3.5 ? 8 : c < 7 ? 7 : 6;
+  out.es = e <= 0.25 ? 9.5 : e < 2 ? 9 : e < 5 ? 8.5 : e < 10 ? 8 : e < 22 ? 7 : 6;
+  return out;
+}
+function cgGrade() {
+  const F = cg.front, B = cg.back; if (!F) return null;
+  const rf = cgRatios(F), rb = B && cgRatios(B), wf = cgWear(F), wb = B && cgWear(B), sf = CG_SURF[cg.surf];
+  const psaC = Math.min(cgTab(PSA_C, rf.worst, 0, 2), rb ? cgTab(PSA_C, rb.worst, 1, 2) : 10), bgsC = Math.min(cgTab(BGS_C, rf.worst, 0, 2), rb ? cgTab(BGS_C, rb.worst, 1, 2) : 10);
+  const cs = Math.min(wf.cs, wb ? wb.cs : 10), es = Math.min(wf.es, wb ? wb.es : 10), p = s => s >= 9.5 ? 10 : Math.floor(s);
+  const psa = Math.min(psaC, p(cs), p(es), sf[1]);
+  const sub = [bgsC, cs, es, sf[2]], s = sub.slice().sort((a, b) => a - b);
+  // the lowest sub-grade decides; the final grade is at most half a point above it
+  const bgs = s[0] === s[1] ? s[0] : Math.min(s[0] + 0.5, s[1]);
+  const why = [['centering', psaC], ['rohy', p(cs)], ['hrany', p(es)], ['povrch', sf[1]]].filter(x => x[1] === psa && psa < 10).map(x => x[0]);
+  // with the measuring error taken into account: could the centering grade be a different one?
+  const edge = [cgTab(PSA_C, Math.max(50, rf.worst - rf.u), 0, 2), cgTab(PSA_C, rf.worst + rf.u, 0, 2)];
+  return {psa, bgs, sub, psaC, why, off:wf.off || !!(wb && wb.off), rf, rb, wf, wb, edge, low:Math.max(1, psa - 1)};
+}
+
+// ---- view ----
+const cgTabs = on => `<div class="chips seg2"><a class="chip" href="#sbirka" aria-pressed="${on === 'sbirka'}">Karty</a><a class="chip" href="#centering" aria-pressed="${on === 'centering'}">Centering</a></div>`;
+const d1 = v => v.toLocaleString('cs-CZ', {minimumFractionDigits:1, maximumFractionDigits:1});
+const d2 = v => v.toLocaleString('cs-CZ', {minimumFractionDigits:2, maximumFractionDigits:2});
+function renderCentering() {
+  const el = $('v-centering'), P = cg[cg.side], C = cg.card;
+  const slot = (k, n, s) => { const p = cg[k]; return `<button type="button" class="cgslot${cg.side === k && p ? ' on' : ''}" ${p ? `data-cgside="${k}"` : `data-cgshot="${k}"`}>${p ? `<img src="${p.thumb || (p.thumb = p.cv.toDataURL('image/jpeg', 0.6))}" alt="">` : `<i>${ICON.cam}</i>`}<span><b>${n}</b><small>${p ? (() => { const r = cgRatios(p); return `${d1(Math.max(r.lr, 100 - r.lr))} / ${d1(Math.min(r.lr, 100 - r.lr))}`; })() : s}</small></span></button>`; };
+  el.innerHTML = `${cgTabs('centering')}<div class="hhead"><h1>Centering</h1></div>
+    ${C ? `<div class="cgcard">${C.img ? `<img src="${esc(imgSrc(C.img))}" alt="">` : ''}<div><b>${esc(C.name)}</b><small>${esc([C.set, C.no ? '#' + C.no : ''].filter(Boolean).join(' · '))}${C.eur ? ` · raw ${kc(C.eur * rate())}` : ''}</small></div><button type="button" class="ib" data-cgclear aria-label="Zrušit kartu">✕</button></div>` : ''}
+    ${!cg.front && !cg.back ? '<p class="mute cgintro">Vyfoť kartu a spočítám šířku okrajů na všech stranách, podívám se na hrany a rohy a odhadnu známku PSA a BGS. Polož ji na jednobarevný podklad, který má jinou barvu než okraj karty, bez blesku a nejlíp bez obalu.</p>' : ''}
+    <div class="cgslots">${slot('front', 'Přední strana', 'Vyfotit')}${slot('back', 'Zadní strana', 'Vyfotit – kvůli hranám')}</div>
+    ${P ? `<div class="cggrid"><div id="cgEdW">${cgEditor(P)}</div><div id="cgRes">${cgResult()}</div></div>` : cg.back || cg.front ? `<div id="cgRes">${cgResult()}</div>` : ''}`;
+  if (P) cgBind();
+}
+const CG_POS = {ol:[0, .3], or:[1, .3], ot:[.3, 0], ob:[.3, 1], il:[0, .62], ir:[1, .62], it:[.62, 0], ib:[.62, 1]};
+// position of a line in % of the picture
+function cgPct(k, v) { const x = k[1] === 'l' || k[1] === 'r', T = (x ? CG_W : CG_H) + 2 * CG_M, o = CG_M + (k[1] === 'l' || k[1] === 't' ? v : (x ? CG_W : CG_H) - v); return 100 * o / T; }
+function cgEditor(P) {
+  if (cg.corners) return `<div class="cged free" id="cgEd"><canvas id="cgC"></canvas>${[0, 1, 2, 3].map(i => `<span class="cgq" data-q="${i}"></span>`).join('')}<canvas class="cgloupe" id="cgLo" width="240" height="240" hidden></canvas></div>
+    <p class="note">Přetáhni čtyři body přesně na rohy karty (tam, kde by se hrany potkaly, kdyby roh nebyl kulatý).</p>
+    <div class="cgbtns"><button type="button" class="btn sm ghost" data-cgcancel>Zrušit</button><button type="button" class="btn sm fire" data-cgapply>Hotovo</button></div>`;
+  const w = cgWear(P), bad = new Set(w.list.map(x => x.k));
+  return `<div class="cged" id="cgEd"><canvas id="cgC"></canvas>
+      ${Object.keys(CG_POS).map(k => `<span class="cgl ${k[0] === 'o' ? 'out' : 'inn'} ${'lr'.includes(k[1]) ? 'v' : 'h'}" data-l="${k}"></span><span class="cgh ${k[0] === 'o' ? 'out' : 'inn'} ${'lr'.includes(k[1]) ? 'v' : 'h'}${cg.sel === k ? ' on' : ''}" data-h="${k}" aria-label="${CG_LINE[k]}"></span>`).join('')}
+      ${P.wear.spots.filter(s => bad.has(s.part)).map(s => `<i class="cgs" style="left:${100 * s.x / (CG_W + 2 * CG_M)}%;top:${100 * s.y / (CG_H + 2 * CG_M)}%"></i>`).join('')}
+      <canvas class="cgloupe" id="cgLo" width="240" height="240" hidden></canvas></div>
+    <div class="cgnudge" id="cgNu">${cgNudge()}</div>
+    <div class="cgbtns"><button type="button" class="btn sm ghost" data-cgshot="${cg.side}">Vyfotit znovu</button><button type="button" class="btn sm ghost" data-cgcorners>Upravit rohy</button></div>`;
+}
+const cgNudge = () => cg.sel ? `<button type="button" data-cgn="-1" aria-label="Ven">−</button><span>${CG_LINE[cg.sel]}</span><button type="button" data-cgn="1" aria-label="Dovnitř">+</button>` : '<span class="mute">Modré čáry = hrana karty, žluté = konec okraje. Když některá nesedí, chyť ji a posuň.</span>';
+function cgResult() {
+  const P = cg[cg.side], g = cgGrade(); let h = '';
+  if (P) {
+    const r = cgRatios(P), back = cg.side === 'back', row = (n1, v1, n2, v2, m1, m2) => { const w = Math.max(v1, v2), gr = cgTab(PSA_C, w, back, 2); return `<div class="cgax"><div><span>${n1}<b>${d1(v1)} %</b><small>${d2(m1)} mm</small></span><span>${n2}<b>${d1(v2)} %</b><small>${d2(m2)} mm</small></span></div><div class="cgbar"><i style="left:${v1}%"></i></div><p>${w < 51 ? 'Skoro dokonalé' : `Posunuté ${v1 > v2 ? (n1 === 'Vlevo' ? 'doprava' : 'dolů') : (n1 === 'Vlevo' ? 'doleva' : 'nahoru')}`} · stačí na PSA ${gr}</p></div>`; };
+    h += row('Vlevo', r.lr, 'Vpravo', 100 - r.lr, r.l, r.r) + row('Nahoře', r.tb, 'Dole', 100 - r.tb, r.t, r.b);
+    const warn = [];
+    if (!P.ok) warn.push('Hrany karty jsem na fotce nenašel. Klepni na „Upravit rohy“ a nastav je ručně.');
+    else if (!P.hand && P.conf < 0.4) warn.push('U téhle karty není konec okraje všude zřetelný. Zkontroluj žluté čáry.');
+    if (P.ok && cgWear(P).off) warn.push('Obrys asi nesedí přesně na kartě, takže hrany a rohy nehodnotím. Zkontroluj modré čáry nebo klepni na „Upravit rohy“.');
+    if (P.ppm < 9) warn.push(`Karta je na fotce malá, takže měření může být vedle až o ${d1(r.u)} %. Vyfoť ji zblízka.`);
+    if (P.glare > 0.006) warn.push('Na kartě je odlesk světla. Pod ním vady nevidím, zkus to bez blesku.');
+    if (P.tilt > 0.35) warn.push(`Tisk je vůči kartě pootočený asi o ${d1(P.tilt)}°.`);
+    if (warn.length) h += `<ul class="cgwarn">${warn.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  }
+  if (!g) return h + '<p class="note">Pro odhad známky vyfoť i přední stranu.</p>';
+  const list = [...g.wf.list.map(x => ['Vpředu', x]), ...(g.wb ? g.wb.list.map(x => ['Vzadu', x]) : [])];
+  h += `<h3 class="cgh3">Stav karty</h3>${list.length ? `<ul class="cgfind">${list.map(([s, x]) => `<li class="${x.strong ? 'bad' : ''}"><b>${s}: ${CG_PART[x.k]}</b><span>${x.dark ? 'tmavší místo, možná otlak' : x.strong ? 'bělení' : 'možné lehké bělení'}, asi ${d1(x.mm)} mm</span></li>`).join('')}</ul>` : g.off ? '<p class="cglab">Hrany a rohy jsem z téhle fotky nedokázal posoudit. Známka níž s nimi počítá jako s bezvadnými.</p>' : `<p class="cgok">Na hranách a rozích ${cg.back ? '' : 'přední strany '}nevidím žádné bělení ani poškození.</p>`}
+    <p class="cglab">Povrch z jedné fotky spolehlivě nepoznám. Nakloň kartu pod lampou a vyber, co vidíš:</p>
+    <div class="chips cgsurf">${CG_SURF.map((s, i) => `<button type="button" class="chip" data-cgsurf="${i}" aria-pressed="${cg.surf === i}">${s[0]}</button>`).join('')}</div>
+    <h3 class="cgh3">Odhad známky</h3>
+    <div class="gtable"><div class="gt psa"><span>PSA</span><b>${g.psa}</b><small>${g.psa > 1 ? `reálně ${g.low}–${g.psa}` : ''}</small></div><div class="gt bgs"><span>BGS</span><b>${dec(g.bgs)}</b><small>${['Cent.', 'Rohy', 'Hrany', 'Povrch'].map((n, i) => `${n} ${dec(g.sub[i])}`).join(' · ')}</small></div></div>
+    ${g.why.length ? `<p class="cglab">Známku sráží ${g.why.join(' a ')}.</p>` : ''}
+    ${g.edge[0] !== g.edge[1] ? `<p class="cglab">Centering je na hraně mezi PSA ${g.edge[1]} a ${g.edge[0]}. PSA u hezké karty dovoluje vpředu toleranci 5 %.</p>` : ''}
+    ${cg.back ? '' : '<p class="cglab">Bez zadní strany je odhad optimistický, bělení hran bývá hlavně vzadu.</p>'}
+    ${cgWorth(g)}
+    ${cg.card && cg.card.uid ? `<button type="button" class="btn fire cgsave" data-cgsave>Uložit ke kartě</button>` : ''}
+    <p class="note">Je to odhad z fotky, ne posudek. Škrábance, vady lesku a tisku může grader vidět i tam, kde je fotka neukáže. Limity centeringu: PSA podle oficiálních pravidel (10 = 55/45 vpředu, 75/25 vzadu), BGS jen orientačně, zdroje se v nich mírně liší.</p>`;
+  return h;
+}
+function cgWorth(g) {
+  const C = cg.card, cost = Number(settings.gradeCost) || 0, R = rate();
+  if (!C || !C.eur) return `<div class="verdict-g ${g.psa >= 10 ? 'y' : 'n'}">${g.psa >= 10 ? 'Kandidát na PSA 10.' : g.psa >= 9 ? 'Na PSA 9 se grading vyplatí jen u dražších karet.' : 'S touhle známkou se grading většinou nevyplatí.'} Jestli se vyplatí i v penězích, spočítám u karty ze sbírky nebo ze skeneru: otevři ji a klepni na Centering.</div>`;
+  const v = graded(C.eur, C.setId), val = n => n >= 10 ? v.psa10 : n >= 9 ? v.psa9 : n >= 8 ? C.eur : n >= 7 ? C.eur * 0.8 : C.eur * 0.6;
+  // half the time it ends one grade lower than the photo suggests
+  const ev = (val(g.psa) + val(g.psa - 1)) / 2 - C.eur - cost, best = val(g.psa) - C.eur - cost;
+  return `<div class="verdict-g ${ev > 0 ? 'y' : 'n'}"><b>${ev > 0 ? 'Grading se nejspíš vyplatí.' : best > 0 ? 'Na hraně, vyplatí se jen když známka vyjde.' : 'Grading se nevyplatí.'}</b><br>S PSA ${g.psa} má karta cenu asi ${kc(val(g.psa) * R)}, raw ${kc(C.eur * R)}. Po odečtení ${kc(cost * R)} za grading je to ${kcs(best * R)}, při PSA ${g.psa - 1} ${kcs((val(g.psa - 1) - C.eur - cost) * R)}.</div>`;
+}
+
+// ---- editor: draggable lines with a magnifier ----
+function cgDraw() {
+  const P = cg[cg.side], c = $('cgC'); if (!P || !c) return;
+  if (cg.corners) {
+    const k = Math.min(1, 1100 / Math.max(P.src.width, P.src.height)); c.width = Math.round(P.src.width * k); c.height = Math.round(P.src.height * k); c.getContext('2d').drawImage(P.src, 0, 0, c.width, c.height);
+    document.querySelectorAll('.cgq').forEach(e => { const p = cg.q[+e.dataset.q]; e.style.left = 100 * p[0] / P.src.width + '%'; e.style.top = 100 * p[1] / P.src.height + '%'; });
+    return;
+  }
+  if (c.width !== P.cv.width) { c.width = P.cv.width; c.height = P.cv.height; } c.getContext('2d').drawImage(P.cv, 0, 0);
+  cgLines();
+}
+function cgLines() {
+  const P = cg[cg.side];
+  document.querySelectorAll('#cgEd [data-l],#cgEd [data-h]').forEach(e => { const k = e.dataset.l || e.dataset.h, p = cgPct(k, P.L[k]), x = 'lr'.includes(k[1]); e.style[x ? 'left' : 'top'] = p + '%'; if (e.dataset.h) e.style[x ? 'top' : 'left'] = 100 * CG_POS[k][x ? 1 : 0] + '%'; });
+}
+function cgLoupe(cv, x, y, k) { // x, y in picture pixels
+  const l = $('cgLo'), ed = $('cgEd'); if (!l) return; l.hidden = false;
+  const g = l.getContext('2d'), z = 240 / (cg.corners ? cv.width * 0.09 : 5 * CG_S), s = 240 / z; g.fillStyle = '#000'; g.fillRect(0, 0, 240, 240); g.imageSmoothingEnabled = z < 5; g.drawImage(cv, x - s / 2, y - s / 2, s, s, 0, 0, 240, 240);
+  g.strokeStyle = k && k[0] === 'i' ? '#ffd400' : '#33e0ff'; g.lineWidth = 2; g.beginPath();
+  if (!k || 'lr'.includes(k[1])) { g.moveTo(120, 0); g.lineTo(120, 240); } if (!k || 'tb'.includes(k[1])) { g.moveTo(0, 120); g.lineTo(240, 120); } g.stroke();
+  l.style.left = x > cv.width / 2 ? '10px' : 'auto'; l.style.right = x > cv.width / 2 ? 'auto' : '10px'; l.style.top = y > cv.height / 2 ? '10px' : 'auto'; l.style.bottom = y > cv.height / 2 ? 'auto' : '10px'; ed.classList.add('drag');
+}
+function cgSet(k, v) { const P = cg[cg.side], x = 'lr'.includes(k[1]); P.L[k] = Math.max(-CG_M + 2, Math.min((x ? CG_W : CG_H) * 0.3, v)); P.hand = true; cgLines(); }
+function cgBind() {
+  cgDraw();
+  const ed = $('cgEd'); let drag = null;
+  ed.addEventListener('pointerdown', e => {
+    const h = e.target.closest('.cgh,.cgq'); if (!h) return; e.preventDefault(); h.setPointerCapture(e.pointerId);
+    const r = ed.getBoundingClientRect(), P = cg[cg.side];
+    if (h.dataset.q) { const i = +h.dataset.q; drag = {h, i, x:e.clientX, y:e.clientY, p:cg.q[i].slice(), kx:P.src.width / r.width, ky:P.src.height / r.height}; cgLoupe(P.src, ...cg.q[i]); }
+    else { const k = h.dataset.h; cg.sel = k; document.querySelectorAll('.cgh').forEach(o => o.classList.toggle('on', o === h)); $('cgNu').innerHTML = cgNudge(); drag = {h, k, x:e.clientX, y:e.clientY, v:P.L[k], kx:P.cv.width / r.width}; cgLoupeLine(k); }
+  });
+  ed.addEventListener('pointermove', e => {
+    if (!drag) return; const P = cg[cg.side];
+    if (drag.k) { const x = 'lr'.includes(drag.k[1]), d = (x ? e.clientX - drag.x : e.clientY - drag.y) * drag.kx * ('lt'.includes(drag.k[1]) ? 1 : -1); cgSet(drag.k, drag.v + d * 0.5); cgLoupeLine(drag.k); }
+    else { cg.q[drag.i] = [Math.max(0, Math.min(P.src.width, drag.p[0] + (e.clientX - drag.x) * drag.kx)), Math.max(0, Math.min(P.src.height, drag.p[1] + (e.clientY - drag.y) * drag.ky))]; drag.h.style.left = 100 * cg.q[drag.i][0] / P.src.width + '%'; drag.h.style.top = 100 * cg.q[drag.i][1] / P.src.height + '%'; cgLoupe(P.src, ...cg.q[drag.i]); }
+  });
+  const end = () => { if (!drag) return; const k = drag.k; drag = null; $('cgLo').hidden = true; ed.classList.remove('drag'); if (k) $('cgRes').innerHTML = cgResult(); };
+  ed.addEventListener('pointerup', end); ed.addEventListener('pointercancel', end);
+}
+function cgLoupeLine(k) { const P = cg[cg.side], p = CG_POS[k], x = 'lr'.includes(k[1]), at = cgPct(k, P.L[k]) / 100; cgLoupe(P.cv, (x ? at : p[0]) * P.cv.width, (x ? p[1] : at) * P.cv.height, k); }
+
+// ---- camera / photo ----
+function openCentering(card, shot) {
+  cg = {card:card || null, front:null, back:null, side:'front', surf:0, sel:null, corners:false};
+  closeSheet();
+  if (shot) try { cg.front = cgMeasure(shot); } catch {}
+  if (location.hash === '#centering') { if (view === 'centering') renderCentering(); } else location.hash = 'centering';
+}
+function openCgCam(side) {
+  cgSide = side; camMode = 'grade';
+  const n = side === 'back' ? 'zadní stranu' : 'přední stranu';
+  sheet(`<div class="shd"><span class="grab"></span><h3>Vyfoť ${n}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd"><div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>${torchBtn()}
+       <label class="camfb" for="cgF"><b>${ICON.cam}</b><span>Vyfotit kartu</span><small>Celá karta i s kouskem podkladu</small></label></div>
+     <div class="scanbar"><span></span><button type="button" class="shutter" id="shot" aria-label="Vyfotit" disabled></button><label class="btn sm ghost" for="cgF">Fotka</label><input type="file" id="cgF" accept="image/*" hidden></div>
+     <div id="scanMsg" class="amsg" hidden></div><div id="scanOut"></div>
+     <ul class="cgtips"><li>Jednobarevný podklad jiné barvy, než je okraj karty.</li><li>Foť kolmo shora a nech kolem karty trochu místa.</li><li>Nejpřesnější je ostrá fotka z foťáku nahraná přes „Fotka“.</li></ul></div>`);
+  startCam(3840, 2160);
+}
+async function cgTake(cv) {
+  const o = $('scanOut'); if (o) o.innerHTML = '<div class="load"><span class="spin"></span>Měřím okraje a hledám vady…</div>';
+  await new Promise(r => setTimeout(r, 40));
+  try { cg[cgSide] = cgMeasure(cv); cg.side = cgSide; cg.sel = null; cg.corners = false; closeSheet(); renderCentering(); }
+  catch { if (o) o.innerHTML = '<div class="err">Fotku se nepodařilo změřit. Zkus to znovu.</div>'; }
+}
+function cgCardOf(h, lang, uid) {
+  const J = isJaLoc(h.loc), e = hitEurAdj(Object.assign({}, h, {eur:h.eur != null ? h.eur : (cardCache[h.id] || {}).e}), lang);
+  return {name:(h.loc && h.loc.n) || h.name, set:(h.loc && h.loc.sn) || h.setName, no:(h.loc && h.loc.l) || h.localId, img:imgOf(h), eur:e || 0, setId:J ? setIdOf(h.id) : h.setId || setIdOf(h.id), uid:uid || null};
+}
+function cgClick(d) {
+  if (d.cgshot) openCgCam(d.cgshot);
+  else if (d.cgside) { cg.side = d.cgside; cg.sel = null; cg.corners = false; renderCentering(); }
+  else if (d.cgclear != null) { cg.card = null; renderCentering(); }
+  else if (d.cgsurf) { cg.surf = +d.cgsurf; $('cgRes').innerHTML = cgResult(); }
+  else if (d.cgn) { cgSet(cg.sel, cg[cg.side].L[cg.sel] + Number(d.cgn) * 0.5); $('cgRes').innerHTML = cgResult(); cgLoupeLine(cg.sel); clearTimeout(cgClick.t); cgClick.t = setTimeout(() => { const l = $('cgLo'); if (l) l.hidden = true; }, 1200); }
+  else if (d.cgcorners != null) { cg.corners = true; cg.q = cg[cg.side].q.map(p => p.slice()); renderCentering(); }
+  else if (d.cgcancel != null) { cg.corners = false; renderCentering(); }
+  else if (d.cgapply != null) { const P = cg[cg.side]; cg.corners = false; 
+    // a finger is less exact than the edge itself: snap to it when it is right there
+    const im = cvData(P.src); let q = cg.q; try { const r = Vision.refine(im, q), lim = Vision.dist(q[0], q[1]) * 0.015; if (r && r.every((p, i) => Vision.dist(p, q[i]) < lim)) q = r; } catch {}
+    cg[cg.side] = cgWarp(P.src, im, q, true); renderCentering(); }
+  else if (d.cgsave != null) { const x = owned.find(o => o.uid === cg.card.uid), g = cgGrade(); if (x && g) { x.cg = {lr:+g.rf.lr.toFixed(1), tb:+g.rf.tb.toFixed(1), psa:g.psa, bgs:g.bgs, back:!!cg.back, d:todayStr()}; persistOwned(); toast(`Uloženo ke kartě ${cg.card.name}`); } }
+  else return false;
+  return true;
+}
+
 // ---------------- events ----------------
 const findHit = key => { const [oid, hid] = String(key).split('|'); const o = openings.find(x => x.id === oid); return o && {o, h:(o.hits || []).find(h => h.id === hid)}; };
 document.addEventListener('click', ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
+  if (cgClick(d)) return;
+  if (d.cgown) { const [k, i] = d.cgown.split(':'); const x = k === 'own' ? owned.find(o => o.uid === i) : cgLast; if (x) openCentering(k === 'own' ? cgCardOf(x, x.lang, x.uid) : cgCardOf(x.h, x.lang)); return; }
+  if (d.cgscan != null) { const top = scanTop; openCentering(top && cgCardOf(top.h, top.lang), scanShot); return; }
   if (d.lang) { draft.lang = d.lang; const p = prodDefaults(draft.product, draft.lang, draft.setId); draft.packs = p.p; if (!draft.priceTouched) draft.price = p.cz; saveDraft(); goStep(1); }
   else if (d.set) { const s = sets.find(x => x.id === d.set); if (!s) return; if (draft.setId !== s.id) { rarFilter = 'all'; hitQuery = ''; } Object.assign(draft, {setId:s.id, setName:s.name, setLogo:s.logo || ''}); hitScope = 'set'; { const p = prodDefaults(draft.product, draft.lang, s.id); if (!draft.priceTouched) draft.price = p.cz; } saveDraft(); ensureSetCards(s.id); goStep(2); }
   else if (d.lcard) { const c = liveCard(d.lcard); if (c) openCard(liveHit(c), 'en'); }
@@ -2047,7 +2317,7 @@ document.addEventListener('click', ev => {
   else if (d.odec) { const x = owned.find(o => o.uid === d.odec); if (x && x.qty > 1) { x.qty--; persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.orm) { const i = owned.findIndex(o => o.uid === d.orm); if (i < 0) return; const [x] = owned.splice(i, 1); persistOwned(); closeSheet(); renderCollection(); toast(`Odebráno ze sbírky: ${x.name}`, () => { owned.splice(i, 0, x); persistOwned(); renderCollection(); }); }
   else if (t.closest && t.closest('#torchB')) toggleTorch();
-  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) scanCanvas(grabFrame(), true); }
+  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) { if (camMode === 'grade') cgTake(grabFrame()); else scanCanvas(grabFrame(), true); } }
   else if (d.dot != null) slideTo($('slides'), +d.dot);
   else if (t.id === 'setBtn') openSettings();
   else if (t.id === 'accBtn' || d.acc !== undefined) openAccount();
@@ -2089,6 +2359,7 @@ document.addEventListener('change', async ev => {
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
   else if (t.id === 'addLang' || t.id === 'scanLang') { if (t.id === 'addLang') ownLang = t.value; else scanLang = t.value; settings.ownLang = t.value; save(LS.set, settings); renderAddRes(); }
   else if (t.dataset.olang) { const x = owned.find(o => o.uid === t.dataset.olang); if (x) { x.lang = t.value; delete x.loc; locBackfill(); persistOwned(); openCard(x, x.lang, {own:x.uid}); } }
+  else if (t.id === 'cgF') { const f = t.files[0]; t.value = ''; if (f) try { stopCam(); cgTake(await fileCanvas(f, 3200)); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
   else if (t.id === 'scanF') { const f = t.files[0]; t.value = ''; if (!f) return; try { const cv = await fileCanvas(f); scanCanvas(cv, false); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
   else if (t.id === 'importF') {
     const f = t.files[0]; if (!f) return;
@@ -2108,12 +2379,13 @@ document.addEventListener('change', async ev => {
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (view === 'domu') renderHome(); });
 
 // ---------------- routing ----------------
-const VIEWS = ['domu', 'novy', 'historie', 'sbirka', 'statistiky'];
+const VIEWS = ['domu', 'novy', 'historie', 'sbirka', 'centering', 'statistiky'];
 function render() {
   if (view === 'domu') renderHome();
   else if (view === 'novy') renderWizard();
   else if (view === 'historie') renderHistory();
   else if (view === 'sbirka') renderCollection();
+  else if (view === 'centering') renderCentering();
   else if (view === 'statistiky') renderStats();
 }
 function route() {
@@ -2122,7 +2394,7 @@ function route() {
   const changed = nv !== view; view = nv;
   document.body.dataset.view = view;
   VIEWS.forEach(v => { const el = $('v-' + v); el.hidden = v !== view; });
-  document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === view || (view === 'centering' && a.dataset.nav === 'sbirka' && a.closest('.bnav')) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (view !== 'domu') clearInterval(slideTimer);
   if (view === 'novy' && draft.setId) ensureSetCards(draft.setId);
   render();

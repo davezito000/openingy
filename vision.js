@@ -1,0 +1,222 @@
+// Card geometry on a photo – pure functions on {w, h, d:RGBA}, no DOM (also runs in node for tests).
+// findQuad: the 4 edges of the card (not of the sleeve, not of the artwork) · warp: perspective straightening
+// borders: width of the printed border on each side (centering) · wear: whitening/damage along edges and corners
+(function (root) {
+'use strict';
+const AR = 88 / 63;
+const med = a => { if (!a.length) return 0; const b = Float64Array.from(a).sort(), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+
+function shrink(im, max) {
+  const k = Math.min(1, max / Math.max(im.w, im.h)), w = Math.round(im.w * k), h = Math.round(im.h * k), o = new Float32Array(w * h * 3), kx = im.w / w, ky = im.h / h;
+  for (let y = 0; y < h; y++) { const y0 = y * ky | 0, y1 = Math.max(y0 + 1, Math.min(im.h, (y + 1) * ky | 0));
+    for (let x = 0; x < w; x++) { const x0 = x * kx | 0, x1 = Math.max(x0 + 1, Math.min(im.w, (x + 1) * kx | 0)); let r = 0, g = 0, b = 0, n = 0;
+      for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) { const q = (j * im.w + i) * 4; r += im.d[q]; g += im.d[q + 1]; b += im.d[q + 2]; n++; }
+      const p = (y * w + x) * 3; o[p] = r / n; o[p + 1] = g / n; o[p + 2] = b / n; } }
+  return {w, h, d:o, k:w / im.w};
+}
+// bilinear sample of an RGBA image
+function px(im, x, y, out) {
+  x = clamp(x, 0, im.w - 1.001); y = clamp(y, 0, im.h - 1.001);
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, q = (y0 * im.w + x0) * 4, r = q + im.w * 4, d = im.d, a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, e = fx * fy;
+  out[0] = d[q] * a + d[q + 4] * b + d[r] * c + d[r + 4] * e; out[1] = d[q + 1] * a + d[q + 5] * b + d[r + 1] * c + d[r + 5] * e; out[2] = d[q + 2] * a + d[q + 6] * b + d[r + 2] * c + d[r + 6] * e;
+  return out;
+}
+// lines: vertical-ish x = a + t·(y−h/2), horizontal-ish y = a + t·(x−w/2)
+function lines(g, w, h, vert, N) {
+  const L = vert ? w : h, M = vert ? h : w, T = 31, tmax = 0.3, acc = [new Float32Array(T * L), new Float32Array(T * L)];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const v = g[y * w + x], m = Math.abs(v); if (m < 5) continue;
+    const c = Math.min(m, 40), A = acc[v > 0 ? 0 : 1], p = vert ? x : y, s = (vert ? y : x) - M / 2;
+    for (let i = 0; i < T; i++) { const a = Math.round(p - ((i / (T - 1)) * 2 - 1) * tmax * s); if (a >= 0 && a < L) A[i * L + a] += c; }
+  }
+  const pk = [];
+  acc.forEach(A => { for (let i = 0; i < T; i++) for (let a = 1; a < L - 1; a++) { const v = A[i * L + a]; if (v > M * 2.2 && v >= A[i * L + a - 1] && v >= A[i * L + a + 1]) pk.push({a, t:((i / (T - 1)) * 2 - 1) * tmax, v}); } });
+  pk.sort((p, q) => q.v - p.v);
+  const out = [];
+  for (const p of pk) { if (out.length >= N) break; if (!out.some(o => Math.abs(o.a - p.a) < 4 && Math.abs(o.t - p.t) < 0.05)) out.push(p); }
+  return out;
+}
+const cross = (v, z, w, h) => { const y = (z.a + z.t * (v.a - v.t * h / 2 - w / 2)) / (1 - z.t * v.t); return [v.a + v.t * (y - h / 2), y]; };
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+function findQuad(im) {
+  const s = shrink(im, 420), {w, h, d} = s, gx = new Float32Array(w * h), gy = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    let bx = 0, by = 0;
+    for (let c = 0; c < 3; c++) { const q = (y * w + x) * 3 + c, u = w * 3;
+      const ax = (d[q + 3] - d[q - 3]) * 2 + d[q + 3 - u] - d[q - 3 - u] + d[q + 3 + u] - d[q - 3 + u], ay = (d[q + u] - d[q - u]) * 2 + d[q + u - 3] - d[q - u - 3] + d[q + u + 3] - d[q - u + 3];
+      if (Math.abs(ax) > Math.abs(bx)) bx = ax; if (Math.abs(ay) > Math.abs(by)) by = ay; }
+    if (Math.abs(bx) > Math.abs(by) * 1.2) gx[y * w + x] = bx / 4; else if (Math.abs(by) > Math.abs(bx) * 1.2) gy[y * w + x] = by / 4;
+  }
+  const V = lines(gx, w, h, true, 26), H = lines(gy, w, h, false, 26);
+  const at = (x, y, o) => { x = clamp(Math.round(x), 0, w - 1); y = clamp(Math.round(y), 0, h - 1); const q = (y * w + x) * 3; o[0] = d[q]; o[1] = d[q + 1]; o[2] = d[q + 2]; return o; };
+  const A = [0, 0, 0], B = [0, 0, 0], memo = new Map();
+  // one side between two corners: how much of it is a real step (colour inside ≠ outside), and how uniform the inside is
+  const side = (p, q, nx, ny, band) => {
+    const N = 26; let hit = 0; const ins = [[], [], []], outs = [[], [], []], st = [];
+    for (let i = 0; i < N; i++) { const f = 0.07 + 0.86 * i / (N - 1), x = p[0] + (q[0] - p[0]) * f, y = p[1] + (q[1] - p[1]) * f;
+      at(x + nx * band, y + ny * band, A); at(x - nx * band, y - ny * band, B);
+      const e = Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]); st.push(e); if (e > 22) hit++;
+      for (let c = 0; c < 3; c++) { ins[c].push(A[c]); outs[c].push(B[c]); } }
+    const m = ins.map(med), dev = med(ins[0].map((_, i) => Math.hypot(ins[0][i] - m[0], ins[1][i] - m[1], ins[2][i] - m[2])));
+    return {hit:hit / N, step:med(st), m, dev};
+  };
+  let best = null;
+  for (const l of V) for (const r of V) {
+    const ww = r.a - l.a; if (ww < w * 0.22 || Math.abs(l.t - r.t) > 0.14) continue;
+    for (const t of H) for (const b of H) {
+      const hh = b.a - t.a; if (hh < h * 0.25 || Math.abs(t.t - b.t) > 0.14) continue;
+      const ar = hh / ww; if (ar < 1.2 || ar > 1.62) continue;
+      const q = [cross(l, t, w, h), cross(r, t, w, h), cross(r, b, w, h), cross(l, b, w, h)];
+      if (q.some(p => p[0] < -3 || p[1] < -3 || p[0] > w + 2 || p[1] > h + 2)) continue;
+      const a2 = (dist(q[0], q[3]) + dist(q[1], q[2])) / (dist(q[0], q[1]) + dist(q[3], q[2])); if (a2 < 1.26 || a2 > 1.54) continue;
+      const tilt = Math.abs((l.t + r.t) / 2 + (t.t + b.t) / 2); if (tilt > 0.1) continue; // sides must be roughly perpendicular
+      const band = Math.max(2, ww * 0.012), S = [];
+      for (const [k, p0, p1, nx, ny] of [['l' + V.indexOf(l), q[0], q[3], 1, 0], ['r' + V.indexOf(r), q[1], q[2], -1, 0], ['t' + H.indexOf(t), q[0], q[1], 0, 1], ['b' + H.indexOf(b), q[3], q[2], 0, -1]]) {
+        const key = k + ':' + Math.round(p0[0] / 4) + ',' + Math.round(p0[1] / 4) + ',' + Math.round(p1[0] / 4) + ',' + Math.round(p1[1] / 4);
+        let v = memo.get(key); if (!v) memo.set(key, v = side(p0, p1, nx, ny, band)); S.push(v);
+      }
+      const hits = S.map(x => x.hit), mn = Math.min(...hits); if (mn < 0.35) continue;
+      const mean = hits.reduce((x, y) => x + y) / 4, dev = (S[0].dev + S[1].dev + S[2].dev + S[3].dev) / 4, step = med(S.map(x => Math.min(90, x.step)));
+      // the printed border has the same colour on all four sides; the artwork does not
+      const nm = S.map(x => { const l = Math.max(20, (x.m[0] + x.m[1] + x.m[2]) / 3); return x.m.map(v => v / l * 110); }), lum = S.map(x => (x.m[0] + x.m[1] + x.m[2]) / 3);
+      let spread = 0; for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) spread = Math.max(spread, Math.hypot(nm[i][0] - nm[j][0], nm[i][1] - nm[j][1], nm[i][2] - nm[j][2]) + Math.abs(lum[i] - lum[j]) * 0.4);
+      const score = mean * 3 + mn * 2 + step / 60 - Math.min(1.6, dev / 22) - Math.min(1.4, spread / 80) - Math.abs(a2 - AR) * 6 + Math.sqrt(ww * hh / (w * h)) * 1.4;
+      const c = {q, score, mn, mean, dev, step, spread}; if (!best || score > best.score) best = c;
+    }
+  }
+  // the photo may be nothing but the card (a scan, a cropped picture): uniform frame right at the image edge
+  if (Math.abs(h / w - AR) < 0.07 && (!best || best.mn < 0.75 || best.dev > 38)) {
+    const b = Math.max(2, w * 0.018), f = [[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]];
+    const S = [side(f[0], f[3], 1, 0, b), side(f[1], f[2], -1, 0, b), side(f[0], f[1], 0, 1, b), side(f[3], f[2], 0, -1, b)], dev = (S[0].dev + S[1].dev + S[2].dev + S[3].dev) / 4;
+    if (!best || dev < best.dev * 0.6) return {q:[[-0.5, -0.5], [im.w - 0.5, -0.5], [im.w - 0.5, im.h - 0.5], [-0.5, im.h - 0.5]], score:0, ok:dev < 30, full:true, info:{dev}};
+  }
+  if (!best) return null;
+  const q = refine(im, best.q.map(p => [(p[0] + 0.5) / s.k - 0.5, (p[1] + 0.5) / s.k - 0.5]));
+  return {q, score:best.score, ok:best.mn >= 0.5 && best.mean >= 0.68 && best.score >= 3.6 && best.dev < 48, info:best};
+}
+// sub-pixel position of every edge at full resolution: step position on ~90 scanlines, robust line fit
+function refine(im, q) {
+  const A = [0, 0, 0]; let cur = q;
+  for (const win of [0.014, 0.006]) {
+    const W = (dist(cur[0], cur[1]) + dist(cur[3], cur[2])) / 2, R = Math.max(3, W * win), ls = [];
+    for (const [i, j] of [[0, 1], [1, 2], [2, 3], [3, 0]]) {
+      const p = cur[i], r = cur[j], L = dist(p, r), ux = (r[0] - p[0]) / L, uy = (r[1] - p[1]) / L, nx = -uy, ny = ux, pts = []; // n points inside
+      const stp = Math.max(0.5, R / 40), n = Math.round(2 * R / stp), g = Math.max(1, Math.round(Math.max(1.2, W * 0.0022) / stp));
+      for (let k = 0; k < 90; k++) {
+        const f = 0.08 + 0.84 * k / 89, x = p[0] + ux * L * f, y = p[1] + uy * L * f, pr = new Float32Array((n + 1) * 3);
+        for (let m = 0; m <= n; m++) { const o = -R + m * stp; px(im, x + nx * o, y + ny * o, A); pr[m * 3] = A[0]; pr[m * 3 + 1] = A[1]; pr[m * 3 + 2] = A[2]; }
+        const sc = new Float32Array(n + 1); let bm = -1;
+        for (let m = g; m <= n - g; m++) { const u = (m + g) * 3, v = (m - g) * 3; sc[m] = Math.hypot(pr[u] - pr[v], pr[u + 1] - pr[v + 1], pr[u + 2] - pr[v + 2]); if (bm < 0 || sc[m] > sc[bm]) bm = m; }
+        if (bm < 0 || sc[bm] < 14) continue;
+        let a = 0, b = 0; for (let m = Math.max(0, bm - g); m <= Math.min(n, bm + g); m++) { const e = Math.max(0, sc[m] - sc[bm] * 0.5); a += e * m; b += e; }
+        pts.push([f * L, -R + (b ? a / b : bm) * stp, sc[bm]]);
+      }
+      const fit = robust(pts, Math.max(0.8, R * 0.12)) || {a:0, b:0};
+      ls.push([[p[0] + nx * fit.a, p[1] + ny * fit.a], [r[0] + nx * (fit.a + fit.b * L), r[1] + ny * (fit.a + fit.b * L)]]);
+    }
+    const X = (m, n) => { const [a, b] = m, [c, d] = n, D = (a[0] - b[0]) * (c[1] - d[1]) - (a[1] - b[1]) * (c[0] - d[0]); if (Math.abs(D) < 1e-6) return a; const p = a[0] * b[1] - a[1] * b[0], r = c[0] * d[1] - c[1] * d[0]; return [(p * (c[0] - d[0]) - (a[0] - b[0]) * r) / D, (p * (c[1] - d[1]) - (a[1] - b[1]) * r) / D]; };
+    cur = [X(ls[3], ls[0]), X(ls[0], ls[1]), X(ls[1], ls[2]), X(ls[2], ls[3])];
+  }
+  return cur;
+}
+// y = a + b·x through [x, y] points, most inliers (deterministic pairs), then least squares on them
+function robust(p, tol) {
+  if (p.length < 8) return null;
+  let best = null;
+  for (let i = 0; i < p.length; i += 2) for (let j = i + (p.length >> 2); j < p.length; j += 3) {
+    const b = (p[j][1] - p[i][1]) / (p[j][0] - p[i][0]), a = p[i][1] - b * p[i][0]; let n = 0;
+    for (const q of p) { const e = Math.abs(q[1] - a - b * q[0]); if (e < tol) n += 1 - e / tol; }
+    if (!best || n > best.n) best = {a, b, n};
+  }
+  if (!best) return null;
+  let sx = 0, sy = 0, xx = 0, xy = 0, n = 0;
+  for (const q of p) if (Math.abs(q[1] - best.a - best.b * q[0]) < tol) { sx += q[0]; sy += q[1]; xx += q[0] * q[0]; xy += q[0] * q[1]; n++; }
+  const D = n * xx - sx * sx; if (n < 4 || Math.abs(D) < 1e-9) return best;
+  const b = (n * xy - sx * sy) / D; return {a:(sy - b * sx) / n, b, n, share:n / p.length};
+}
+// homography unit rectangle (0..W, 0..H) -> quad
+function homog(q, W, H) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3, dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, D = dx1 * dy2 - dx2 * dy1;
+  const g = (sx * dy2 - dx2 * sy) / D, i = (dx1 * sy - sx * dy1) / D, a = x1 - x0 + g * x1, b = x3 - x0 + i * x3, d = y1 - y0 + g * y1, e = y3 - y0 + i * y3;
+  return (x, y) => { const u = x / W, v = y / H, z = g * u + i * v + 1; return [(a * u + b * v + x0) / z, (d * u + e * v + y0) / z]; };
+}
+// straightened card, W×H px plus a margin m (px) of the surroundings on every side
+function warp(im, q, W, H, m = 0) {
+  const f = homog(q, W, H), w = W + 2 * m, h = H + 2 * m, d = new Uint8ClampedArray(w * h * 4), A = [0, 0, 0];
+  const ss = Math.max(1, Math.min(3, Math.round(dist(q[0], q[1]) / W)));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let r = 0, g = 0, b = 0;
+    for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) { const p = f(x - m + (i + 0.5) / ss, y - m + (j + 0.5) / ss); px(im, p[0], p[1], A); r += A[0]; g += A[1]; b += A[2]; }
+    const o = (y * w + x) * 4, n = ss * ss; d[o] = r / n; d[o + 1] = g / n; d[o + 2] = b / n; d[o + 3] = 255;
+  }
+  return {w, h, d};
+}
+// straightened card (W×H + margin m): where does the printed border end on each side?
+function borders(c, m) {
+  const W = c.w - 2 * m, H = c.h - 2 * m, A = [0, 0, 0], out = {};
+  const sides = {l:[H, W, (s, o) => [m + o, m + s]], r:[H, W, (s, o) => [m + W - 1 - o, m + s]], t:[W, H, (s, o) => [m + s, m + o]], b:[W, H, (s, o) => [m + s, m + H - 1 - o]]};
+  for (const [k, [L, , at]] of Object.entries(sides)) {
+    const max = Math.round(W * 0.13), lo = Math.max(2, Math.round(W * 0.005)), ref = Math.max(3, Math.round(W * 0.008)), N = 140, prof = [];
+    for (let i = 0; i < N; i++) { const s = L * (0.08 + 0.84 * i / (N - 1)), p = new Float32Array((max + 4) * 3);
+      for (let o = 0; o < max + 4; o++) { let r = 0, g = 0, b = 0; for (let j = -1; j <= 1; j++) { const [x, y] = at(s + j, o); px(c, x, y, A); r += A[0]; g += A[1]; b += A[2]; } p[o * 3] = r / 3; p[o * 3 + 1] = g / 3; p[o * 3 + 2] = b / 3; }
+      prof.push(p); }
+    const pts = [];
+    prof.forEach((p, i) => {
+      const r = [0, 1, 2].map(ch => { const v = []; for (let o = lo; o < lo + ref; o++) v.push(p[o * 3 + ch]); return med(v); });
+      let nz = 0; for (let o = lo; o < lo + ref; o++) nz = Math.max(nz, Math.hypot(p[o * 3] - r[0], p[o * 3 + 1] - r[1], p[o * 3 + 2] - r[2]));
+      const th = Math.max(20, nz * 1.6), e = o => Math.hypot(p[o * 3] - r[0], p[o * 3 + 1] - r[1], p[o * 3 + 2] - r[2]);
+      for (let o = lo + ref; o < max; o++) if (e(o) > th && e(o + 1) > th && e(o + 2) > th) {
+        // half-height of the step, so blur does not shift the result
+        const top = Math.max(e(o + 1), e(o + 2), e(o + 3)), half = top / 2; let u = o; while (u > lo && e(u - 1) > half) u--; while (u < max && e(u) < half) u++;
+        const a = e(u - 1), b = e(u); pts.push([L * (0.08 + 0.84 * i / (N - 1)), u - (b > a ? clamp((b - half) / (b - a), 0, 1) : 0) + 0.5]); break;
+      }
+    });
+    const f = robust(pts, Math.max(1.5, W * 0.0035));
+    const mid = f ? f.a + f.b * L / 2 : 0;
+    out[k] = {v:f ? mid : null, slope:f ? f.b : 0, conf:f ? (f.n || 0) / N : 0};
+  }
+  // where the art has the border's colour the line can land too deep – the opposite side does not tell, so only flag it
+  out.conf = Math.min(out.l.conf, out.r.conf, out.t.conf, out.b.conf);
+  return out;
+}
+// whitening and damage in the outermost half millimetre, compared with the border right next to it
+// returns spots [{side|corner, x, y (px in c), mm, d (contrast), kind:'white'|'dark'}] and a 0–10 score per part
+function wear(c, m) {
+  const W = c.w - 2 * m, H = c.h - 2 * m, mm = W / 63, R = 3 * mm, A = [0, 0, 0], path = [];
+  // walk around the rounded outline: point, inward normal, name of the part
+  const seg = (x0, y0, x1, y1, nx, ny, part) => { const L = Math.hypot(x1 - x0, y1 - y0), n = Math.round(L / (mm * 0.2)); for (let i = 0; i < n; i++) path.push([x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, nx, ny, part]); };
+  const arc = (cx, cy, a0, part) => { const n = Math.round(R * Math.PI / 2 / (mm * 0.2)); for (let i = 0; i < n; i++) { const a = a0 + Math.PI / 2 * i / n; path.push([cx + R * Math.cos(a), cy + R * Math.sin(a), -Math.cos(a), -Math.sin(a), part]); } };
+  seg(R, 0, W - R, 0, 0, 1, 't'); arc(W - R, R, -Math.PI / 2, 'tr'); seg(W, R, W, H - R, -1, 0, 'r'); arc(W - R, H - R, 0, 'br');
+  seg(W - R, H, R, H, 0, -1, 'b'); arc(R, H - R, Math.PI / 2, 'bl'); seg(0, H - R, 0, R, 1, 0, 'l'); arc(R, R, Math.PI, 'tl');
+  const samp = (p, a, b) => { let r = 0, g = 0, l = 0, n = 0; for (let o = a; o <= b + 1e-6; o += 0.08) { px(c, m + p[0] + p[2] * o * mm - 0.5, m + p[1] + p[3] * o * mm - 0.5, A); r += A[0]; g += A[1]; l += A[2]; n++; } return [r / n, g / n, l / n]; };
+  const lum = v => v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11, N = path.length;
+  const D = path.map(p => { const o = samp(p, 0.28, 0.6), i = samp(p, 0.85, 1.35); return {d:lum(o) - lum(i), glare:lum(i) > 246 && lum(o) > 246, o, i}; });
+  const spots = [], parts = {};
+  for (const part of ['t', 'r', 'b', 'l', 'tl', 'tr', 'br', 'bl']) {
+    const corner = part.length === 2, idx = []; path.forEach((p, i) => { if (p[4] === part) idx.push(i); });
+    // light falls off near the edge the same way along a side: the median is the baseline (corners use their two sides)
+    const near = corner ? path.map((p, i) => i).filter(i => path[i][4].length === 1 && part.includes(path[i][4])) : idx;
+    const base = med(near.map(i => D[i].d)), mad = med(near.map(i => Math.abs(D[i].d - base))), th = Math.max(corner ? 20 : 15, mad * 5);
+    let run = null, bad = 0, worst = 0; const flush = () => { if (run && run.n * 0.2 >= 0.4) { const j = run.i[run.i.length >> 1]; spots.push({part, x:m + path[j][0], y:m + path[j][1], mm:run.n * 0.2, d:run.d, kind:run.s > 0 ? 'white' : 'dark'}); bad += run.n * 0.2; worst = Math.max(worst, Math.abs(run.d)); } run = null; };
+    idx.forEach(i => { const e = D[i].d - base, s = e > th ? 1 : e < -th * 1.5 ? -1 : 0; if (!s || D[i].glare) return flush(); if (run && run.s !== s) flush(); if (!run) run = {s, n:0, i:[], d:0}; run.n++; run.i.push(i); if (Math.abs(e) > Math.abs(run.d)) run.d = e; });
+    flush();
+    parts[part] = {bad, worst, len:idx.length * 0.2, noisy:mad > 9};
+  }
+  return {spots, parts, mm};
+}
+// share of the card hidden under a light reflection: flat neutral patches at the very top of the brightness range
+// (the top is taken from the photo itself – phones often clip well below 255)
+function glare(c, m) {
+  const mn = [], S = 12; for (let y = m; y < c.h - m; y += 5) for (let x = m; x < c.w - m; x += 5) { const q = (y * c.w + x) * 4; mn.push(Math.min(c.d[q], c.d[q + 1], c.d[q + 2])); }
+  mn.sort((a, b) => a - b); const top = mn[Math.floor(mn.length * 0.998)]; if (top < 150) return 0;
+  let n = 0, t = 0;
+  for (let y = m + 36; y + S <= c.h - m - 36; y += S) for (let x = m + 36; x + S <= c.w - m - 36; x += S) {
+    t++; let ok = 0, k = 0; for (let j = 1; j < S; j += 3) for (let i = 1; i < S; i += 3) { const q = ((y + j) * c.w + x + i) * 4, a = Math.min(c.d[q], c.d[q + 1], c.d[q + 2]); k++; if (a >= top - 5 && Math.max(c.d[q], c.d[q + 1], c.d[q + 2]) - a < 9) ok++; }
+    if (ok >= k * 0.85) n++;
+  }
+  return n / t;
+}
+root.Vision = {wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
+})(typeof window !== 'undefined' ? window : globalThis);
