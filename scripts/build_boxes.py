@@ -10,7 +10,7 @@ import datetime as dt, json, math, os, re, sys, tarfile, io
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_prices import DB, GUIDE, get, keep, load, pick
+from build_prices import DB, GUIDE, fair, get, keep, load, pick
 
 NONS = 'https://downloads.s3.cardmarket.com/productCatalog/productList/products_nonsingles_6.json'
 SER = {'Sword & Shield': 'swsh', 'Scarlet & Violet': 'sv', 'Mega Evolution': 'me'}
@@ -25,10 +25,7 @@ RAR = {'Mega Hyper Rare': ['Mega Hyper Rare'], 'Special Illustration Rare': ['Sp
 PACKS = {'pack': 1, 'bundle': 6, 'box': 36, 'etb': 9, 'pcetb': 11, 'upc': 16}
 ETB = {**{f'swsh{i}': (8, 10) for i in range(1, 13)}, 'swsh3.5': (10, 10), 'swsh4.5': (10, 10), 'swsh12.5': (10, 12), 'swsh10.5': (10, 12)}
 
-def mid(g):
-    """the trend jumps after one odd sale, so the middle one of trend, week and month average is used"""
-    v = sorted(x for x in ((g or {}).get(k) for k in ('trend', 'avg7', 'avg30')) if isinstance(x, (int, float)) and x > 0)
-    return v[len(v) // 2] if len(v) == 3 else pick(g)
+mid = fair  # the trend jumps after one odd sale, so the middle one of trend, week and month average is used
 
 def kind(n, cat):
     """product of one set -> kind; only the plain English products"""

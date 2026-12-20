@@ -964,3 +964,16 @@ dialog.menu::backdrop{background:none}
 .bhist .bl{position:absolute;left:0;right:0;border-top:2px dashed rgb(255 255 255/.25);pointer-events:none}
 
 [data-lpcopy].ok{background:var(--good);color:#04140b}
+
+/* v28: how much a price can be trusted, Czech prices */
+.ptr{margin-top:14px;border-radius:16px;padding:12px 14px;background:var(--s2);border:1px solid var(--line)}
+.ptr>div{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
+.ptr b{font-size:15px;display:flex;align-items:center;gap:8px}
+.ptr b::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+.ptr.p2 b{color:var(--good)}.ptr.p1 b{color:var(--yel)}.ptr.p0 b{color:var(--org)}
+.ptr span{font-size:14px;font-weight:700;color:var(--ink)}
+.ptr p{margin:6px 0 0;font-size:13px;line-height:1.45;color:var(--mute)}
+.czhas{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:10px;background:var(--s2);border-radius:14px;padding:10px 12px;font-size:14px;line-height:1.4}
+.czhas span{flex:1 1 200px}
+.czf{margin-top:8px;align-items:end}
+.czf .btn{flex:none;min-height:48px}

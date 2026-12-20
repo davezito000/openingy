@@ -256,6 +256,11 @@ function borders(c, m) {
   out.conf = Math.min(out.l.conf, out.r.conf, out.t.conf, out.b.conf);
   return out;
 }
+// sensor noise of a straightened card: the median of the finest detail. About 1–2 in a sharp, well lit photo, 6 and more in a dark room
+function noise(c) {
+  const d = c.d, w = c.w, v = []; for (let y = 4; y < c.h - 4; y += 3) for (let x = 4; x < w - 4; x += 3) { const i = (y * w + x) * 4 + 1; v.push(Math.abs(2 * d[i] - d[i - 4] - d[i + 4]) + Math.abs(2 * d[i] - d[i - w * 4] - d[i + w * 4])); }
+  return med(v) / 2;
+}
 // whitening along the edges and corners: white paper core showing through a coloured border
 // Only what cannot be the background is reported: the spot has to lie on the card (inside the locally found edge), be clearly
 // whiter than the border next to it AND than the surroundings. Light borders (silver, white) do not show whitening: seen = false.
@@ -335,7 +340,8 @@ function live(im, s) {
   // lost for a moment: follow the edges from the previous frame
   if (q) miss = 0; else if (s.q && miss < 6) { const r = refine(ex, s.q); if (near(r, s.q)) { q = r; miss++; } }
   let I = q ? look(im, q) : A;
-  if (q && I.std < 10) { q = null; I = A; } // an empty table, a sheet of paper
+  // an empty table, a sheet of paper (judged on the brightened picture: in a dark room everything looks flat)
+  if (q && (ex === im ? I : look(ex, q)).std < 10) { q = null; I = A; }
   return {q, miss, tr, I, A};
 }
 // the card on a photo, straightened (null when its edges are not clear)
@@ -351,7 +357,7 @@ function measure(im0, quad, cam, o) {
     const rq = quad && refine(im, quad), f = rq ? {q:rq, ok:outline(im, rq).round > 0.3} : findQuad(im, cam); q = f && f.q; ok = !!(f && f.ok);
     if (!q || !ok) { const h = Math.min(im.h * 0.8, im.w * 0.8 * AR), w = h / AR, x = (im.w - w) / 2, y = (im.h - h) / 2; q = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
   }
-  const c = warp(o.q ? im0 : im, q, o.W, o.H, o.M); return {q, ok, c, b:borders(c, o.M), wear:wear(c, o.M), glare:glare(c, o.M)};
+  const c = warp(o.q ? im0 : im, q, o.W, o.H, o.M); return {q, ok, c, noise:noise(c), b:borders(c, o.M), wear:wear(c, o.M), glare:glare(c, o.M)};
 }
 // the dictionary file starts with a placeholder line ("#") that is not a class; class 0 is the CTC blank
 const dict = txt => { const d = txt.split('\n').slice(1); if (d[d.length - 1] === '') d.pop(); return d; };
@@ -364,5 +370,5 @@ function ctc(a, dims, D) {
   }
   return {t:t.trim(), c:cn ? cs / cn : 0};
 }
-root.Vision = {live, card, measure, dict, ctc, outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
+root.Vision = {noise, live, card, measure, dict, ctc, outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
 })(typeof window !== 'undefined' ? window : globalThis);

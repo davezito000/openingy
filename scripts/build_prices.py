@@ -33,6 +33,15 @@ def pick(g, keys=KEYS):
         if isinstance(v, (int, float)) and v > 0: return v
     return None
 
+def fair(g):
+    """price shown by the app: one odd sale moves the trend a lot, so the middle of trend, week and month average (same as fairEur in app.js)"""
+    for s in ('', '-holo'):
+        v = sorted(x for x in ((g or {}).get(k + s) for k in ('trend', 'avg7', 'avg30')) if isinstance(x, (int, float)) and x > 0)
+        if len(v) == 3: return v[1]
+        if len(v) == 2: return (v[0] + v[1]) / 2
+        if v: return v[0]
+    return pick(g)
+
 def cards(blob):
     """(lang, set, number) -> [(type, cardmarket id, tcgplayer id)], first = the one the card service uses"""
     files = {}
@@ -63,10 +72,10 @@ def cards(blob):
 def today_price(lang, ids, G):
     """price shown by the app: English = first product that has a price list entry, Japanese = the dearest version"""
     if lang == 'ja':
-        v = [(pick(G.get(c)), G.get(c), ty, tp) for ty, c, tp in ids if c and pick(G.get(c))]
+        v = [(fair(G.get(c)), G.get(c), ty, tp) for ty, c, tp in ids if c and fair(G.get(c))]
         return max(v, key=lambda x: x[0]) if v else (None, None, None, None)
     for ty, c, tp in ids:
-        if c in G: return pick(G[c]), G[c], ty, tp
+        if c in G: return fair(G[c]), G[c], ty, tp
     return None, None, None, None
 
 def keep(days, today):

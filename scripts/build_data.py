@@ -6,6 +6,9 @@ import json, re, subprocess, sys, time, unicodedata, html, datetime as dt
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree as ET
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from build_prices import fair
 
 UA = 'denik-openingu/1.0 (+https://github.com/davezito000/openingy)'
 TCGDEX = 'https://api.tcgdex.net/v2/en'
@@ -146,7 +149,7 @@ def card(cid):
     for k, v in tp.items():
         if isinstance(v, dict) and v.get('marketPrice'):
             usd = max(usd or 0, v['marketPrice'])
-    e = cm.get('trend') or cm.get('avg') or cm.get('trend-holo')
+    e = fair(cm)
     return {'id': cid, 'n': d.get('name'), 'img': d.get('image'), 'r': d.get('rarity'), 'l': d.get('localId'),
             'e': e, 'e7': cm.get('avg7') or cm.get('avg7-holo'), 'e30': cm.get('avg30') or cm.get('avg30-holo'), 'usd': usd}
 
