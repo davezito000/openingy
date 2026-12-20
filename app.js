@@ -698,7 +698,7 @@ function renderLangStep() {
 function renderSetStep() {
   const A = CJK(draft.lang), nA = A && AX(draft.lang) ? AX(draft.lang).setList.length : 0;
   $('stepb').innerHTML = `<h2>Jakou kolekci jsi otevřel?</h2><p class="sub">${A ? (nA ? `${ASIA_ADJ[draft.lang]} sady, nejnovější nahoře. Decky a menší sady najdeš hledáním.` : 'Načítám kolekce…') : sets.length ? `${sets.length} kolekcí, nejnovější nahoře.` : 'Načítám kolekce…'}</p>
-    <div class="srch">${ICON.search}<input type="search" id="setQ" placeholder="${A ? 'Hledej… Terastal, 151, Eevee Heroes, SV8a' : 'Hledej… 30th, Prismatic, 151, Surging'}" value="${esc(setQuery)}" autocomplete="off" enterkeyhint="search"></div>
+    <div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="setQ" placeholder="${A ? 'Hledej… Terastal, 151, Eevee Heroes, SV8a' : 'Hledej… 30th, Prismatic, 151, Surging'}" value="${esc(setQuery)}" autocomplete="off" enterkeyhint="search"></div>
     <div class="chips" id="eras" style="margin-top:12px"></div>
     <div class="sgrid" id="sgrid"></div>`;
   renderSetGrid(true);
@@ -750,7 +750,7 @@ function renderHitsStep() {
   const subs = e && e.ready ? e.subs : [];
   $('stepb').innerHTML = `<h2>Jaké hity jsi vytáhl?</h2><p class="sub">Napiš jen jméno Pokémona – nabídnu všechny jeho verze z ${esc(draft.setName)}. Bez hledání vidíš hity seřazené od nejdražších.</p>
     <div id="pickedBox"></div>
-    <div class="htools"><div class="srch">${ICON.search}<input type="search" id="hitQ" placeholder="${hitScope === 'set' ? 'Eevee, Pikachu, Charizard…' : 'Hledej ve všech sadách (promo karty)…'}" value="${esc(hitQuery)}" autocomplete="off" enterkeyhint="search"></div>
+    <div class="htools"><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="hitQ" placeholder="${hitScope === 'set' ? 'Eevee, Pikachu, Charizard…' : 'Hledej ve všech sadách (promo karty)…'}" value="${esc(hitQuery)}" autocomplete="off" enterkeyhint="search"></div>
       <div class="seg" role="group" aria-label="Kde hledat"><button type="button" data-scope="set" aria-pressed="${hitScope === 'set'}">Tahle sada</button><button type="button" data-scope="all" aria-pressed="${hitScope === 'all'}">Všechny sady</button></div></div>
     ${e && e.err ? `<div class="err">${esc(e.err)}</div>` : ''}
     <div class="chips" id="rfil" style="margin-bottom:14px">${hitScope === 'set' && e && e.ready ? `<button type="button" class="chip" data-rar="all" aria-pressed="${rarFilter === 'all'}">Všechny hity</button>${subs.map(x => `<button type="button" class="chip" data-rar="sub:${esc(x.id)}" aria-pressed="${rarFilter === 'sub:' + x.id}">${esc(x.name)}</button>`).join('')}${rars.map(r => `<button type="button" class="chip" data-rar="${esc(r)}" aria-pressed="${rarFilter === r}">${esc(rarL(r))}</button>`).join('')}<button type="button" class="chip" data-rar="every" aria-pressed="${rarFilter === 'every'}">Celá sada (${e.cards.length})</button>` : ''}</div>
@@ -898,7 +898,7 @@ function renderHistory() {
   if (q) list = list.filter(({o}) => norm(o.setName + ' ' + prodOf(o.product).n + ' ' + (o.place || '') + ' ' + (o.hits || []).map(h => h.name).join(' ')).includes(q));
   list.sort((a, b) => histSort === 'score' ? b.e.score - a.e.score : histSort === 'profit' ? b.e.profit - a.e.profit : histSort === 'value' ? b.e.value - a.e.value : (b.o.date || '').localeCompare(a.o.date || '') || (b.o.createdAt || 0) - (a.o.createdAt || 0));
   $('v-historie').innerHTML = `<div class="hhead"><h1>Historie</h1><a class="btn fire sm" href="#novy">+ Nový</a></div>
-    ${openings.length ? `<div class="htools"><div class="srch">${ICON.search}<input type="search" id="histQ" placeholder="Hledej sadu, kartu, obchod…" value="${esc(histQuery)}"></div>
+    ${openings.length ? `<div class="htools"><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="histQ" placeholder="Hledej sadu, kartu, obchod…" value="${esc(histQuery)}"></div>
     <select id="histSort" aria-label="Řazení" style="width:auto;flex:none">${[['date', 'Nejnovější'], ['score', 'Nejlepší skóre'], ['profit', 'Největší zisk'], ['value', 'Nejvyšší hodnota']].map(([k, n]) => `<option value="${k}" ${histSort === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
     <div class="hlist" id="hlist">${list.length ? list.map(x => openingCard(x.o, x.e)).join('') : '<div class="empty">Nic nenalezeno.</div>'}</div>` :
     `<div class="emptyb"><h3>Historie je prázdná</h3><p>Každý uložený opening se tu objeví a zůstane uložený v zařízení.</p><a class="btn fire" href="#novy">Zapsat první opening</a></div>`}`;
@@ -1215,7 +1215,7 @@ function openAddSheet(q) {
   addJaOff = false;
   sheet(`<div class="shd"><span class="grab"></span><h3>${pick ? 'Která karta to je?' : wm ? 'Přidat do wishlistu' : 'Přidat kartu do sbírky'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">
-     <div class="srch">${ICON.search}<input type="search" id="addQ" placeholder="Jméno – třeba Charizard, nebo Pikachu 25/102" value="${esc(addQ)}" autocomplete="off" enterkeyhint="search"></div>
+     <div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="addQ" placeholder="Třeba Charizard nebo Pikachu 25/102" value="${esc(addQ)}" autocomplete="off" enterkeyhint="search"></div>
      <div class="frow" style="margin-top:10px">
        <div class="field"><label for="addLang">Jazyk karty</label><select id="addLang">${LANGS.map(l => `<option value="${l.k}"${l.k === ownLang ? ' selected' : ''}>${l.c} – ${l.n}</option>`).join('')}</select></div>
        <div class="field"><label for="addSet">Sada</label><select id="addSet">${addSetOpts()}</select></div>
@@ -2467,7 +2467,7 @@ function renderSets() {
   if (setSel) return renderSetOne();
   $('v-sady').innerHTML = `<div class="hhead"><h1>Sady</h1></div>
     <div class="seg gseg stseg" style="margin:0 0 14px"><button type="button" data-sttab="all" aria-pressed="${setTab === 'all'}">Všechny sady</button><button type="button" data-sttab="mine" aria-pressed="${setTab === 'mine'}">Moje sady</button></div>
-    ${setTab === 'all' ? `<div class="htools"><div class="srch">${ICON.search}<input type="search" id="setFindQ" placeholder="Hledej… 151, Prismatic" value="${esc(setFind)}" autocomplete="off" enterkeyhint="search" aria-label="Hledat sadu"></div><select id="setLangS" aria-label="Jazyk sady" style="width:auto;flex:none">${LANGS.map(l => `<option value="${l.k}"${l.k === setLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select></div><div class="chips" id="stEra"></div>` : ''}
+    ${setTab === 'all' ? `<div class="htools"><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="setFindQ" placeholder="Hledej… 151, Prismatic" value="${esc(setFind)}" autocomplete="off" enterkeyhint="search" aria-label="Hledat sadu"></div><select id="setLangS" aria-label="Jazyk sady" style="width:auto;flex:none">${LANGS.map(l => `<option value="${l.k}"${l.k === setLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select></div><div class="chips" id="stEra"></div>` : ''}
     <div id="setRows"></div>`;
   setTab === 'all' ? renderSetAll(true) : renderSetRows();
 }
@@ -2563,7 +2563,7 @@ function renderSetIn(S0, head, vseg) {
   if (!$('stHero') || el.dataset.st !== st.key) {
     el.dataset.st = st.key;
     el.innerHTML = `${head}<div id="stHero"></div>${vseg}<div id="stK"></div><div id="stC"></div><div id="stR"></div><div id="stB"></div>
-      <div class="sh" id="stAll"><h2>Všechny karty</h2></div><div class="htools"><div class="srch">${ICON.search}<input type="search" id="stQ" placeholder="Najít kartu v sadě…" value="" autocomplete="off" aria-label="Najít kartu v sadě"></div><select id="stS" aria-label="Řazení" style="width:auto;flex:none"><option value="dear">Nejdražší</option><option value="num">Podle čísla</option></select></div><div class="chips" id="stF"></div><div id="stG"></div>`;
+      <div class="sh" id="stAll"><h2>Všechny karty</h2></div><div class="htools"><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="stQ" placeholder="Najít kartu v sadě…" value="" autocomplete="off" aria-label="Najít kartu v sadě"></div><select id="stS" aria-label="Řazení" style="width:auto;flex:none"><option value="dear">Nejdražší</option><option value="num">Podle čísla</option></select></div><div class="chips" id="stF"></div><div id="stG"></div>`;
     $('stQ').value = st.q; $('stS').value = st.sort;
   }
   const V = I.filter(x => x.e > 0).sort((a, b) => b.e - a.e), T = V.filter(x => !x.b), par = !A && PARENT[sid], d = st.meta && st.meta.d, hit = x => Object.assign(setHit(x.c, lang, x.e), x.r ? {rarity:x.r} : {});
@@ -2748,7 +2748,7 @@ let wpK = 'card', wpQ = '';
 function openWatchPick(k) {
   wpK = k; wpQ = '';
   sheet(`<div class="shd"><span class="grab"></span><h3>${k === 'card' ? 'Kterou kartu chceš prodat?' : k === 'buybox' ? 'Jaký box chceš koupit?' : 'Který box chceš prodat?'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
-    <div class="sbd">${k === 'mybox' ? '' : `<div class="srch">${ICON.search}<input type="search" id="wpQ" placeholder="${k === 'card' ? 'Hledej ve sbírce…' : 'Hledej sadu… 151, Prismatic, 30th'}" autocomplete="off"></div>`}<div id="wpL" class="grl" style="margin-top:12px"></div></div>`);
+    <div class="sbd">${k === 'mybox' ? '' : `<div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="wpQ" placeholder="${k === 'card' ? 'Hledej ve sbírce…' : 'Hledej sadu… 151, Prismatic, 30th'}" autocomplete="off"></div>`}<div id="wpL" class="grl" style="margin-top:12px"></div></div>`);
   renderWatchPick();
 }
 function renderWatchPick() {
@@ -3234,7 +3234,7 @@ function openCgPick() {
   pickQ = ''; const P = cg.front;
   sheet(`<div class="shd"><span class="grab"></span><h3>Která karta to je?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">${P ? '<div id="scanOut"></div>' : ''}
-     ${allPulls().length + owned.length ? `<h3 style="font-size:16px;margin:18px 0 10px">Vybrat ze sbírky</h3><div class="srch">${ICON.search}<input type="search" id="pickQ" placeholder="Jméno, číslo nebo sada" autocomplete="off"></div><div class="cgrid" id="pickRes" style="margin-top:14px"></div>` : ''}
+     ${allPulls().length + owned.length ? `<h3 style="font-size:16px;margin:18px 0 10px">Vybrat ze sbírky</h3><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="pickQ" placeholder="Jméno, číslo nebo sada" autocomplete="off"></div><div class="cgrid" id="pickRes" style="margin-top:14px"></div>` : ''}
    </div><div class="sft"><button type="button" class="btn sm ghost" data-addopen>Najít podle jména</button><span class="sp"></span><button type="button" class="btn sm" data-close>Zavřít</button></div>`);
   $('dlg').classList.add('pick'); renderPick();
   if (P) { liveWeak = false; scanCanvas(P.src, false, P.ok ? P.q : null); }
@@ -3501,7 +3501,7 @@ function fnRun(a) {
   if (a === 'cfg') return openSettings(); if (a === 'acc') return openAccount();
   const b = document.createElement('button'); b.type = 'button'; b.hidden = true; b.setAttribute('data-' + a, ''); document.body.appendChild(b); b.click(); b.remove();
 }
-const fnBox = id => `<div class="srch fns">${ICON.search}<input type="search" class="fnin" id="${id}" placeholder="${id === 'fnQs' ? 'Najít funkci…  /' : 'Co chceš udělat? Třeba „PSA“ nebo „ETB“'}" autocomplete="off" enterkeyhint="go" aria-label="Najít funkci"></div><div class="fnr" role="list"></div>`;
+const fnBox = id => `<div class="srch fns">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" class="fnin" id="${id}" placeholder="${id === 'fnQs' ? 'Najít funkci…  /' : 'Co chceš udělat? Třeba „PSA“'}" autocomplete="off" enterkeyhint="go" aria-label="Najít funkci"></div><div class="fnr" role="list"></div>`;
 function drawNav() {
   $('side').querySelector('.brand').insertAdjacentHTML('afterend', fnBox('fnQs'));
   $('side').insertAdjacentHTML('beforeend', NAV.map(g => `<div class="sg" style="--ac:${g.c};--ac2:${g.c2}">${g.v.length > 1 ? `<h4>${g.n}</h4>` : ''}${g.v.map(x => navLink(x)).join('')}</div>`).join(''));
@@ -3586,7 +3586,7 @@ let bxT = null, bxK = 'etb', bxSort = 'new', bxQ = '', bx = null;
 const boxWait = (id, again) => { const el = $(id); if (boxD) return true; el.innerHTML = '<div class="load"><span class="spin"></span>Načítám ceny boxů…</div>'; loadBoxes().then(() => { if ($(id) === el && el.isConnected) again(); }).catch(() => { if (el.isConnected) el.innerHTML = '<div class="err">Ceny boxů se nepodařilo načíst. Zkontroluj internet a otevři stránku znovu.</div>'; }); return false; };
 function renderBoxy() {
   $('v-boxy').innerHTML = `<div class="hhead"><h1>Koupit, otevřít, nebo prodat?</h1></div><div id="bxTop"></div>
-    <div class="htools"><div class="srch">${ICON.search}<input type="search" id="bxQ" placeholder="Hledej sadu…" value="${esc(bxQ)}" autocomplete="off"></div><select id="bxS" aria-label="Řazení" style="width:auto;flex:none">${[['new', 'Nejnovější'], ['open', 'Nejlepší na otevření'], ['keep', 'Nejlepší na schování'], ['per', 'Nejlevnější balíček'], ['price', 'Nejlevnější box']].map(([k, n]) => `<option value="${k}"${bxSort === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div class="htools"><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="bxQ" placeholder="Hledej sadu…" value="${esc(bxQ)}" autocomplete="off"></div><select id="bxS" aria-label="Řazení" style="width:auto;flex:none">${[['new', 'Nejnovější'], ['open', 'Nejlepší na otevření'], ['keep', 'Nejlepší na schování'], ['per', 'Nejlevnější balíček'], ['price', 'Nejlevnější box']].map(([k, n]) => `<option value="${k}"${bxSort === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
     <div class="chips" style="margin-bottom:14px">${BK.map(([k, n]) => `<button type="button" class="chip" data-bxk="${k}" aria-pressed="${bxK === k}">${n}</button>`).join('')}</div><div id="bxL" class="bxl"></div>`;
   renderBoxRows();
 }
@@ -3783,7 +3783,7 @@ function renderMoney() {
 let sellQ = '';
 function openSell() {
   sellQ = ''; const any = owned.length + boxes.length + allPulls().some(p => left(p.h) > 0);
-  sheet(`<div class="shd"><span class="grab"></span><h3>Co jsi prodal?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${any ? `<div class="srch">${ICON.search}<input type="search" id="sellQ" placeholder="Hledej kartu nebo box" autocomplete="off"></div><div id="sellR"></div>` : '<p class="mute">Ve sbírce ani v boxech nic nemáš. Můžeš ale zapsat prodej čehokoli jiného.</p>'}</div><div class="sft"><button type="button" class="btn sm ghost" data-sell="other">Něco jiného</button></div>`);
+  sheet(`<div class="shd"><span class="grab"></span><h3>Co jsi prodal?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${any ? `<div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="sellQ" placeholder="Hledej kartu nebo box" autocomplete="off"></div><div id="sellR"></div>` : '<p class="mute">Ve sbírce ani v boxech nic nemáš. Můžeš ale zapsat prodej čehokoli jiného.</p>'}</div><div class="sft"><button type="button" class="btn sm ghost" data-sell="other">Něco jiného</button></div>`);
   if (any) renderSellList();
 }
 function renderSellList() {
@@ -4045,6 +4045,8 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; fnShow(t); }
     return;
   }
+  // on a phone the search key only hides the keyboard, so the results are not covered (the list already updates while typing)
+  if (e.key === 'Enter' && t.type === 'search' && matchMedia('(pointer: coarse)').matches) { e.preventDefault(); t.blur(); return; }
   if (e.key === '/' && !e.metaKey && !e.ctrlKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !$('dlg').open) {
     e.preventDefault(); const sd = $('fnQs'); if (sd && sd.offsetParent) sd.focus(); else { openMenu(); setTimeout(() => $('fnQ') && $('fnQ').focus(), 60); }
   }
