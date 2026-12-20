@@ -1,5 +1,5 @@
 // Offline shell + cache for card data and images.
-const V = 'denik-v20';
+const V = 'denik-v21';
 const OCR = 'denik-ocr-1'; // reading models: big and unchanging, kept across versions
 const SHELL = ['./', './index.html', './app.css', './app.js', './vision.js', './manifest.webmanifest', './img-fallback.js', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
@@ -37,6 +37,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if ((url.origin === location.origin && url.pathname.includes('/ocr/')) || url.pathname.includes('/onnxruntime-web@')) { e.respondWith(cacheFirst(req, OCR)); return; }
+  if (url.origin === location.origin && url.pathname.includes('/img/p/')) { e.respondWith(cacheFirst(req, '-img')); return; }
   if (url.origin === location.origin) { e.respondWith(networkFirst(req)); return; }
   if (url.hostname === 'api.tcgdex.net' || url.hostname === 'api.frankfurter.dev' || url.hostname === 'api.pokemontcg.io' || url.hostname === 'raw.githubusercontent.com') { e.respondWith(apiNetworkFirst(req, '-api')); return; }
   if (url.hostname === 'assets.tcgdex.net' || url.hostname === 'wsrv.nl' || url.hostname === 'images.scrydex.com' || url.hostname === 'fonts.gstatic.com' || url.hostname === 'cdn.jsdelivr.net' || url.hostname === 'fonts.googleapis.com') { e.respondWith(cacheFirst(req, '-img')); return; }
