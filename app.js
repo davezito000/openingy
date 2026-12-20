@@ -309,13 +309,13 @@ async function loadSets() {
     sets = (await getJSON(`${API}/sets?sort:field=releaseDate&sort:order=DESC`)).filter(s => !POCKET.test(s.id) && !/pocket/i.test(s.name));
     setsErr = null;
   } catch { setsErr = 'Nepodařilo se načíst kolekce. Zkontroluj internet.'; }
-  if (view === 'novy') renderWizard(); else if (['boxy', 'mojeboxy', 'nanecisto', 'penize', 'domu'].includes(view) && !nc) render(); // logos of the sets
+  if (view === 'novy') renderWizard(); else if (view === 'sady' && !setSel) renderSets(); else if (['boxy', 'mojeboxy', 'nanecisto', 'penize', 'domu'].includes(view) && !nc) render(); // logos of the sets
   loadLive();
   try {
     const ser = (await getJSON(`${API}/series`)).filter(s => !/pocket/i.test(s.name) && s.id !== 'tcgp');
     const det = await Promise.all(ser.map(s => getJSON(`${API}/series/${encodeURIComponent(s.id)}`).catch(() => null)));
     det.forEach(d => d && (d.sets || []).forEach(x => seriesOf[x.id] = {id:d.id, name:d.name}));
-    if (view === 'novy' && draft.step === 1) renderSetGrid(true);
+    if (view === 'novy' && draft.step === 1) renderSetGrid(true); else if (view === 'sady' && !setSel && setTab === 'all') renderSetAll(true);
   } catch {}
 }
 // ---- image fallback: TCGdex lacks pictures for some cards (RGB Mews, Classic Collection…) -> pokemontcg.io
@@ -2349,47 +2349,68 @@ function setNeed(langs, again) {
   Promise.all([...L.map(l => CJK(l) ? loadAsia(l) : loadIndex()), sets.length ? null : new Promise(r => { let n = 0; const t = setInterval(() => { if (sets.length || setsErr || ++n > 80) { clearInterval(t); r(); } }, 150); })]).then(() => { if (view === 'sady' && langs.every(langOk)) again(); }).catch(() => { const e = $('setRows'); if (e) e.innerHTML = '<div class="err">Sady se nepodařilo načíst. Zkontroluj internet.</div>'; });
   return false;
 }
+let setTab = 'all', setEra = 'all', setMax = 60, setView = 'in', setY = 0;
+const setHash = k => 'sady/' + k.replace('|', '/');
 function renderSets() {
   if (setSel) return renderSetOne();
   $('v-sady').innerHTML = `<div class="hhead"><h1>Sady</h1></div>
-    <div class="htools"><div class="srch">${ICON.search}<input type="search" id="setFindQ" placeholder="Otevřít jinou sadu…" value="${esc(setFind)}" autocomplete="off"></div><select id="setLangS" aria-label="Jazyk sady" style="width:auto;flex:none">${LANGS.map(l => `<option value="${l.k}"${l.k === setLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select></div>
+    <div class="seg gseg stseg" style="margin:0 0 14px"><button type="button" data-sttab="all" aria-pressed="${setTab === 'all'}">Všechny sady</button><button type="button" data-sttab="mine" aria-pressed="${setTab === 'mine'}">Moje sady</button></div>
+    ${setTab === 'all' ? `<div class="htools"><div class="srch">${ICON.search}<input type="search" id="setFindQ" placeholder="Hledej… 151, Prismatic" value="${esc(setFind)}" autocomplete="off" enterkeyhint="search" aria-label="Hledat sadu"></div><select id="setLangS" aria-label="Jazyk sady" style="width:auto;flex:none">${LANGS.map(l => `<option value="${l.k}"${l.k === setLang ? ' selected' : ''}>${l.c}</option>`).join('')}</select></div><div class="chips" id="stEra"></div>` : ''}
     <div id="setRows"></div>`;
-  renderSetRows();
+  setTab === 'all' ? renderSetAll(true) : renderSetRows();
+}
+// every set there is; a tap shows what is inside
+function renderSetAll(eras) {
+  const g = $('setRows'); if (!g) return;
+  const A = CJK(setLang), q = norm(setFind), spin = t => `<div class="load"><span class="spin"></span>${t}</div>`;
+  if (A && !AX(setLang)) { const l = setLang; g.innerHTML = spin(`Načítám ${ASIA_ADJ[l].toLowerCase()} sady…`); loadAsia(l).then(() => { if (view === 'sady' && !setSel && setTab === 'all' && setLang === l) renderSetAll(true); }).catch(() => { if ($('setRows')) $('setRows').innerHTML = '<div class="err">Sady se nepodařilo načíst. Zkontroluj internet.</div>'; }); return; }
+  if (!A && !sets.length) { g.innerHTML = setsErr ? `<div class="err">${esc(setsErr)}</div>` : spin('Načítám sady…'); return; }
+  const eraOf = x => A ? String(x.era) : (seriesOf[x.id] || {}).id, L0 = A ? asiaSetsFor(setLang, setFind) : sets.filter(x => !q || norm(x.name).includes(q) || norm(x.id).includes(q));
+  if (eras && $('stEra')) {
+    const E = new Map(); (A ? asiaSetsFor(setLang) : sets).forEach(x => { const e = eraOf(x); if (e && !E.has(e)) E.set(e, A ? ASIA_ERAS[x.era] : seriesOf[x.id].name); });
+    const O = A ? [...E].sort((a, b) => b[0] - a[0]) : [...E];
+    $('stEra').innerHTML = O.length ? [['all', 'Vše'], ...O].map(([k, n]) => `<button type="button" class="chip" data-stera="${esc(k)}" aria-pressed="${setEra === k}">${esc(n)}</button>`).join('') : '';
+  }
+  const L = setEra === 'all' || q ? L0 : L0.filter(x => eraOf(x) === setEra), M = haveSets();
+  g.innerHTML = L.length ? `<div class="sgrid">${L.slice(0, setMax).map(x => {
+    const k = setLang + '|' + x.id, got = M.get(k), n = A ? x.n : x.cardCount ? x.cardCount.total : 0;
+    return `<button type="button" class="sc" data-sopen="${esc(k)}"><div class="lg">${!A && x.logo ? `<img src="${esc(x.logo)}.webp" alt="" loading="lazy">` : (!A && prodImg(x.id, 'pack')) || `<span class="tx">${esc(A ? x.sn : x.name)}</span>`}</div><b>${esc(x.name)}</b><small>${A ? esc(x.id) + ' · ' : ''}${n ? `${n} ${plural(n, 'karta', 'karty', 'karet')}` : ''}${got ? `<em>máš ${got.size}</em>` : ''}</small></button>`; }).join('')}</div>${L.length > setMax ? `<button type="button" class="btn ghost" data-stmore style="display:block;margin:18px auto 0">Ukázat další (${L.length - setMax})</button>` : ''}` : `<div class="empty">Sadu „${esc(setFind)}“ neznám. Zkus anglický název${A ? '' : ' nebo jiný jazyk'}.</div>`;
 }
 function renderSetRows() {
   const g = $('setRows'); if (!g) return;
-  const M = haveSets(), q = norm(setFind), langs = q ? [setLang] : [...new Set([...M.keys()].map(k => k.split('|')[0]))];
-  if (!q && !M.size) { g.innerHTML = '<div class="emptyb"><h3>Zatím žádná sada</h3><p>Přidej karty do sbírky a uvidíš, kolik ti do které sady chybí. Nebo si nahoře najdi sadu, kterou chceš začít sbírat.</p></div>'; return; }
+  const M = haveSets(), langs = [...new Set([...M.keys()].map(k => k.split('|')[0]))];
+  if (!M.size) { g.innerHTML = '<div class="emptyb"><h3>Zatím žádná sada</h3><p>Přidej karty do sbírky a uvidíš, kolik ti do které sady chybí. Nebo si ve Všech sadách najdi tu, kterou chceš začít sbírat.</p></div>'; return; }
   if (!setNeed(langs.length ? langs : ['en'], renderSetRows)) { g.innerHTML = '<div class="load"><span class="spin"></span>Načítám sady…</div>'; return; }
-  const L = q ? (CJK(setLang) ? asiaSetsFor(setLang, setFind).map(s => s.id) : sets.filter(s => norm(s.name).includes(q) || norm(s.id).includes(q)).map(s => s.id)).slice(0, 40).map(id => setLang + '|' + id) : [...M.keys()];
+  const L = [...M.keys()];
   const R = L.map(k => { const i = k.indexOf('|'), S = setInfo(k.slice(0, i), k.slice(i + 1)); return S && {k, S, p:setProg(S, M.get(k))}; }).filter(Boolean);
-  if (!q) R.sort((a, b) => b.p.b / (b.p.B || 1) - a.p.b / (a.p.B || 1) || b.p.a - a.p.a);
+  R.sort((a, b) => b.p.b / (b.p.B || 1) - a.p.b / (a.p.B || 1) || b.p.a - a.p.a);
   g.innerHTML = R.length ? R.map(({k, S, p}) => { const pc = p.B ? p.b / p.B * 100 : 0; return `<button type="button" class="setr" data-sopen="${esc(k)}"><span class="lg">${S.logo ? `<img src="${esc(S.logo)}" alt="" loading="lazy">` : (S.lang === 'en' && prodImg(S.sid, 'pack')) || esc(S.sid)}</span><span class="tx"><b>${esc(S.name)}${S.lang !== 'en' ? ` <i>${esc(langOf(S.lang).c)}</i>` : ''}</b><span class="tr"><i style="width:${p.b ? Math.max(2, pc) : 0}%"></i></span><small>${p.b} z ${p.B}${p.A > p.B ? ` · i se secret ${p.a} z ${p.A}` : ''}</small></span><strong>${p.b && pc < 1 ? '<1' : Math.floor(pc)} %</strong></button>`; }).join('') : `<div class="empty">Sadu „${esc(setFind)}“ jsem nenašel.</div>`;
 }
 const setHit = (c, lang, e) => { if (CJK(lang)) { const h = asiaHit(c, lang); if (e != null) h.loc.e = e; return h; } const h = withLoc(fromIdx(c), lang); if (e != null) h.eur = e; return h; };
 // today's prices of the whole set in one file; English price without the language coefficient, Asian ones final
 function setPrices(S) {
-  const key = S.lang + '|' + S.sid; if (setP && setP.key === key) return setP;
+  const key = S.lang + '|' + S.sid + (S.full ? '+' : ''); if (setP && setP.key === key) return setP;
   const P = setP = {key, m:new Map(), ok:false}, ja = CJK(S.lang), k = ja ? asiaRatio(S.lang) : 1;
-  const ids = [...new Set(S.cards.map(c => ja ? c.jp && setIdOf(c.jp) : S.sid).filter(Boolean))];
+  const ids = [...new Set(S.cards.map(c => ja ? c.jp && setIdOf(c.jp) : S.full ? setIdOf(c.id) : S.sid).filter(Boolean))];
   Promise.all(ids.map(async i => [i, await histSet(ja ? 'ja' : 'en', i)])).then(L => {
     const F = new Map(L.filter(x => x[1]));
     S.cards.forEach(c => { const id = ja ? c.jp : c.id; if (!id) return; const f = F.get(setIdOf(id)), r = f && f.c[id.slice(setIdOf(id).length + 1)], v = r && r[r.length - 1]; if (v) P.m.set(c.id, v / 100 * k); });
-    P.ok = F.size > 0; P.done = true; if (view === 'sady' && setSel === key && setP === P) renderSetOne();
+    P.ok = F.size > 0; P.done = true; if (view === 'sady' && setSel && setP === P) renderSetOne();
   });
   return P;
 }
 function renderSetOne() {
   const i = setSel.indexOf('|'), lang = setSel.slice(0, i), sid = setSel.slice(i + 1), el = $('v-sady');
-  const head = `<button type="button" class="btn sm ghost" data-sback style="margin-bottom:14px">← Všechny sady</button>`;
+  const head = `<button type="button" class="btn sm ghost" data-sback style="margin-bottom:14px">← ${setTab === 'all' ? 'Všechny sady' : 'Moje sady'}</button>`, vseg = `<div class="seg gseg stseg" style="margin:0 0 18px"><button type="button" data-stview="in" aria-pressed="${setView === 'in'}">Co v ní je</button><button type="button" data-stview="miss" aria-pressed="${setView === 'miss'}">Co mi chybí</button></div>`;
   if (!setNeed([lang], renderSetOne)) { el.innerHTML = head + '<div class="load"><span class="spin"></span>Načítám sadu…</div>'; return; }
   const S = setInfo(lang, sid); if (!S) { el.innerHTML = head + '<div class="empty">Tuhle sadu nemám v databázi.</div>'; return; }
+  if (setView === 'in') return renderSetIn(S, head, vseg);
   const m = haveSets().get(setSel) || new Map(), p = setProg(S, m), P = setPrices(S), czk = c => { const e = P.m.get(c.id); return e == null ? null : e * (CJK(lang) ? 1 : coef(lang)) * rate(); };
   const inS = S.cards.filter(c => setScope === 'all' || isBaseNo(S, c)), miss = inS.filter(c => !m.has(c.id)), priced = miss.filter(c => czk(c) != null), cost = priced.reduce((a, c) => a + czk(c), 0), got = inS.length - miss.length;
   const num = c => { const x = /^([A-Za-z]*)(\d+)/.exec(cNo(c)); return x ? (x[1] ? 1e5 + x[1].toUpperCase().charCodeAt(0) * 1e3 : 0) + +x[2] : 1e9; };
   const L = (setFil === 'miss' ? miss : setFil === 'have' ? inS.filter(c => m.has(c.id)) : inS).slice().sort(setSort === 'price' ? (a, b) => (czk(a) ?? 1e12) - (czk(b) ?? 1e12) : setSort === 'dear' ? (a, b) => (czk(b) ?? -1) - (czk(a) ?? -1) : (a, b) => num(a) - num(b));
   const chip = (k, v, cur, n) => `<button type="button" class="chip" data-${k}="${v}" aria-pressed="${cur === v}">${n}</button>`, pc = inS.length ? got / inS.length * 100 : 0;
-  el.innerHTML = `${head}<div class="hhead"><h1>${esc(S.name)}${lang !== 'en' ? ` <span class="mute" style="font-size:.6em">${esc(langOf(lang).c)}</span>` : ''}</h1></div>${S.sub ? `<p class="mute" style="margin:-10px 0 14px">${esc(S.sub)}</p>` : ''}
+  el.innerHTML = `${head}<div class="hhead"><h1>${esc(S.name)}${lang !== 'en' ? ` <span class="mute" style="font-size:.6em">${esc(langOf(lang).c)}</span>` : ''}</h1></div>${S.sub ? `<p class="mute" style="margin:-10px 0 14px">${esc(S.sub)}</p>` : ''}${vseg}
     ${p.A > p.B && p.B ? `<div class="chips" style="margin-bottom:12px">${chip('sscope', 'base', setScope, `Základní sada (${p.B})`)}${chip('sscope', 'all', setScope, `Celá i se secret (${p.A})`)}</div>` : ''}
     <div class="sprog"><div class="tr"><i style="width:${pc}%"></i></div><b>${got} z ${inS.length}</b><span>${got === inS.length ? 'Máš ji celou!' : `${Math.floor(pc)} % hotovo`}</span></div>
     <div class="kpis" style="margin:0 0 16px"><div class="kpi"><span>Chybí</span><b>${miss.length} ${plural(miss.length, 'karta', 'karty', 'karet')}</b></div><div class="kpi"><span>Dokoupit zbytek</span><b>${!miss.length ? '0 Kč' : P.done ? (priced.length ? '~' + kc(cost) : '—') : '…'}</b>${P.done && priced.length < miss.length ? `<small class="mute">${miss.length - priced.length} bez ceny</small>` : ''}</div></div>
@@ -2397,6 +2418,64 @@ function renderSetOne() {
     ${L.length ? `<div class="cgrid">${L.slice(0, 400).map(c => { const q = m.get(c.id) || 0, e = P.m.get(c.id), t = CJK(lang) ? Object.assign(asiaTile(c, lang), e != null ? {eur:e} : {}) : setHit(c, lang, e), w = wishOf(setHit(c, lang, e), lang); return cardTile(t, {lang:CJK(lang) ? 'en' : lang, act:'scard', key:c.id, qty:q, sub:CJK(lang) ? asiaSub(c) : '', loading:!P.done, extra:`<div class="setb"><button type="button" data-sadd="${esc(c.id)}">${q ? '+ Další' : '+ Mám ji'}</button>${q ? '' : `<button type="button" data-swish="${esc(c.id)}" aria-pressed="${!!w}" aria-label="${w ? 'Odebrat z wishlistu' : 'Přidat do wishlistu'}">${w ? '♥' : '♡'}</button>`}</div>`}).replace('class="ct ', q ? 'class="ct ' : 'class="ct miss '); }).join('')}</div>` : `<div class="empty">${setFil === 'miss' ? 'Nic nechybí, gratuluju!' : 'Z téhle sady zatím nic nemáš.'}</div>`}
     <p class="note">Počítám každou kartu jednou, bez ohledu na reverse holo a další varianty. Ceny jsou trend z Cardmarketu bez poštovného.</p>`;
  
+}
+
+// ---------------- SETS: what is inside ----------------
+const RAR_CZ = {'Common':'Nejběžnější karty', 'Uncommon':'Běžné karty', 'Rare':'Lesklé i obyčejné karty s hvězdičkou', 'Holo Rare':'Lesklý obrázek', 'Rare Holo':'Lesklý obrázek', 'Double rare':'Pokémon ex v základní úpravě', 'ACE SPEC Rare':'V decku smí být jen jedna', 'Radiant Rare':'Shiny Pokémon, v decku smí být jen jeden',
+  'Holo Rare V':'Pokémon V', 'Holo Rare VMAX':'Pokémon VMAX', 'Holo Rare VSTAR':'Pokémon VSTAR', 'Ultra Rare':'Pokémon nebo trenér přes celou kartu', 'Full Art Trainer':'Trenér přes celou kartu', 'Illustration rare':'Ilustrace přes celou kartu', 'Special illustration rare':'Vyhledávané ilustrace přes celou kartu', 'Hyper rare':'Zlaté karty', 'Mega Hyper Rare':'Zlaté karty Mega Pokémonů',
+  'Shiny rare':'Pokémon v shiny barvách', 'Shiny Ultra Rare':'Pokémon ex v shiny barvách', 'Secret Rare':'Číslo vyšší, než má sada', 'Classic Collection':'Nová vydání slavných karet', 'Poké Ball':'Reverse holo se vzorem Poké Ballu', 'Master Ball':'Reverse holo se vzorem Master Ballu',
+  SAR:'Vyhledávané ilustrace přes celou kartu', AR:'Ilustrace přes celou kartu', SR:'Pokémon nebo trenér přes celou kartu', UR:'Zlaté karty'};
+const isBall = x => / Ball$/.test(x);
+let st = null;
+const perPack = p => { const n = Math.round(1 / p); return n < 2 ? 'skoro v každém balíčku' : `1 na ${n.toLocaleString('cs-CZ')} ${plural(n, 'balíček', 'balíčky', 'balíčků')}`; };
+const chIn = (p, q) => { const c = (1 - (1 - Math.min(p, 1)) ** q) * 100; return c < 0.1 ? '<0,1' : c > 99 ? '>99' : c >= 10 ? Math.round(c) : dec(c); };
+const put = (id, h) => { const e = $(id); if (e && e._h !== h) { e._h = h; e.innerHTML = h; } };
+function stLoad(S) {
+  const key = S.lang + '|' + S.sid; if (st && st.key === key) return;
+  const me = st = {key, R:{}, rar:CJK(S.lang), pool:null, box:null, meta:null, f:'all', q:'', sort:'dear', max:60}, upd = () => { if (st === me && view === 'sady' && setSel === key && setView === 'in') renderSetOne(); };
+  if (CJK(S.lang)) return;
+  getJSON(`${API}/sets/${encodeURIComponent(S.sid)}`).then(m => { me.meta = {d:m.releaseDate, s:(m.serie || {}).name}; upd(); }).catch(() => {});
+  loadPool(PARENT[S.sid] || S.sid).then(p => { me.pool = p; upd(); }).catch(() => {});
+  loadBoxes().then(() => { me.box = boxD.by.get(S.sid) || null; upd(); }).catch(() => {});
+  Promise.all([S.sid, ...(SUBSETS[S.sid] || [])].map(x => setRarities(x).catch(() => ({})))).then(L => { me.R = Object.assign({}, ...L); me.rar = true; upd(); });
+}
+// every card that can come out: {c card, r rarity, e EUR, p chance per pack, b ball foil}
+function stItems(S, P) {
+  const pr = new Map(), B = [], A = CJK(S.lang);
+  (st.pool || []).forEach(g => g.c.forEach(([id, , v]) => { const p = g.p / g.c.length; if (isBall(g.r)) { const c = cardIdx.byId.get(id); if (c) B.push({c, r:g.r, e:v ? v / 100 : null, p, b:1}); } else pr.set(id, {r:g.r, p, v}); }));
+  return [...S.cards.map(c => { const o = pr.get(c.id), e = P.m.get(c.id); return {c, r:(A ? asiaRar(c) : st.R[c.id] || (o && o.r) || subsetRarity(setNm(setIdOf(c.id)))) || '', e:e != null ? e : o && o.v ? o.v / 100 : null, p:o ? o.p : null}; }), ...B];
+}
+function renderSetIn(S0, head, vseg) {
+  const {lang, sid} = S0, A = CJK(lang), subs = A ? [] : (SUBSETS[sid] || []).map(x => setInfo(lang, x)).filter(Boolean), S = Object.assign({}, S0, {full:true, cards:S0.cards.concat(...subs.map(x => x.cards))});
+  stLoad(S); const P = setPrices(S), k = (A ? 1 : coef(lang)) * rate(), I = stItems(S, P), el = $('v-sady');
+  if (!$('stHero') || el.dataset.st !== st.key) {
+    el.dataset.st = st.key;
+    el.innerHTML = `${head}<div id="stHero"></div>${vseg}<div id="stK"></div><div id="stC"></div><div id="stR"></div><div id="stB"></div>
+      <div class="sh" id="stAll"><h2>Všechny karty</h2></div><div class="htools"><div class="srch">${ICON.search}<input type="search" id="stQ" placeholder="Najít kartu v sadě…" value="" autocomplete="off" aria-label="Najít kartu v sadě"></div><select id="stS" aria-label="Řazení" style="width:auto;flex:none"><option value="dear">Nejdražší</option><option value="num">Podle čísla</option></select></div><div class="chips" id="stF"></div><div id="stG"></div>`;
+    $('stQ').value = st.q; $('stS').value = st.sort;
+  }
+  const V = I.filter(x => x.e > 0).sort((a, b) => b.e - a.e), T = V.filter(x => !x.b), par = !A && PARENT[sid], d = st.meta && st.meta.d, hit = x => Object.assign(setHit(x.c, lang, x.e), x.r ? {rarity:x.r} : {});
+  const fan = T.map(hit).filter(h => imgOf(h)).slice(0, 3), sub = subs.reduce((a, x) => a + x.cards.length, 0), fut = d && d > todayStr();
+  put('stHero', `<div class="sthero"><div class="tx">${S.logo ? `<img src="${esc(S.logo)}" alt="" class="lg">` : ''}<h1>${esc(S.name)}${lang !== 'en' ? ` <i>${esc(langOf(lang).c)}</i>` : ''}</h1><p>${[A ? S.sub : st.meta && st.meta.s, d && `${fut ? 'vyjde' : 'vyšla'} ${fmtDate(d)}`, `${S0.cards.length} ${plural(S0.cards.length, 'karta', 'karty', 'karet')}${sub ? ` + ${sub} v podsadě` : ''}`].filter(Boolean).map(esc).join(' · ')}</p>${par ? `<button type="button" class="btn sm" data-sopen="${esc(lang + '|' + par)}">Součást sady ${esc(setNm(par))}</button>` : ''}</div>${fan.length ? `<div class="fan n${fan.length}">${fan.map(h => `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">`).join('')}</div>` : ''}</div>`);
+  const all = T.reduce((a, x) => a + x.e * k, 0), over = T.filter(x => x.e * k >= 500).length;
+  put('stK', T.length ? `<div class="kpis st3"><div class="kpi"><span>Karty nad 500 Kč</span><b>${over}</b></div><div class="kpi"><span>Celá sada po jedné</span><b>~${kc(all)}</b></div></div>` : '');
+  const ch = x => x.p ? perPack(x.p) : '';
+  put('stC', V.length ? `<div class="sh"><h2>Chase karty</h2></div><div class="hscroll stch">${V.slice(0, 12).map((x, i) => cardTile(hit(x), {lang:A ? 'en' : lang, act:'scard', key:x.c.id, sub:A ? asiaSub(x.c) : '', extra:`<div class="stx"><span class="rk">${i + 1}</span>${x.b ? `<em>${esc(x.r)}</em>` : ''}${ch(x) ? `<small>${ch(x)}</small>` : ''}</div>`})).join('')}</div>` : P.done ? '<div class="sh"><h2>Chase karty</h2></div><p class="mute">Ceny karet z téhle sady zatím nemám, takže nevím, které jsou nejcennější.</p>' : '<div class="load"><span class="spin"></span>Načítám ceny karet…</div>');
+  const G = new Map(); I.forEach(x => { if (!G.has(x.r)) G.set(x.r, []); G.get(x.r).push(x); });
+  const bx1 = st.box && (st.box.k.etb ? 'etb' : st.box.k.box ? 'box' : null), bq = bx1 && st.box.k[bx1].q;
+  const rows = [...G].filter(([x]) => x).map(([x, L]) => { const pl = L.filter(y => y.p), v = L.filter(y => y.e > 0).map(y => y.e * k); return {x, n:L.length, t:isBall(x) ? (x === 'Master Ball' ? 3 : 1) : rarT(x), p:pl.length === L.length ? L.reduce((a, y) => a + y.p, 0) : null, hi:v.length ? Math.max(...v) : 0}; }).sort((a, b) => (a.p || 9) - (b.p || 9) || b.t - a.t || (a.x === 'Common') - (b.x === 'Common') || b.hi - a.hi);
+  put('stR', rows.length ? `<div class="sh"><h2>Co může padnout</h2></div><div class="rrs">${rows.map(x => `<button type="button" class="rrow q${x.t}" data-strar="${esc(x.x)}"><i></i><span class="t"><b>${esc(rarL(x.x))}</b><small>${x.n} ${plural(x.n, 'karta', 'karty', 'karet')}${RAR_CZ[x.x] ? ' · ' + RAR_CZ[x.x] : ''}</small></span><span class="pr"><b>${x.p ? perPack(x.p) : st.pool && x.t === 0 ? 'v každém balíčku' : x.hi ? 'až ' + kc(x.hi) : ''}</b>${x.p ? `<small>${bq ? `${chIn(x.p, bq)} % v ${bx1 === 'etb' ? 'ETB' : 'booster boxu'}` : ''}${x.hi ? `${bq ? ' · ' : ''}až ${kc(x.hi)}` : ''}</small>` : ''}</span></button>`).join('')}</div><p class="note">${st.pool ? `Šance změřila komunita na tisících balíčků${st.box && st.box.est ? ', u téhle nové sady jsou zatím podle tří předchozích' : ''}. Je to průměr, ne záruka.` : 'Pro tuhle sadu nemám změřené šance, takže ukazuju jen, co v ní je a kolik to stojí.'} Klepni na vzácnost a uvidíš její karty.</p>` : !st.rar ? '<div class="load"><span class="spin"></span>Zjišťuju vzácnosti…</div>' : '');
+  const ks = st.box ? BK.filter(([kk]) => st.box.k[kk]) : [];
+  put('stB', ks.length ? `<div class="sh"><h2>V čem ji koupíš</h2></div><div class="stbx">${ks.map(([kk, , n]) => { const b = st.box.k[kk]; return `<button type="button" data-box="${esc(sid)}|${kk}"><span class="ph">${prodImg(sid, kk) || NI.boxy}</span><b>${esc(n)}</b><small>${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')}</small><strong>${kc(b.p * rate())}</strong></button>`; }).join('')}</div>${lang !== 'en' ? '<p class="note">Ceny platí pro anglickou verzi.</p>' : ''}${st.pool ? `<button type="button" class="btn sm" data-ncgo="${esc(sid)}|${st.box.k.etb ? 'etb' : 'pack'}" style="margin-top:14px">Otevřít nanečisto</button>` : ''}` : '');
+  st.I = I; st.S = S; st.P = P; st.ro = rows.map(x => x.x); stGrid();
+}
+function stGrid() {
+  const {S, P, I} = st, lang = S.lang, A = CJK(lang), m = new Map(), H = haveSets(), q = norm(st.q), e0 = x => x.e == null ? -1 : x.e;
+  new Set(S.cards.map(c => A ? S.sid : setIdOf(c.id))).forEach(x => (H.get(lang + '|' + x) || new Map()).forEach((n, id) => m.set(id, n)));
+  put('stF', st.ro.length > 1 ? [['all', 'Vše'], ...st.ro.map(x => [x, rarL(x)])].map(([x, n]) => `<button type="button" class="chip" data-stf="${esc(x)}" aria-pressed="${st.f === x}">${esc(n)}</button>`).join('') : '');
+  const num = c => { const x = /^([A-Za-z]*)(\d+)/.exec(cNo(c)); return (setIdOf(c.id) !== S.sid && !A ? 1e7 : 0) + (x ? (x[1] ? 1e5 + x[1].toUpperCase().charCodeAt(0) * 1e3 : 0) + +x[2] : 1e6); };
+  const L = I.filter(x => (st.f === 'all' ? !x.b : x.r === st.f) && (!q || norm(x.c.name || x.c.n || '').includes(q) || norm(x.c.enn || '').includes(q) || norm(cNo(x.c)) === q)).sort((a, b) => st.sort === 'num' ? num(a.c) - num(b.c) : e0(b) - e0(a) || num(a.c) - num(b.c));
+  put('stG', L.length ? `<div class="cgrid">${L.slice(0, st.max).map(x => { const c = x.c, n = m.get(c.id) || 0, h = setHit(c, lang, x.e), w = wishOf(h, lang), t = Object.assign(A ? asiaTile(c, lang) : h, x.r ? {rarity:x.r} : {}, x.e != null ? {eur:x.e} : {}); return cardTile(t, {lang:A ? 'en' : lang, act:'scard', key:c.id, qty:n, sub:A ? asiaSub(c) : '', loading:!P.done, extra:`${x.p ? `<div class="stx"><small>${perPack(x.p)}</small></div>` : ''}${x.b ? '' : `<div class="setb"><button type="button" data-sadd="${esc(c.id)}">${n ? '+ Další' : '+ Mám ji'}</button>${n ? '' : `<button type="button" data-swish="${esc(c.id)}" aria-pressed="${!!w}" aria-label="${w ? 'Odebrat z wishlistu' : 'Přidat do wishlistu'}">${w ? '♥' : '♡'}</button>`}</div>`}`}); }).join('')}</div>${L.length > st.max ? `<button type="button" class="btn ghost" data-stgm style="display:block;margin:18px auto 0">Ukázat další (${L.length - st.max})</button>` : ''}` : '<div class="empty">Taková karta v sadě není.</div>');
 }
 
 // ---------------- WISHLIST ----------------
@@ -2459,8 +2538,15 @@ function colClick(d, t) {
   const setCard = id => { const i = setSel.indexOf('|'), lang = setSel.slice(0, i), c = CJK(lang) ? AX(lang).byId.get(id) : cardIdx.byId.get(id); return c && {lang, c, h:setHit(c, lang, setP && setP.m.get(id))}; };
   if (d.lcr) { const box = t.closest('.lc'), S = box && lcState.get(box); if (S) { S.r = d.lcr; if (box.id === 'cardCh') cardR = d.lcr; else colR[colMode] = d.lcr; lcDraw(box); } }
   else if (d.colm) { colMode = d.colm; document.querySelectorAll('[data-colm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.colm === colMode))); colChart(); }
-  else if (d.sopen) { setSel = d.sopen; setFind = ''; setFil = 'miss'; setScope = 'base'; setSort = 'num'; renderSets(); top(); }
-  else if (d.sback !== undefined) { setSel = null; renderSets(); top(); }
+  else if (d.sopen) { if (!setSel) setY = scrollY; setView = setTab === 'mine' && view === 'sady' && !setSel ? 'miss' : 'in'; setFil = 'miss'; setScope = 'base'; setSort = 'num'; location.hash = setHash(d.sopen); }
+  else if (d.sback !== undefined) location.hash = 'sady';
+  else if (d.sttab) { setTab = d.sttab; renderSets(); }
+  else if (d.stera) { setEra = d.stera; setMax = 60; setFind = ''; if ($('setFindQ')) $('setFindQ').value = ''; renderSetAll(true); }
+  else if (d.stmore !== undefined) { setMax += 120; renderSetAll(); }
+  else if (d.stview) { setView = d.stview; $('v-sady').dataset.st = ''; renderSetOne(); }
+  else if (d.strar) { st.f = d.strar; st.max = 60; st.q = ''; $('stQ').value = ''; stGrid(); $('stAll').scrollIntoView({behavior:RM.matches ? 'auto' : 'smooth', block:'start'}); }
+  else if (d.stf) { st.f = d.stf; st.max = 60; stGrid(); }
+  else if (d.stgm !== undefined) { st.max += 120; stGrid(); }
   else if (d.sfil) { setFil = d.sfil; renderSetOne(); }
   else if (d.sscope) { setScope = d.sscope; renderSetOne(); }
   else if (d.ssort) { setSort = d.ssort; renderSetOne(); }
@@ -3064,7 +3150,8 @@ $('dlg').addEventListener('close', () => { stopCam(); lvC = null; if (['sbirka',
 $('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
 document.addEventListener('input', ev => {
   const t = ev.target;
-  if (t.id === 'setFindQ') { setFind = t.value; renderSetRows(); }
+  if (t.id === 'setFindQ') { setFind = t.value; setMax = 60; renderSetAll(); }
+  else if (t.id === 'stQ') { st.q = t.value; st.max = 60; stGrid(); }
   else if (t.dataset.wt) { const x = wish.find(o => o.uid === t.dataset.wt); if (x) { x.target = t.value === '' ? null : Math.max(0, Number(t.value)); persistWish(); } }
   else if (t.id === 'pickQ') { pickQ = t.value; renderPick(); }
   else if (t.id === 'setQ') { setQuery = t.value; renderSetGrid(false); }
@@ -3089,7 +3176,8 @@ document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.dataset.wt) { if (view === 'wishlist' && !$('dlg').open) renderWish(); }
   else if (t.id === 'bxS') { bxSort = t.value; renderBoxRows(); }
-  else if (t.id === 'setLangS') { setLang = t.value; setFind = ''; renderSets(); }
+  else if (t.id === 'setLangS') { setLang = t.value; setFind = ''; setEra = 'all'; setMax = 60; renderSets(); }
+  else if (t.id === 'stS') { st.sort = t.value; stGrid(); }
   else if (t.dataset.greal) cgMod(t.dataset.greal, +t.dataset.i, c => { if (t.value) c.real = +t.value; else delete c.real; });
   else if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
@@ -3141,7 +3229,7 @@ const NI = {
 // every place of the app, once: the side panel, the phone menu and the tabs are all drawn from this
 const NAV = [
   {k:'prehled', n:'Přehled', c:'#ff7a1a', c2:'#ff2d55', v:[['domu', 'Přehled', 'Co je nového']]},
-  {k:'sbirka', n:'Sbírka', c:'#3d8bff', c2:'#33e0ff', v:[['sbirka', 'Moje karty', 'Co máš a kolik to stojí'], ['sady', 'Sady', 'Kolik ti chybí do kompletu'], ['wishlist', 'Wishlist', 'Karty, které chceš']]},
+  {k:'sbirka', n:'Sbírka', c:'#3d8bff', c2:'#33e0ff', v:[['sbirka', 'Moje karty', 'Co máš a kolik to stojí'], ['sady', 'Sady', 'Co v nich je a co ti chybí'], ['wishlist', 'Wishlist', 'Karty, které chceš']]},
   {k:'boxy', n:'Boxy a ETB', c:'#a06bff', c2:'#ff6bcb', v:[['boxy', 'Poradce', 'Koupit, otevřít, prodat?'], ['mojeboxy', 'Moje boxy', 'Co máš doma zavřené'], ['nanecisto', 'Nanečisto', 'Otevři si box zadarmo']]},
   {k:'openingy', n:'Openingy', c:'#ff4d6d', c2:'#ff9d3c', v:[['historie', 'Historie', 'Všechno, co jsi otevřel'], ['statistiky', 'Statistiky', 'Bilance a nejlepší sady'], ['novy', 'Nový opening', 'Zapsat otevření']]},
   {k:'penize', n:'Peníze a trh', c:'#35d07f', c2:'#b6ff5c', v:[['penize', 'Nákupy a prodeje', 'Kolik jsi opravdu vydělal'], ['trh', 'Trh', 'Co roste, padá a vychází']]},
@@ -3192,7 +3280,7 @@ const drawnPack = (sid, n, cls = '') => `<div class="pack ${cls}" style="${packS
 const rowPic = (sid, k, n) => prodImg(sid, k, {any:true}) || (setLogo(sid) ? `<img src="${esc(setLogo(sid))}" alt="${esc(n)}" loading="lazy">` : esc(sid));
 async function loadPacks() {
   try { const d = await getJSON('data/packs.json?d=' + todayStr()); if (JSON.stringify(d) === JSON.stringify(packsD)) return; packsD = d; save(LS.packs, d); } catch { return; }
-  if (view === 'novy') renderWizard(); else if (['boxy', 'mojeboxy', 'nanecisto', 'penize', 'domu', 'trh', 'historie'].includes(view) && !nc) render();
+  if (view === 'novy') renderWizard(); else if (view === 'sady' && !setSel) renderSets(); else if (['boxy', 'mojeboxy', 'nanecisto', 'penize', 'domu', 'trh', 'historie'].includes(view) && !nc) render();
 }
 const setLogo = sid => { const s = sets.find(x => x.id === sid); return s && s.logo ? s.logo + '.webp' : ''; };
 const monthY = iso => { const [y, m] = iso.split('-').map(Number); return `${['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'][m - 1]} ${y}`; };
@@ -3266,6 +3354,7 @@ function openBox(sid, k, o) {
        <div class="field money"><label for="bxP">${bx.mode === 'want' ? 'Za kolik ho nabízejí?' : 'Za kolik jsi ho koupil?'}</label><input type="number" id="bxP" min="0" step="1" inputmode="numeric" placeholder="${Math.round(b.S)}" value="${bx.price ?? ''}"></div>${bx.mode === 'have' ? '<p class="note" style="margin:8px 0 0">Dostal jsi ho? Napiš 0.</p>' : ''}</div>
      <div id="bxV"></div>
      <div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Kdyby sis ho otevřel</h2></div><div id="bxO">${b.ev == null ? '<p class="mute">Pro tuhle sadu nemám šance na hity.</p>' : '<div class="load"><span class="spin"></span>Otevírám 4 000 boxů nanečisto…</div>'}</div>
+     <button type="button" class="btn sm" data-goto="${esc(setHash('en|' + sid))}" style="margin-top:14px">Celá sada a chase karty</button>
      <div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Jak se vyvíjí cena</h2></div><div class="lc" id="bxCh"></div>
      <p class="note">Průměr je spočítaný ze šancí na hity, které změřila komunita na tisících balíčků${b.s.est ? ' (u téhle nové sady zatím podle tří předchozích)' : ''}, a z dnešních cen karet. Promo karty a doplňky z krabice v něm nejsou. Horní odhad za rok počítá s růstem jako loni, dolní s polovinou. Ceny můžou i klesnout.</p></div>
    <div class="sft">${rec ? `<button type="button" class="btn sm ghost" data-mbrm="${esc(rec.uid)}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm" data-sell="box:${esc(rec.uid)}">Prodal jsem</button><button type="button" class="btn sm fire" data-mbopen="${esc(rec.uid)}">Otevřel jsem</button>` : `${b.ev != null ? `<button type="button" class="btn sm ghost" data-ncgo="${esc(sid)}|${k}">Otevřít nanečisto</button>` : ''}<span class="sp"></span><button type="button" class="btn sm fire" data-mbadd>Přidat do mých boxů</button>`}</div>`);
@@ -3560,7 +3649,7 @@ const liveImg = c => staticImg(c.id) || imgStore[c.id] || c.img;
 function banners() {
   const B = [], R = rate(), img = (c, i) => liveImg(c) ? `<img src="${esc(imgSrc(liveImg(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" style="--i:${i}">` : '';
   const u = (live.upcoming || []).filter(x => x.date > todayStr())[0], up = (live.up || []).filter(liveImg)[0], dn = (live.down || []).filter(liveImg)[0], s = live.sets[0];
-  if (s) B.push({f:'aurora', c:['#ff2d55', '#ff9d3c', '#7a1fff'], tag:'Nejnovější sada', h:s.name, p:`${s.top[0] ? `Nejdražší je ${esc(s.top[0].n)} za <b>${kc(s.top[0].e * R)}</b>.` : ''}${s.sealed && s.sealed.etb ? ` ETB stojí kolem ${kc(s.sealed.etb)}.` : ''}`, a:`data-quickset="${esc(s.id)}"`, b:'Otevřel jsem ji', art:`<div class="fan3">${prodImg(s.id, 'pack', {i:0})}${s.top.filter(liveImg).slice(0, prodOfSet(s.id, 'pack') ? 2 : 3).map(img).join('')}</div>`, logo:s.logo});
+  if (s) B.push({f:'aurora', c:['#ff2d55', '#ff9d3c', '#7a1fff'], tag:'Nejnovější sada', h:s.name, p:`${s.top[0] ? `Nejdražší je ${esc(s.top[0].n)} za <b>${kc(s.top[0].e * R)}</b>.` : ''}${s.sealed && s.sealed.etb ? ` ETB stojí kolem ${kc(s.sealed.etb)}.` : ''}`, a:`data-goto="${esc(setHash('en|' + s.id))}"`, b:'Co v ní je', art:`<div class="fan3">${prodImg(s.id, 'pack', {i:0})}${s.top.filter(liveImg).slice(0, prodOfSet(s.id, 'pack') ? 2 : 3).map(img).join('')}</div>`, logo:s.logo});
   if (up) B.push({f:'rise', c:['#00b36b', '#9dff5c', '#00c2ff'], tag:'Skokan týdne', h:up.n, p:`Průměr za týden je o <b>${dec(up.ch)} %</b> nad měsíčním. Teď stojí ${kc(up.e * R)}.`, a:`data-lcard="${esc(up.id)}"`, b:'Ukázat kartu', art:`<div class="one">${img(up, 0)}</div>`});
   if (boxD) {
     const L = boxAll('etb').filter(b => b.ev != null), o = L.slice().sort((a, b) => b.ev / b.S - a.ev / a.S)[0], w = L.slice().sort((a, b) => a.ev / a.S - b.ev / b.S)[0];
@@ -3657,8 +3746,10 @@ function render() {
 let entT = null, ntfWas = 'no';
 function route() {
   const h = location.hash.slice(1);
-  const nv = VIEWS.includes(h) ? h : 'domu';
+  const [h0, hl, hs] = h.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } }), nv = VIEWS.includes(h0) ? h0 : 'domu', was = setSel;
   const changed = nv !== view; view = nv;
+  if (view === 'sady') setSel = hl && hs && LANGS.some(l => l.k === hl) ? hl + '|' + hs : null;
+  if (view === 'sady' && (changed || !setSel)) setView = 'in';
   document.body.dataset.view = view;
   VIEWS.forEach(v => { const el = $('v-' + v); el.hidden = v !== view; });
   const g = grpOf(view), cur = (a, on) => on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
@@ -3669,7 +3760,7 @@ function route() {
   if (view !== 'domu') clearInterval(slideTimer);
   if (view === 'novy' && draft.setId) ensureSetCards(draft.setId);
   render();
-  if (changed) scrollTo(0, 0);
+  if (changed) scrollTo(0, 0); else if (view === 'sady' && was !== setSel) scrollTo(0, setSel ? 0 : setY);
   wishDot(); drawTabs();
   if (view === 'wishlist') ntfState().then(x => { if (view === 'wishlist' && x !== ntfWas) { ntfWas = x; if (!$('dlg').open) renderWish(); } }).catch(() => {});
   if (!changed) return;
