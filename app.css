@@ -841,3 +841,7 @@ dialog.menu::backdrop{background:none}
 .ler .im .pim{width:auto;border-radius:0}
 @media(max-width:700px){.bn .pk3 .prd.isp{width:104px}.bn .pk3 .prd.isb{width:122px;margin-left:-2px}.bn .fan3 img.pim{width:78px}.hfan img.pim{width:74px}}
 @media(prefers-reduced-motion:reduce){.prd::after{display:none}}
+
+/* a present in the form, the picture for sharing */
+.gseg{display:grid;grid-template-columns:1fr 1fr;margin:16px 0 14px}.gseg button{min-height:46px}.sbd .shpv+.seg{display:grid;grid-template-columns:1fr 1fr}
+.shb{width:100%;margin-top:14px}.shpv{display:grid;place-items:center;min-height:300px;margin-bottom:14px}.shpv img{display:block;width:auto;height:auto;max-width:100%;max-height:min(62dvh,640px);border-radius:18px;box-shadow:0 18px 44px rgb(0 0 0/.5);animation:drop .5s var(--spring) both}
