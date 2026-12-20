@@ -57,7 +57,7 @@ const VINTAGE_SER = new Set(['base', 'gym', 'neo', 'lc', 'ecard', 'ex', 'pop', '
 const STEPS = ['Jazyk', 'Kolekce', 'Produkt', 'Hity', 'Výsledek'];
 
 // ---------------- state ----------------
-const DEF_SETTINGS = {bulk:6, coef:{}, rateManual:null, gradeCost:25};
+const DEF_SETTINGS = {bulk:6, coef:{}, rateManual:null, gradeCost:25, gradeShip:150};
 let settings = Object.assign({}, DEF_SETTINGS, load(LS.set, {}));
 let openings = load(LS.open, []);
 let rateInfo = load(LS.rate, {rate:24.5, date:null});
@@ -485,6 +485,8 @@ function liveMoreHTML() {
 }
 
 // ---------------- grading & scoring ----------------
+// grading fee and postage for one card, in EUR like the prices
+const gradeFee = () => (Number(settings.gradeCost) || 0) + (Number(settings.gradeShip ?? 150) || 0) / rate();
 function graded(eur, setId) {
   if (!eur) return null;
   const ser = (seriesOf[setId] || {}).id;
@@ -495,7 +497,7 @@ function graded(eur, setId) {
   const psa9 = Math.max(eur * 1.05, psa10 * (vint ? 0.3 : 0.38));
   const gem = vint ? 0.15 : 0.5;
   const ev = gem * psa10 + (0.95 - gem) * psa9 + 0.05 * eur * 0.9;
-  return {psa10, psa9, bgs10:psa10 * 1.6, cgc10:psa10 * 0.65, vint, gem, gradeProfit: ev - eur - (Number(settings.gradeCost) || 0), psa10Profit: psa10 - eur - (Number(settings.gradeCost) || 0)};
+  return {psa10, psa9, bgs10:psa10 * 1.6, cgc10:psa10 * 0.65, vint, gem, gradeProfit: ev - eur - gradeFee(), psa10Profit: psa10 - eur - gradeFee()};
 }
 // saved PSA estimates (from Centering): one per measured copy, kept on the card in the collection or on the hit of an opening
 const cgList = x => x ? x.cgs || (x.cg ? [x.cg] : []) : [];
@@ -504,13 +506,23 @@ const cgBest = x => cgList(x).reduce((a, c) => !a || cgEff(c) > cgEff(a) ? c : a
 const cgPair = v => `${dec(Math.max(v, 100 - v))}/${dec(Math.min(v, 100 - v))}`;
 const gradeVal = (n, eur, v) => n >= 10 ? v.psa10 : n >= 9 ? v.psa9 : n >= 8 ? eur : n >= 7 ? eur * 0.8 : eur * 0.6;
 function gradeCalc(psa, eur, setId) {
-  const v = graded(eur, setId), cost = Number(settings.gradeCost) || 0, val = n => gradeVal(n, eur, v);
+  const v = graded(eur, setId), cost = gradeFee(), val = n => gradeVal(n, eur, v);
   // half the time it ends one grade lower than the photo suggests
   return {val, cost, ev:(val(psa) + val(psa - 1)) / 2 - eur - cost, best:val(psa) - eur - cost};
 }
+// is it worth sending to PSA: graded prices against the raw card, minus the fee and postage
+function psaPanel(eur, setId) {
+  const g = graded(eur, setId); if (!g) return '';
+  const R = rate(), fee = gradeFee(), p10 = g.psa10 - eur - fee, p9 = g.psa9 - eur - fee, c = p9 > 0 ? 'y' : p10 > 0 ? 'm' : 'n';
+  const row = (n, v, p) => `<div><span>${n}</span><b>~${kc(v * R)}</b>${p != null ? `<small class="${p >= 0 ? 'pos' : 'neg'}">${kcs(p * R)}</small>` : ''}</div>`;
+  return `<div class="psav ${c}"><b>${c === 'y' ? 'Vyplatí se poslat na PSA' : c === 'm' ? 'Vyplatí se, jen když dostane PSA 10' : 'Na PSA se nevyplatí'}</b>
+    <p>${c === 'y' ? 'I s PSA 9 jsi po odečtení poplatku a poštovného v plusu.' : c === 'm' ? 'S PSA 9 bys prodělal. Pošli ji, jen když nemá žádnou vadu – změř centering a prohlédni rohy a hrany.' : 'Ani PSA 10 nepokryje poplatek a poštovné. Prodej ji, jak je.'}</p>
+    <div class="psag">${row('Bez známky', eur)}${row('PSA 10', g.psa10, p10)}${row('PSA 9', g.psa9, p9)}<div><span>Grading a poštovné</span><b>−${kc(fee * R)}</b></div></div>
+    ${g.psa10 > 460 ? '<p class="note" style="margin:8px 0 0">Po gradingu by stála přes 500 $, takže ji PSA nevezme v nejlevnější úrovni a poplatek bude vyšší.</p>' : ''}<p class="note" style="margin:6px 0 0">Zisk je po odečtení ceny karty bez známky. Poplatek a poštovné změníš v Nastavení.</p></div>`;
+}
 function gradeWorth(psa, eur, setId) {
   const {val, cost, ev, best} = gradeCalc(psa, eur, setId), R = rate();
-  return `<div class="verdict-g ${ev > 0 ? 'y' : 'n'}"><b>${ev > 0 ? 'Grading se nejspíš vyplatí.' : best > 0 ? 'Na hraně, vyplatí se jen když známka vyjde.' : 'Grading se nevyplatí.'}</b><br>S PSA ${psa} má karta cenu asi ${kc(val(psa) * R)}, raw ${kc(eur * R)}. Po odečtení ${kc(cost * R)} za grading je to ${kcs(best * R)}, při PSA ${psa - 1} ${kcs((val(psa - 1) - eur - cost) * R)}.</div>`;
+  return `<div class="verdict-g ${ev > 0 ? 'y' : 'n'}"><b>${ev > 0 ? 'Grading se nejspíš vyplatí.' : best > 0 ? 'Na hraně, vyplatí se jen když známka vyjde.' : 'Grading se nevyplatí.'}</b><br>S PSA ${psa} má karta cenu asi ${kc(val(psa) * R)}, raw ${kc(eur * R)}. Po odečtení ${kc(cost * R)} za grading a poštovné je to ${kcs(best * R)}, při PSA ${psa - 1} ${kcs((val(psa - 1) - eur - cost) * R)}.</div>`;
 }
 const hitEurAdj = (h, lang) => h.loc && h.loc.e != null ? h.loc.e : (h.eur || 0) * coef(lang);
 function hitValue(h, lang) { if (h.override != null && h.override !== '') return Number(h.override) || 0; return hitEurAdj(h, lang) * rate(); }
@@ -859,7 +871,7 @@ function saveOpening() {
   if (!draft.setId) return;
   const o = JSON.parse(JSON.stringify(draft));
   if (isGift(o)) { o.worth = Math.round(giftWorth(o)); o.gift = true; o.price = 0; } else { delete o.gift; delete o.worth; }
-  const bu = o.boxUid; delete o.step; delete o.priceTouched; delete o.boxUid;
+  const bu = o.boxUid, su = o.serUids || []; delete o.step; delete o.priceTouched; delete o.boxUid; delete o.serUids;
   o.price = Number(o.price) || 0; o.packs = Number(o.packs) || 0; o.extra = Number(o.extra) || 0;
   o.rate = rate(); o.coef = coef(o.lang);
   const isEdit = !!o.id;
@@ -867,7 +879,7 @@ function saveOpening() {
   o.updatedAt = Date.now();
   const i = openings.findIndex(x => x.id === o.id);
   if (i >= 0) { o.hits.forEach(h => { const w = cgList((openings[i].hits || []).find(y => y.id === h.id)); if (w.length) h.cgs = w; }); openings[i] = o; } else openings.push(o);
-  persistOpenings(); if (bu) boxTake(bu, 1);
+  persistOpenings(); if (bu) boxTake(bu, 1); su.forEach(undoAdd);
   const sc = evaluate(o).score;
   const keep = {lang:draft.lang, product:draft.product};
   const d = prodDefaults(keep.product, keep.lang);
@@ -1013,14 +1025,13 @@ async function openCard(h, lang, ctx) {
          ${cgBlock(ref, adj, h.setId || setIdOf(h.id))}
          ${g ? `<h3 style="font-size:16px;margin-top:18px">Gradované (odhad)</h3>
          <div class="gtable"><div class="gt psa"><span>PSA 10</span><b>~${kc(g.psa10 * R)}</b></div><div class="gt bgs"><span>BGS 10 Pristine</span><b>~${kc(g.bgs10 * R)}</b></div><div class="gt cgc"><span>CGC 10</span><b>~${kc(g.cgc10 * R)}</b></div><div class="gt"><span>PSA 9</span><b>~${kc(g.psa9 * R)}</b></div></div>
-         ${mine().length ? '' : `<div class="verdict-g ${g.psa10Profit > 0 && g.gradeProfit > -((Number(settings.gradeCost) || 0) * 0.3) ? 'y' : 'n'}">${g.psa10Profit > 0 && g.gradeProfit > -((Number(settings.gradeCost) || 0) * 0.3)
-           ? `Gradování dává smysl: s PSA 10 vyděláš ~${kc(g.psa10Profit * R)} po odečtení ${kc((Number(settings.gradeCost) || 0) * R)} za grading. Ale jen u karty bez vad – centrování, rohy, hrany.`
-           : `Gradovat se spíš nevyplatí: rozdíl proti raw ceně nepokryje ${kc((Number(settings.gradeCost) || 0) * R)} za grading, pokud to nebude PSA 10.`}</div>`}` : '<p class="mute">Bez ceny na Cardmarketu nejde graded hodnotu odhadnout.</p>'}
+         ${mine().length ? '' : psaPanel(adj, h.setId || setIdOf(h.id))}` : '<p class="mute">Bez ceny na Cardmarketu nejde graded hodnotu odhadnout.</p>'}
          <button type="button" class="btn sm ghost" style="margin-top:12px;width:100%" data-cgown="${esc(ref)}">${mine().length ? 'Změřit centering znovu' : 'Změřit centering a odhadnout PSA'}</button>
          ${ctx && (ctx.own || ctx.hit || ctx.edit != null || ctx.wish) ? '' : `<button type="button" class="btn sm ghost" style="margin-top:8px;width:100%" data-wlast>${wishOf(h0, lang) ? '♥ Ve wishlistu' : '♡ Přidat do wishlistu'}</button>`}
          <div class="links"><a href="https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(enName)}" target="_blank" rel="noopener">Cardmarket</a><a href="https://www.pricecharting.com/search-products?type=prices&q=${q}" target="_blank" rel="noopener">PriceCharting (PSA)</a><a href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(h.name + ' ' + (h.localId || '') + ' PSA 10')}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">eBay prodané PSA 10</a></div>
          <p class="note">Graded ceny nejsou v žádném veřejném API zdarma, proto je odhaduji z ceny raw karty podle typické přirážky (levné karty mají vyšší násobek, vintage mnohem vyšší). Pro prodej si ověř skutečné prodeje přes odkazy.</p>
          ${ctx && ctx.edit != null ? editBlock(ctx.edit) : ctx && ctx.own ? ownBlock(ctx.own) : ctx && ctx.wish ? wishBlock(ctx.wish) : ''}
+         ${ctx && (ctx.own || (ctx.hit && left(h0) > 0)) ? sellBlock(ref) : ''}
        </div></div></div>
      ${ctx && ctx.edit != null ? `<div class="sft"><button type="button" class="btn sm ghost" data-prm="${ctx.edit}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.own ? `<div class="sft"><button type="button" class="btn sm ghost" data-orm="${esc(ctx.own)}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm" data-sell="own:${esc(ctx.own)}">Prodal jsem</button><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.hit && left(h0) > 0 ? `<div class="sft"><button type="button" class="btn sm" data-sell="hit:${esc(ctx.hit)}">Prodal jsem</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>` : ctx && ctx.wish ? `<div class="sft"><button type="button" class="btn sm ghost" data-wrm="${esc(ctx.wish)}" style="color:var(--bad)">Odebrat z wishlistu</button><span class="sp"></span><button type="button" class="btn sm fire" data-wgot="${esc(ctx.wish)}">Už ji mám</button></div>` : ctx && ctx.back ? `<div class="sft"><button type="button" class="btn sm ghost" data-${ctx.back}>Zpět</button><span class="sp"></span><button type="button" class="btn fire" data-${ctx.back}="${esc(h.id)}">Přidat do sbírky</button></div>` : ctx && ctx.add ? `<div class="sft"><span class="sp"></span><button type="button" class="btn fire" data-addclose="${esc(h.id)}">Přidat do openingu</button></div>` : ''}`);
     cardChart($('cardCh'), h0, lang, adj * R);
@@ -1660,8 +1671,8 @@ const torchBtn = () => '<button type="button" class="torch" id="torchB" aria-lab
 // leaving the app (home screen, another tab) must not leave the camera and the light on
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { camPaused = !!camStream; const b = $('torchB'), c = $('cam'); stopCam(); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); } if (c) c.classList.remove('on'); } else if (camPaused && $('camV')) { camPaused = false; if (camMode === 'grade') startCam(3840, 2160); else startCam(); } });
 addEventListener('pagehide', () => stopCam());
-function openScanner(keep) {
-  camMode = 'scan'; if (!keep) liveLast = null; liveWeak = false;
+function openScanner(keep, serKeep) {
+  camMode = 'scan'; if (!keep) liveLast = null; liveWeak = false; if (!serKeep && !keep) { ser.L = []; ser.last = null; }
   sheet(`<div class="shd"><span class="grab"></span><h3>Skenovat kartu</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">
      <div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>
@@ -1672,6 +1683,7 @@ function openScanner(keep) {
        <button type="button" class="shutter" id="shot" aria-label="Vyfotit ručně" disabled></button>
        <label class="btn sm ghost" for="scanF">Fotka</label><input type="file" id="scanF" accept="image/*" capture="environment" hidden>
      </div>
+     <div class="serrow"><button type="button" class="sertg" data-ser aria-pressed="${ser.on}"><i aria-hidden="true"></i><span><b>Série</b><small>Každou poznanou kartu rovnou přidám</small></span></button><div id="serBar" class="serbar"${ser.L.length ? '' : ' hidden'}>${serBarHTML()}</div></div>
      <div id="scanMsg" class="amsg" hidden></div>
      <div id="scanOut"></div>
    </div>`);
@@ -1807,10 +1819,77 @@ function liveResume(clear) {
 }
 function liveAfterScan() {
   const L = lvC; if (!L || L.tok !== camTok || !$('camV')) return;
-  if (scanFound) { L.retry = 0; liveHold(); const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
+  if (scanFound) { L.retry = 0; if (serAuto()) return; liveHold(); const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
   // not recognised: one more try with another frame, then wait for a tap (trying for ever only heats the phone)
   if (++L.retry <= 1) { liveLast = null; L.state = 'look'; L.w = null; L.still = 0; return; }
+  // in a series the next card must come by itself: wait for a different picture instead of a tap (the same one is not scanned again)
+  if (ser.on && camMode === 'scan' && !picking() && !wishing() && liveLast) { L.retry = 0; L.state = 'look'; L.w = null; L.still = 0; liveSay(L, 'Tuhle jsem nepoznal, ukaž další', '', true); return; }
   L.retry = 0; liveLast = null; liveHold(); const b = $('lvN'); if (b) b.textContent = 'Zkusit znovu';
+}
+
+// ---- series: scan a whole booster, every card that is surely recognised goes straight into the collection ----
+const ser = {on:localStorage.getItem('pot.ser') === '1', L:[], last:null};
+let scanSure = false;
+const serRecs = () => ser.L.map((e, i) => ({e, i, x:owned.find(o => o.uid === e.uid)})).filter(r => r.x);
+const serVal = R => R.reduce((a, r) => a + hitValue(r.x, r.x.lang), 0);
+const serBarHTML = () => { const R = serRecs(); return R.length ? `<span><b>${R.length} ${plural(R.length, 'karta', 'karty', 'karet')}</b> · ${kc(serVal(R))}</span><button type="button" class="btn sm fire" data-serdone>Hotovo</button>` : ''; };
+function serDraw() { const b = $('serBar'); if (b) { b.innerHTML = serBarHTML(); b.hidden = !ser.L.length; } }
+function serPush(x) { if (!x || !ser.on || !$('scanOut')) return; ser.L.push({uid:x.uid}); ser.last = {id:isJaLoc(x.loc) ? x.loc.id : x.id, t:Date.now()}; serDraw(); if (!isJaLoc(x.loc) && !hitValue(x, x.lang)) cardInfo(x.id).then(() => setTimeout(serDraw, 30)).catch(() => {}); } // the price comes a moment later
+// called when a scan ends with a sure match: add it and look for the next card
+function serAuto() {
+  if (!ser.on || camMode !== 'scan' || picking() || wishing() || !scanSure) return false;
+  const L = lvC, asia = CJK(scanLang), c = asia ? scanJa && scanJa[0] : scanCands && scanCands[0]; if (!c || !L) return false;
+  const id = asia ? c.id : c.id, back = () => setTimeout(() => { if (lvC === L && L.state === 'hold' && $('scanOut')) liveResume(true); }, 900);
+  liveHold(); const nb = $('lvN'); if (nb) nb.hidden = true;
+  if (ser.last && ser.last.id === id && Date.now() - ser.last.t < 6000) { // the same card again a moment later: most likely it did not move
+    const m = $('scanMsg'); if (m) { m.hidden = false; m.innerHTML = `<span>Tuhle jsem přidal před chvílí. Ukaž další kartu.</span><button type="button" data-seragain="${esc(id)}">Mám ji 2×</button>`; }
+    ser.last.t = Date.now(); back(); return true;
+  }
+  (asia ? addJa(id, 'scan', scanLang) : Promise.resolve(addOwned(id, scanLang, 'scan'))).then(x => { if (!x) return; serPush(x); addMsg(x); back(); });
+  return true;
+}
+function serDone() {
+  const R = serRecs(); if (!R.length) { toast('V sérii zatím nic není.'); return; }
+  const V = R.map(r => ({r, v:hitValue(r.x, r.x.lang)})).sort((a, b) => b.v - a.v), tot = V.reduce((a, y) => a + y.v, 0), top = V[0];
+  sheet(`<div class="shd"><span class="grab"></span><h3>Série hotová</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd"><div class="sersum">${imgOf(top.r.x) ? `<img src="${esc(imgSrc(imgOf(top.r.x)))}" data-cid="${esc(top.r.x.id)}" alt="">` : ''}<div><small>${R.length} ${plural(R.length, 'karta', 'karty', 'karet')} ve sbírce</small><b>${kc(tot)}</b><span>Nejdražší: ${esc((top.r.x.loc && top.r.x.loc.n) || top.r.x.name)} · ${kc(top.v)}</span></div></div>
+     <div class="panel serop"><h3>Byl to opening?</h3><div class="field money"><label for="serP">Kolik tě to stálo</label><input type="number" id="serP" min="0" step="1" inputmode="numeric" placeholder="třeba 1400"></div><div id="serV"><p class="mute" style="margin:8px 0 0;font-size:14px">Napiš cenu a hned uvidíš, jestli se vyplatil.</p></div></div>
+     <div class="grl" style="margin-top:16px">${V.map(({r, v}) => `<div class="grw"><button type="button" class="gcard" data-own="${esc(r.x.uid)}">${wPic(r.x)}<span><b>${esc((r.x.loc && r.x.loc.n) || r.x.name)}</b><small>${esc((r.x.loc && r.x.loc.sn) || r.x.setName || '')} · #${esc((r.x.loc && r.x.loc.l) || r.x.localId || '')}</small></span></button><div class="ga"><b>${v ? kc(v) : '—'}</b></div><button type="button" class="ib wx" data-serrm="${r.i}" aria-label="Odebrat ze sbírky: ${esc(r.x.name)}">✕</button></div>`).join('')}</div>
+     <p class="note">Hodnota podle dnešních cen z Cardmarketu, jen naskenované karty. Opening v historii k tomu připočítá i bulk.</p></div>
+   <div class="sft"><button type="button" class="btn sm ghost" data-serback>Skenovat dál</button><span class="sp"></span><button type="button" class="btn sm" data-seropen>Zapsat jako opening</button><button type="button" class="btn sm fire" data-serend>Hotovo</button></div>`);
+}
+function serVerdict() {
+  const el = $('serV'), i = $('serP'); if (!el || !i) return; const p = i.value === '' ? null : Math.max(0, Number(i.value)), tot = serVal(serRecs());
+  if (p == null) { el.innerHTML = '<p class="mute" style="margin:8px 0 0;font-size:14px">Napiš cenu a hned uvidíš, jestli se vyplatil.</p>'; return; }
+  const bal = tot - p, roi = p ? Math.round(tot / p * 100) : null;
+  el.innerHTML = `<div class="servd ${bal >= 0 ? 'y' : 'n'}"><b>${bal >= 0 ? 'Vyplatil se' : 'Nevyplatil se'}</b><span class="${bal >= 0 ? 'pos' : 'neg'}">${kcs(bal)}</span><small>${roi != null ? `Vrátilo se ${roi.toLocaleString('cs-CZ')} % ceny.` : 'Dostal jsi ho zadarmo.'}</small></div>`;
+}
+// into the opening wizard; the cards leave the collection only when the opening is saved
+function serOpening() {
+  const R = serRecs(); if (!R.length) return;
+  const most = f => { const m = new Map(); R.forEach(r => { const k = f(r.x); if (k) m.set(k, (m.get(k) || 0) + 1); }); return [...m].sort((a, b) => b[1] - a[1])[0]?.[0]; };
+  const lang = most(x => x.lang) || 'en', A = CJK(lang), H = [];
+  R.forEach(({x}) => { const k = x.id + '|' + ((x.loc && x.loc.id) || ''); let h = H.find(y => y._k === k); if (h) { h.qty++; return; } h = JSON.parse(JSON.stringify(x)); ['uid', 'qty', 'override', 'added', 'src', 'ql', 'buy', 'sell', 'tb', 'cgs', 'cg', 'lang', '_t'].forEach(f => delete h[f]); h._k = k; h.qty = 1; H.push(h); });
+  H.forEach(h => delete h._k);
+  let setId, setName, setLogo = '';
+  if (A) { const k = most(x => { const c = isJaLoc(x.loc) && asiaCard(x.loc.id, lang); return c ? c.sid : null; }), c = k && R.map(r => isJaLoc(r.x.loc) && asiaCard(r.x.loc.id, lang)).find(c => c && c.sid === k); if (!c) { toast('Sadu se nepodařilo poznat, opening zapiš ručně.'); return; } setId = lang + ':' + c.sid; setName = c.s.name; }
+  else { setId = most(x => x.setId); const s0 = sets.find(q => q.id === setId); setName = (s0 && s0.name) || (R.find(r => r.x.setId === setId) || {x:{}}).x.setName || setId; setLogo = (s0 && s0.logo) || ''; }
+  const p = $('serP') && $('serP').value !== '' ? Math.max(0, Number($('serP').value)) : null, prev = JSON.parse(JSON.stringify(draft)), d0 = prodDefaults(draft.product, lang, setId);
+  draft = Object.assign(blankDraft(), {lang, product:draft.product, packs:d0.p, price:p != null ? p : d0.cz, priceTouched:p != null, setId, setName, setLogo, hits:H, step:2, serUids:R.map(r => r.e.uid)});
+  saveDraft(); ensureSetCards(setId); ser.L = []; closeSheet(); location.hash = 'novy'; if (view === 'novy') renderWizard();
+  toast('Vyber, co jsi otevřel, a ulož. Karty se přesunou ze sbírky do openingu.', prev.setId && prev.hits.length ? () => { draft = prev; saveDraft(); renderWizard(); } : null);
+}
+function serClick(d) {
+  if (d.ser !== undefined) { ser.on = !ser.on; localStorage.setItem('pot.ser', ser.on ? '1' : '0'); document.querySelectorAll('[data-ser]').forEach(b => b.setAttribute('aria-pressed', String(ser.on))); toast(ser.on ? 'Série zapnutá: ukazuj karty jednu po druhé, každou poznanou rovnou přidám.' : 'Série vypnutá: kartu přidáš klepnutím.'); }
+  else if (d.scanser !== undefined) { ser.on = true; localStorage.setItem('pot.ser', '1'); openScanner(); } // sheet() swaps the content; closing first would stop the new camera
+  else if (d.serdone !== undefined) serDone();
+  else if (d.serback !== undefined) openScanner(false, true);
+  else if (d.serend !== undefined) { const R = serRecs(), v = serVal(R); ser.L = []; closeSheet(); render(); toast(`Ve sbírce: ${R.length} ${plural(R.length, 'karta', 'karty', 'karet')} za ${kc(v)}.`); }
+  else if (d.serrm != null) { const e = ser.L[+d.serrm]; if (e) { undoAdd(e.uid); ser.L.splice(+d.serrm, 1); } if (ser.L.length) serDone(); else { closeSheet(); render(); toast('Série je prázdná.'); } }
+  else if (d.seropen !== undefined) serOpening();
+  else if (d.seragain) { const asia = CJK(scanLang); (asia ? addJa(d.seragain, 'scan', scanLang) : Promise.resolve(addOwned(d.seragain, scanLang, 'scan'))).then(x => { if (!x) return; serPush(x); addMsg(x); }); }
+  else return false;
+  return true;
 }
 const liveUi = () => '<svg class="lvq" id="lvQ" aria-hidden="true"><polygon points=""/></svg><div class="lvp" id="lvP" role="status"></div><button type="button" class="btn fire lvn" id="lvN" data-lvnext hidden>Skenovat další</button>';
 async function fileCanvas(f, max = 2200) {
@@ -2041,7 +2120,7 @@ const thumbOf = src => { const k = Math.min(1, 300 / src.width), c = mkCv(Math.r
 let scanRun = 0;
 function scanStop() { scanRun++; scanBusy = false; ocrLog = null; }
 async function scanCanvas(cv, cropped, quad) {
-  scanStop(); const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak; liveWeak = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
+  scanStop(); scanSure = false; const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak; liveWeak = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
   let slow = null;
   try {
   { const o = $('scanOut'); if (o) o.innerHTML = '<div class="load"><span class="spin"></span>Hledám kartu na fotce…</div>'; }
@@ -2206,7 +2285,7 @@ let scanCands = [], scanJa = [], scanShot = null, scanArgs = null;
 const langChips = (skip, ask) => `<div class="lchips"><span>${ask}</span>${['ja', 'ko', 'zh', 'en'].filter(l => l !== skip).map(l => `<button type="button" class="chip" data-rescan="${l}">${langOf(l).n}</button>`).join('')}</div>`;
 function scanResultAsia(thumb, best, lang) {
   const o = $('scanOut'); if (!o) return;
-  const top = best[0], sure = (top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2)) || (top.v >= 0.75 && (!best[1] || (best[1].v || 0) < top.v - 0.25));
+  const top = best[0], sure = (top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2)) || (top.v >= 0.75 && (!best[1] || (best[1].v || 0) < top.v - 0.25)); scanSure = !!sure;
   scanJa = best.slice(0, 12).map(x => x.c);
   scanTop = {h:asiaHit(top.c, lang), lang};
   const tile = (c, i) => asiaAddTile(c, lang, i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : '');
@@ -2227,7 +2306,7 @@ function scanMiss(thumb, lang, names, nums) {
 const langHint = () => langChips(scanLang, 'Je karta v jiném jazyce?');
 function scanResult(thumb, best, names, nums) {
   const o = $('scanOut'); if (!o) return;
-  const top = best[0], sure = top && top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2), nameK = [...names.entries()].sort((a, b) => b[1] - a[1])[0];
+  const top = best[0], sure = top && top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2); scanSure = !!sure; const nameK = [...names.entries()].sort((a, b) => b[1] - a[1])[0];
   const read = [nameK ? (cardIdx.byK.get(nameK[0]) || [{name:nameK[0]}])[0].name : null, nums[0] ? nums[0].num + (nums[0].total ? '/' + nums[0].total : '') : null].filter(Boolean).join(' · ');
   scanCands = best.slice(0, 12).map(x => x.c);
   if (!top) {
@@ -2269,7 +2348,7 @@ let freshAt = 0, freshP = null;
 function freshPrices() {
   if (freshP) return freshP;
   if (Date.now() - freshAt < 3 * 3600e3) return Promise.resolve();
-  const before = new Set(wishHits().map(x => x.uid)), W = wish.map(x => ({x, lang:x.lang, w:true})), now = dayNo(todayStr());
+  const W = wish.map(x => ({x, lang:x.lang, w:true})), now = dayNo(todayStr());
   let o = false, p = false, w = false, ok = 0;
   const rest = [];
   return freshP = Promise.all([...allRecs(), ...W].map(async r => {
@@ -2283,7 +2362,7 @@ function freshPrices() {
     if (ok) freshAt = Date.now();
     if (o) persistOwned(); if (p) persistOpenings(); if (w) persistWish();
     if ((o || p || w) && !$('dlg').open && view !== 'novy' && view !== 'centering' && !/^(INPUT|SELECT)$/.test((document.activeElement || {}).tagName || '')) render();
-    const n = wishHits().filter(x => !before.has(x.uid)); if (n.length) toast(n.length === 1 ? `${(n[0].loc && n[0].loc.n) || n[0].name} klesl pod tvojí cílovou cenu.` : `${n.length} karty z wishlistu klesly pod cílovou cenu.`);
+    watchCheck(); // one message for everything watched (wishlist, cards to sell, boxes)
   }).catch(() => {}).finally(() => { freshP = null; });
 }
 
@@ -2543,7 +2622,7 @@ function renderWish() {
 // ---------------- GRADING LIST ----------------
 function cgMod(ref, i, f) { const r = cgRec(ref); if (!r) return; const L = cgList(r.x).map(c => Object.assign({}, c)); if (!L[i]) return; f(L[i]); r.x.cgs = L; delete r.x.cg; r.save(); if (view === 'grading') renderGrading(); }
 function renderGrading() {
-  const R = allRecs().filter(r => r.q > 0), eurOf = r => hitEurAdj(r.x, r.lang), sid = r => r.x.setId || setIdOf(r.x.id), cost = Number(settings.gradeCost) || 0, K = rate();
+  const R = allRecs().filter(r => r.q > 0), eurOf = r => hitEurAdj(r.x, r.lang), sid = r => r.x.setId || setIdOf(r.x.id), cost = gradeFee(), K = rate();
   const A = R.flatMap(r => cgList(r.x).map((c, i) => { const eur = eurOf(r); return {r, c, i, eur, g:eur ? gradeCalc(c.psa, eur, sid(r)) : null}; }));
   const back = A.filter(a => a.c.real), sent = A.filter(a => a.c.sent && !a.c.real), home = A.filter(a => !a.c.sent && !a.c.real && a.g), by = (a, b) => b.g.ev - a.g.ev;
   const yes = home.filter(a => a.g.ev > 0).sort(by), edge = home.filter(a => a.g.ev <= 0 && a.g.best > 0).sort(by), no = home.filter(a => a.g.best <= 0).sort(by), nop = A.filter(a => !a.c.sent && !a.c.real && !a.g);
@@ -2554,8 +2633,8 @@ function renderGrading() {
   const sel = a => `<select data-greal="${esc(a.r.ref)}" data-i="${a.i}" aria-label="Skutečná známka"><option value="">Známka…</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}"${a.c.real === n ? ' selected' : ''}>PSA ${n}</option>`).join('')}</select>`;
   const part = (t, sub, L, f) => L.length ? `<div class="sh" style="margin-top:24px"><h2 style="font-size:18px">${t}</h2></div>${sub ? `<p class="mute" style="margin:-6px 0 10px;font-size:14px">${sub}</p>` : ''}<div class="grl">${L.map(f).join('')}</div>` : '';
   const hit = back.filter(a => a.c.real === a.c.psa).length, off = back.length ? back.reduce((s, a) => s + Math.abs(a.c.real - a.c.psa), 0) / back.length : 0;
-  $('v-grading').innerHTML = `<div class="hhead"><h1>Co poslat na grading</h1></div>
-    ${A.length ? `<div class="kpis" style="margin:0 0 8px"><div class="kpi"><span>Vyplatí se poslat</span><b>${yes.length} ${plural(yes.length, 'karta', 'karty', 'karet')}</b></div><div class="kpi"><span>Cena gradingu</span><b>${kc(yes.length * cost * K)}</b></div><div class="kpi"><span>Očekávaný zisk</span><b class="${yes.length ? 'pos' : ''}">${kcs(yes.reduce((s, a) => s + a.g.ev, 0) * K)}</b></div></div>` : '<div class="emptyb"><h3>Zatím nic změřeného</h3><p>Změř centering u karet ze sbírky a tady uvidíš, které se vyplatí poslat na grading a kolik by to stálo.</p><a class="btn fire" href="#centering">Změřit kartu</a></div>'}
+  $('v-grading').innerHTML = `<div class="hhead"><h1>Vyplatí se poslat na PSA?</h1></div>
+    ${A.length ? `<div class="kpis" style="margin:0 0 8px"><div class="kpi"><span>Vyplatí se poslat</span><b>${yes.length} ${plural(yes.length, 'karta', 'karty', 'karet')}</b></div><div class="kpi"><span>Grading a poštovné</span><b>${kc(yes.length * cost * K)}</b></div><div class="kpi"><span>Očekávaný zisk</span><b class="${yes.length ? 'pos' : ''}">${kcs(yes.reduce((s, a) => s + a.g.ev, 0) * K)}</b></div></div>` : '<div class="emptyb"><h3>Zatím nic změřeného</h3><p>Změř centering u karet ze sbírky a tady uvidíš, které se vyplatí poslat na grading a kolik by to stálo.</p><a class="btn fire" href="#centering">Změřit kartu</a></div>'}
     ${part('Poslat na grading', 'Zisk je po odečtení ceny karty bez známky i gradingu a počítá s tím, že známka vyjde v polovině případů o stupeň níž.', yes, a => row(a.r, est(a), ev(a), send(a)))}
     ${part('Na hraně', 'Vyplatí se, jen když odhadnutá známka opravdu vyjde.', edge, a => row(a.r, est(a), ev(a), send(a)))}
     ${part('U gradera', 'Až se karta vrátí, zapiš skutečnou známku.', sent, a => row(a.r, `Odhad PSA ${a.c.psa} · odesláno ${fmtDate(a.c.sent)}`, sel(a), `<button type="button" class="lnk" data-gback="${esc(a.r.ref)}" data-i="${a.i}">Neodesláno</button>`))}
@@ -2563,7 +2642,7 @@ function renderGrading() {
     ${part('Stojí za změření', 'Tyhle karty by se s dobrou známkou mohly vyplatit, ale ještě nemají odhad.', try_, x => row(x.r, `raw ${kc(eurOf(x.r) * K)} → PSA 10 ~${kc(x.g.psa10 * K)}`, '', `<button type="button" class="btn sm ghost" data-cgown="${esc(x.r.ref)}">Změřit</button>`))}
     ${part('Nevyplatí se', '', no, a => row(a.r, est(a), ev(a), send(a)))}
     ${part('Bez ceny', 'U těchhle karet neznám cenu, takže výhodnost nespočítám.', nop, a => row(a.r, est(a), '', send(a)))}
-    ${A.length || try_.length ? `<p class="note">Ceny gradovaných karet jsou odhad z ceny karty bez známky. Cena gradingu ${kc(cost * K)} za kartu (bez poštovného) jde změnit v Nastavení.</p>` : ''}`;
+    ${A.length || try_.length ? `<p class="note">Ceny gradovaných karet jsou odhad z ceny karty bez známky. Grading a poštovné ${kc(cost * K)} za kartu jde změnit v Nastavení.</p>` : ''}`;
 }
 
 function colClick(d, t) {
@@ -2583,16 +2662,131 @@ function colClick(d, t) {
   else if (d.sfil) { setFil = d.sfil; renderSetOne(); }
   else if (d.sscope) { setScope = d.sscope; renderSetOne(); }
   else if (d.ssort) { setSort = d.ssort; renderSetOne(); }
-  else if (d.scard) { const x = setCard(d.scard); if (x) openCard(x.h, x.lang); }
-  else if (d.sadd) { const x = setCard(d.sadd); if (!x) return true; (async () => { const o = CJK(x.lang) ? await addJa(d.sadd, 'manual', x.lang) : addOwned(d.sadd, x.lang, 'manual'); if (!o) return; const w = wishOf(x.h, x.lang), r = w && wRemove(w.uid, true); if (view === 'sady') renderSets(); toast(`Ve sbírce: ${(x.h.loc && x.h.loc.n) || x.h.name}`, () => { undoAdd(o.uid); if (r) { wish.splice(r.i, 0, r.x); persistWish(); } render(); }); })(); }
-  else if (d.swish) { const x = setCard(d.swish); if (x) { const w = wishOf(x.h, x.lang); if (w) wRemove(w.uid); else { wAdd(x.h, x.lang); toast(`Ve wishlistu: ${(x.h.loc && x.h.loc.n) || x.h.name}`); } renderSetOne(); } }
+  else if (d.scard && setSel) { const x = setCard(d.scard); if (x) openCard(x.h, x.lang); }
+  else if (d.sadd && view === 'sady' && setSel && !$('scanOut')) { const x = setCard(d.sadd); if (!x) return true; (async () => { const o = CJK(x.lang) ? await addJa(d.sadd, 'manual', x.lang) : addOwned(d.sadd, x.lang, 'manual'); if (!o) return; const w = wishOf(x.h, x.lang), r = w && wRemove(w.uid, true); if (view === 'sady') renderSets(); toast(`Ve sbírce: ${(x.h.loc && x.h.loc.n) || x.h.name}`, () => { undoAdd(o.uid); if (r) { wish.splice(r.i, 0, r.x); persistWish(); } render(); }); })(); }
+  else if (d.swish && setSel) { const x = setCard(d.swish); if (x) { const w = wishOf(x.h, x.lang); if (w) wRemove(w.uid); else { wAdd(x.h, x.lang); toast(`Ve wishlistu: ${(x.h.loc && x.h.loc.n) || x.h.name}`); } renderSetOne(); } }
   else if (d.wlast !== undefined) { if (!cgLast) return true; const w = wishOf(cgLast.h, cgLast.lang), b = document.querySelector('[data-wlast]'); if (w) wRemove(w.uid, true); else wAdd(cgLast.h, cgLast.lang); if (b) b.textContent = w ? '♡ Přidat do wishlistu' : '♥ Ve wishlistu'; }
   else if (d.wopenadd !== undefined) { sheet(''); $('dlg').classList.add('wishm'); openAddSheet(''); }
   else if (d.wcard) { const x = wish.find(o => o.uid === d.wcard); if (x) openCard(x, x.lang, {wish:x.uid}); }
   else if (d.wrm) { closeSheet(); wRemove(d.wrm); render(); }
   else if (d.wgot) wGot(d.wgot);
+  else if (d.stsort) { statSort = d.stsort; document.querySelectorAll('[data-stsort]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.stsort === statSort))); statTable(); }
   else if (d.gsent) cgMod(d.gsent, +d.i, c => { c.sent = todayStr(); });
   else if (d.gback) cgMod(d.gback, +d.i, c => { delete c.sent; });
+  else return false;
+  return true;
+}
+
+
+// ---------------- PRICE WATCH ----------------
+// buy: cards in the wishlist with a target, boxes in settings.bw · sell: cards (x.sell) and boxes (b.sell) the user has
+let wseen = load('pot.wseen.v1', []);
+const bwList = () => settings.bw || (settings.bw = []);
+const wPic = x => imgOf(x) ? `<img src="${esc(imgSrc(imgOf(x)))}" data-cid="${esc(x.id)}" alt="" loading="lazy">` : '<i></i>';
+function watchItems() {
+  const L = [], nm = x => (x.loc && x.loc.n) || x.name; let fix = false;
+  wish.forEach(w => { const now = hitValue(w, w.lang); if (w.wpend && now > 0) { w.target = Math.round(now * 0.9); w.tb = now; delete w.wpend; fix = true; } if (w.target > 0) L.push({key:'w:' + w.uid, side:'buy', name:nm(w), sub:`Karta · ${(w.loc && w.loc.sn) || w.setName || ''}`, pic:wPic(w), now, t:w.target, tb:w.tb, act:`data-wcard="${esc(w.uid)}"`}); });
+  if (fix) persistWish();
+  allRecs().filter(r => r.q > 0 && r.x.sell > 0).forEach(r => L.push({key:'s:' + r.ref, side:'sell', name:nm(r.x), sub:`Karta · ${r.sn}${r.q > 1 ? ` · máš ${r.q}×` : ''}`, pic:wPic(r.x), now:hitValue(r.x, r.lang), t:r.x.sell, tb:r.x.tb, act:r.own ? `data-own="${esc(r.x.uid)}"` : `data-ohit="${esc(r.ref.slice(4))}"`}));
+  boxes.filter(b => b.sell > 0).forEach(b => L.push({key:'b:' + b.uid, side:'sell', box:1, name:b.setName, sub:`${bkN(b.kind)}${b.qty > 1 ? ` · máš ${b.qty}×` : ''}`, pic:`<span class="bp">${rowPic(b.setId, b.kind, b.setName)}</span>`, now:boxD ? boxVal(b) : 0, t:b.sell, tb:b.tb, act:`data-mybox="${esc(b.uid)}"`}));
+  bwList().forEach(w => { const b = boxD && boxCalc(w.sid, w.k); L.push({key:'k:' + w.uid, side:'buy', box:1, name:b ? b.s.n : w.n || w.sid, sub:bkN(w.k), pic:`<span class="bp">${rowPic(w.sid, w.k, w.n || '')}</span>`, now:b ? b.S : 0, t:w.t, tb:w.tb, act:`data-box="${esc(w.sid)}|${w.k}"`}); });
+  L.forEach(x => { x.hit = x.now > 0 && (x.side === 'buy' ? x.now <= x.t : x.now >= x.t); x.gap = x.now > 0 ? (x.side === 'buy' ? x.now - x.t : x.t - x.now) / x.t : 9; });
+  return L;
+}
+// one place to change any target; v = null stops watching
+function setTarget(key, v) {
+  const k = key.slice(0, 1), id = key.slice(2); v = v > 0 ? Math.round(v) : null;
+  if (k === 'w') { const x = wish.find(o => o.uid === id); if (!x) return; if (v && !x.target) x.tb = hitValue(x, x.lang); x.target = v; delete x.wpend; persistWish(); }
+  else if (k === 's') { const r = cgRec(id); if (!r) return; if (v) { if (!r.x.sell) r.x.tb = hitValue(r.x, r.lang); r.x.sell = v; } else { delete r.x.sell; delete r.x.tb; } r.save(); }
+  else if (k === 'b') { const x = boxes.find(o => o.uid === id); if (!x) return; if (v) { if (!x.sell) x.tb = boxD ? boxVal(x) : null; x.sell = v; } else { delete x.sell; delete x.tb; } persistBoxes(); }
+  else if (k === 'k') { const L = bwList(), i = L.findIndex(o => o.uid === id); if (i < 0) return; if (v) L[i].t = v; else L.splice(i, 1); save(LS.set, settings); }
+  watchDot();
+}
+// a box someone wants to buy: one watch per set and product
+function boxWatch(sid, k, v) {
+  const L = bwList(), w = L.find(o => o.sid === sid && o.k === k), b = boxD && boxCalc(sid, k);
+  if (w) return setTarget('k:' + w.uid, v);
+  if (!(v > 0)) return; L.unshift({uid:uid(), sid, k, n:b ? b.s.n : sid, t:Math.round(v), tb:b ? b.S : null, added:todayStr()}); save(LS.set, settings); watchDot();
+}
+function watchDot() { const on = watchItems().some(x => x.hit); document.querySelectorAll('.side [data-nav="hlidani"],.menu [data-nav="hlidani"],[data-tab="hlidani"],.bnav [data-menu]').forEach(a => a.classList.toggle('dot', on)); }
+const wCount = n => n === 1 ? 'hlídaná cena dosáhla' : n < 5 ? `${n} hlídané ceny dosáhly` : `${n} hlídaných cen dosáhlo`;
+// after the prices are fresh: say once what newly crossed its line
+async function watchCheck() {
+  let L = watchItems(); if (!L.length) return watchDot();
+  if (L.some(x => x.box) && !boxD) { try { await loadBoxes(); } catch {} L = watchItems(); }
+  watchDot();
+  const H = L.filter(x => x.hit).map(x => x.key), nw = H.filter(k => !wseen.includes(k));
+  if (nw.length && view !== 'hlidani' && !$('dlg').open) toast(`${wCount(nw.length).replace(/^h/, 'H')} tvé hranice.`, () => { location.hash = 'hlidani'; }, 'Ukázat');
+  wseen = H; save('pot.wseen.v1', wseen); if (view === 'domu' && nw.length) renderHome();
+}
+function wRow(x) {
+  const d = x.now ? Math.abs(x.now - x.t) : 0, ch = x.tb > 0 && x.now ? (x.now - x.tb) / x.tb * 100 : null, buy = x.side === 'buy';
+  const pct = x.now ? Math.max(4, Math.min(100, buy ? x.t / x.now * 100 : x.now / x.t * 100)) : 0;
+  const line = !x.now ? 'Cenu zatím neznám' : x.hit ? `<b class="pos">✓ ${buy ? 'Pod' : 'Nad'} hranicí o ${kc(d)}</b>` : `${buy ? 'Musí zlevnit' : 'Musí zdražit'} o ${kc(d)} (${dec(d / x.now * 100, 0)} %)`;
+  return `<div class="wrw${x.hit ? ' ok' : ''}"><button type="button" class="gcard" ${x.act}>${x.pic}<span><b>${esc(x.name)}</b><small>${esc(x.sub)}</small><small>Teď ${x.now ? kc(x.now) : '—'}${ch != null && Math.abs(ch) >= 0.5 ? ` · <em class="${(ch >= 0) === !buy ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch), 0)} % od nastavení</em>` : ''}</small></span></button>
+    <div class="wside"><label class="money wtg"><span>${buy ? 'Koupit nejvýš za' : 'Prodat aspoň za'}</span><input type="number" min="0" step="1" inputmode="numeric" data-wtg="${esc(x.key)}" value="${Math.round(x.t)}"></label><small>${line}</small><i class="wbar"><i style="width:${pct}%"></i></i></div>
+    <button type="button" class="ib wx" data-wrmv="${esc(x.key)}" aria-label="Přestat hlídat: ${esc(x.name)}">✕</button></div>`;
+}
+const wOpts = () => {
+  const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
+  return `${row('data-wpk="card"', NI.sbirka, 'Kartu ze sbírky, kterou chci prodat', 'Ozvu se, až zdraží na tvoji cenu', '#35d07f')}${row('data-wbuyc', NI.wishlist, 'Kartu, kterou chci koupit', 'Přidáš ji do wishlistu, ozvu se, až zlevní', '#3d8bff')}${row('data-wpk="buybox"', NI.boxy, 'ETB nebo box, který chci koupit', 'Ozvu se, až bude levnější', '#a06bff')}${boxes.length ? row('data-wpk="mybox"', NI.mojeboxy, 'Box, který mám doma a chci prodat', 'Ozvu se, až zdraží', '#ffc400') : ''}`;
+};
+function renderWatch() {
+  const L = watchItems(), H = L.filter(x => x.hit), by = (a, b) => a.gap - b.gap, B = L.filter(x => !x.hit && x.side === 'buy').sort(by), S = L.filter(x => !x.hit && x.side === 'sell').sort(by), el = $('v-hlidani');
+  if (L.some(x => x.box) && !boxD) loadBoxes().then(() => { if (view === 'hlidani' && !$('dlg').open) renderWatch(); }).catch(() => {});
+  wseen = H.map(x => x.key); save('pot.wseen.v1', wseen); watchDot();
+  const part = (t, sub, X) => X.length ? `<div class="sh" style="margin-top:22px"><h2 style="font-size:18px">${t}</h2><span class="mute" style="font-size:13px">${X.length}</span></div>${sub ? `<p class="mute" style="margin:-6px 0 10px;font-size:14px">${sub}</p>` : ''}<div class="grl">${X.map(wRow).join('')}</div>` : '';
+  el.innerHTML = `<div class="hhead"><h1>Hlídání cen</h1>${L.length ? '<button type="button" class="btn sm fire" data-wadd>+ Hlídat</button>' : ''}</div>
+    ${L.length ? `<div class="kpis" style="margin:0 0 4px"><div class="kpi"><span>Hlídáš</span><b>${L.length}</b></div><div class="kpi"><span>Dosáhlo hranice</span><b class="${H.length ? 'pos' : ''}">${H.length}</b></div></div>
+      ${part('Dosáhlo hranice', 'Teď je ta správná chvíle.', H)}${part('Chci koupit', 'Nejblíž hranici nahoře.', B)}${part('Chci prodat', 'Nejblíž hranici nahoře.', S)}
+      <p class="note">Ceny z Cardmarketu se obnovují jednou denně. Co dosáhne tvé hranice, uvidíš tady, v Přehledu a hned po otevření appky. Hranici změníš přepsáním čísla.</p>`
+    : `<div class="emptyb"><h3>Zatím nic nehlídáš</h3><p>Řekni, za kolik chceš kartu nebo box koupit nebo prodat. Až na tu cenu dojde, appka ti to ukáže hned po otevření.</p><div class="qas" style="max-width:460px;margin:0 auto;text-align:left">${wOpts()}</div></div>`}`;
+  animateIn(el);
+}
+function openWatchAdd() { sheet(`<div class="shd"><span class="grab"></span><h3>Co chceš hlídat?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd qas">${wOpts()}</div>`); }
+let wpK = 'card', wpQ = '';
+function openWatchPick(k) {
+  wpK = k; wpQ = '';
+  sheet(`<div class="shd"><span class="grab"></span><h3>${k === 'card' ? 'Kterou kartu chceš prodat?' : k === 'buybox' ? 'Jaký box chceš koupit?' : 'Který box chceš prodat?'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+    <div class="sbd">${k === 'mybox' ? '' : `<div class="srch">${ICON.search}<input type="search" id="wpQ" placeholder="${k === 'card' ? 'Hledej ve sbírce…' : 'Hledej sadu… 151, Prismatic, 30th'}" autocomplete="off"></div>`}<div id="wpL" class="grl" style="margin-top:12px"></div></div>`);
+  renderWatchPick();
+}
+function renderWatchPick() {
+  const el = $('wpL'); if (!el) return; const q = norm(wpQ), R = rate(), price = v => `<div class="ga"><b>${v ? kc(v) : '—'}</b></div>`;
+  if (wpK === 'card') {
+    const L = allRecs().filter(r => r.q > 0 && !(r.x.sell > 0) && (!q || norm(((r.x.loc && r.x.loc.n) || r.x.name) + ' ' + r.sn).includes(q))).map(r => ({r, v:hitValue(r.x, r.lang)})).sort((a, b) => b.v - a.v).slice(0, 60);
+    el.innerHTML = L.length ? L.map(({r, v}) => `<div class="grw"><button type="button" class="gcard" data-wpick="${esc('s:' + r.ref)}">${wPic(r.x)}<span><b>${esc((r.x.loc && r.x.loc.n) || r.x.name)}</b><small>${esc(r.sn)}${r.q > 1 ? ` · ${r.q}×` : ''}</small></span></button>${price(v)}</div>`).join('') : `<div class="empty">${allRecs().some(r => r.q > 0) ? 'Nic takového ve sbírce nemáš.' : 'Sbírka je prázdná.'}</div>`;
+  } else if (wpK === 'mybox') {
+    if (!boxWait('wpL', renderWatchPick)) return;
+    const L = boxes.filter(b => !(b.sell > 0));
+    el.innerHTML = L.length ? L.map(b => `<div class="grw"><button type="button" class="gcard" data-wpick="${esc('b:' + b.uid)}"><span class="bp">${rowPic(b.setId, b.kind, b.setName)}</span><span><b>${esc(b.setName)}</b><small>${esc(bkN(b.kind))}</small></span></button>${price(boxVal(b))}</div>`).join('') : '<div class="empty">Všechny tvoje boxy už hlídáš.</div>';
+  } else {
+    if (!boxWait('wpL', renderWatchPick)) return;
+    const have = new Set(bwList().map(w => w.sid + '|' + w.k)), L = boxD.sets.slice().sort((a, b) => (b.d || '').localeCompare(a.d || '')).filter(x => !q || norm(x.n).includes(q)).flatMap(x => BK.filter(([k]) => x.k[k] && !have.has(x.id + '|' + k)).map(([k]) => ({x, k}))).slice(0, 80);
+    el.innerHTML = L.length ? L.map(({x, k}) => `<div class="grw"><button type="button" class="gcard" data-wpick="${esc('n:' + x.id + '|' + k)}"><span class="bp">${rowPic(x.id, k, x.n)}</span><span><b>${esc(x.n)}</b><small>${esc(bkN(k))}</small></span></button>${price(x.k[k].p * R)}</div>`).join('') : '<div class="empty">Taková sada tu není.</div>';
+  }
+}
+// picked: a sensible first line, the user changes it right away
+function watchPicked(key) {
+  let name = '', now = 0, k2 = key;
+  if (key.startsWith('n:')) { const [sid, k] = key.slice(2).split('|'), b = boxCalc(sid, k); if (!b) return; now = b.S; name = `${b.s.n} ${bkS(k)}`; boxWatch(sid, k, now * 0.9); k2 = 'k:' + bwList()[0].uid; }
+  else if (key.startsWith('s:')) { const r = cgRec(key.slice(2)); if (!r) return; now = hitValue(r.x, r.lang); name = (r.x.loc && r.x.loc.n) || r.x.name; if (!now) { toast('U téhle karty neznám cenu, hranici napiš sám.'); } setTarget(key, now ? now * 1.15 : 1); }
+  else if (key.startsWith('b:')) { const x = boxes.find(o => o.uid === key.slice(2)); if (!x) return; now = boxVal(x); name = `${x.setName} ${bkS(x.kind)}`; setTarget(key, now * 1.15); }
+  closeSheet(); if (view !== 'hlidani') location.hash = 'hlidani'; else renderWatch();
+  toast(`Hlídám: ${name}. Hranici uprav podle sebe.`);
+  setTimeout(() => { const i = document.querySelector(`[data-wtg="${CSS.escape(k2)}"]`); if (i) { i.scrollIntoView({block:'center', behavior:RM.matches ? 'auto' : 'smooth'}); i.focus({preventScroll:true}); i.select(); } }, 350);
+}
+// in a card's detail (collection or opening) and in a box's detail
+const sellBlock = ref => { const r = cgRec(ref); if (!r) return ''; const now = hitValue(r.x, r.lang); return `<div class="wblk"><div class="field money"><label for="wSell">Hlídat prodej: dej mi vědět, až bude stát aspoň</label><input type="number" id="wSell" min="0" step="1" inputmode="numeric" data-wtg="${esc('s:' + ref)}" placeholder="${now ? Math.round(now * 1.15) : 'cena'}" value="${r.x.sell || ''}"></div></div>`; };
+function watchClick(d) {
+  if (d.wadd !== undefined) { if (view !== 'hlidani') location.hash = 'hlidani'; openWatchAdd(); }
+  else if (d.wpk) openWatchPick(d.wpk);
+  else if (d.wpick) watchPicked(d.wpick);
+  else if (d.wbuyc !== undefined) { sheet(''); $('dlg').classList.add('wishm', 'watchm'); openAddSheet(''); }
+  else if (d.wrmv) {
+    const L = watchItems(), x = L.find(o => o.key === d.wrmv); if (!x) return true; const t = x.t;
+    setTarget(x.key, null); renderWatch(); toast(`Už nehlídám: ${x.name}`, () => { if (x.key.startsWith('k:')) { const [sid, k] = x.act.match(/data-box="([^"]+)"/)[1].split('|'); boxWatch(sid, k, t); } else setTarget(x.key, t); renderWatch(); });
+  }
   else return false;
   return true;
 }
@@ -2603,34 +2797,43 @@ function renderStats() {
   if (!openings.length) { $('v-statistiky').innerHTML = `<div class="hhead"><h1>Statistiky</h1></div><div class="emptyb"><h3>Zatím nic k měření</h3><p>Po prvních openingách tu uvidíš vývoj bilance, utrácení po měsících a nejvýnosnější sady.</p><a class="btn fire" href="#novy">Zapsat opening</a></div>`; return; }
   const bySet = {}, byProd = {}, byMonth = {};
   T.ev.forEach(({o, e}) => {
-    const s = bySet[o.setName] = bySet[o.setName] || {spent:0, val:0, n:0}; s.spent += e.ref; s.val += e.value; s.n++;
+    const s = bySet[o.setName] = bySet[o.setName] || {spent:0, val:0, n:0, paid:0, packs:0, sid:o.setId, prod:o.product, lang:o.lang}; s.spent += e.ref; s.val += e.value; s.n++; s.paid += e.price; s.packs += Number(o.packs) || 0;
     const p = byProd[o.product] = byProd[o.product] || {sc:0, n:0, val:0, spent:0}; p.sc += e.score; p.n++; p.val += e.value; p.spent += e.ref;
     const m = (o.date || '').slice(0, 7); if (m) byMonth[m] = (byMonth[m] || 0) + e.price;
   });
-  const sets_ = Object.entries(bySet).map(([n, s]) => ({n, roi:s.val / Math.max(1, s.spent), bal:s.val - s.spent, cnt:s.n})).sort((a, b) => b.roi - a.roi);
-  const maxRoi = Math.max(1.2, ...sets_.map(s => s.roi));
+  const sets_ = Object.entries(bySet).map(([n, s]) => ({n, roi:s.val / Math.max(1, s.spent), bal:s.val - s.spent, cnt:s.n, val:s.val, ref:s.spent, paid:s.paid, packs:s.packs, sid:s.sid, prod:s.prod, lang:s.lang, pv:s.packs ? s.val / s.packs : null, pc:s.packs ? s.spent / s.packs : null})).sort((a, b) => b.roi - a.roi);
+  statSets = sets_;
   const months = [];
   const now = new Date();
   for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
   const maxM = Math.max(1, ...months.map(m => byMonth[m] || 0));
   const sorted = T.ev.slice().sort((a, b) => b.e.score - a.e.score);
   const prods = Object.entries(byProd).map(([k, p]) => ({n:prodOf(k).n, avg:p.sc / p.n, cnt:p.n})).sort((a, b) => b.avg - a.avg);
-  $('v-statistiky').innerHTML = `<div class="hhead"><h1>Statistiky</h1></div>
+  const best = sets_[0], worst = sets_.length > 1 ? sets_[sets_.length - 1] : null, gifts = T.ev.filter(x => x.e.gift).length;
+  const sc = (x, lbl, c) => `<div class="stx2 ${c}"><small>${lbl}</small><div class="h">${CJK(x.lang) ? '' : prodImg(x.sid, x.prod, {any:true}) || (setLogo(x.sid) ? `<img src="${esc(setLogo(x.sid))}" alt="" class="logo">` : '')}<b>${esc(x.n)}</b></div><p><b class="${x.bal >= 0 ? 'pos' : 'neg'}">${kcs(x.bal)}</b> · vrátilo se ${Math.round(x.roi * 100)} %</p><small>${x.cnt} ${plural(x.cnt, 'opening', 'openingy', 'openingů')} · ${x.packs} ${plural(x.packs, 'balíček', 'balíčky', 'balíčků')}${x.pv != null ? ` · ${kc(x.pv)} na balíček` : ''}</small></div>`;
+  $('v-statistiky').innerHTML = `<div class="hhead"><h1>Statistiky</h1><span class="mute" style="font-size:14px">${openings.length} ${plural(openings.length, 'opening', 'openingy', 'openingů')}</span></div>
+    <div class="stmon"><div><small>Utratil jsi</small><b>${cnt(T.spent)}</b>${gifts ? `<span>a ${gifts} ${plural(gifts, 'opening', 'openingy', 'openingů')} jsi dostal</span>` : ''}</div><i aria-hidden="true">→</i><div><small>Vypadlo ti za</small><b>${cnt(T.val)}</b><span>podle dnešních cen, i s bulkem</span></div><div class="r"><small>${T.bal >= 0 ? 'Jsi v plusu' : 'Jsi v minusu'}</small><b class="${T.bal >= 0 ? 'pos' : 'neg'}">${cnt(T.bal, 'kcs')}</b><span>vrátilo se ${Math.round(T.val / Math.max(1, T.ref) * 100)} %</span></div></div>
     <div class="kpis" style="margin:0 0 16px">
-      <div class="kpi"><span>Bilance</span><b class="${T.bal >= 0 ? 'pos' : 'neg'}">${cnt(T.bal, 'kcs')}</b></div>
-      <div class="kpi"><span>Návratnost</span><b>${Math.round(T.val / Math.max(1, T.ref) * 100)} %</b></div>
-      <div class="kpi"><span>Za balíček</span><b>${kc(T.spent / Math.max(1, T.paidPacks))}</b></div>
-      <div class="kpi"><span>Hodnota / balíček</span><b>${kc(T.val / Math.max(1, T.packs))}</b></div>
+      <div class="kpi"><span>Balíček tě stál</span><b>${kc(T.spent / Math.max(1, T.paidPacks))}</b></div>
+      <div class="kpi"><span>Z balíčku vypadne</span><b>${kc(T.val / Math.max(1, T.packs))}</b></div>
     </div>
+    ${best ? `<div class="g2 stbw" style="margin-bottom:16px">${sc(best, worst ? 'Nejlepší sada' : 'Tvoje sada', 'b')}${worst ? sc(worst, 'Nejhorší sada', 'w') : ''}</div>` : ''}
     <div class="panel"><h3>Vývoj bilance</h3><svg class="chart" id="balChart" role="img" aria-label="Vývoj kumulativní bilance"></svg></div>
     <div class="g2" style="margin-top:16px">
       <div class="panel"><h3>Utraceno po měsících</h3><div class="mbars">${months.map(m => `<div title="${kc(byMonth[m] || 0)}"><i style="height:${Math.max(2, (byMonth[m] || 0) / maxM * 100)}%;${byMonth[m] ? '' : 'background:var(--s3)'}"></i>${Number(m.slice(5))}.</div>`).join('')}</div></div>
-      <div class="panel"><h3>Návratnost podle sady</h3><div class="bars">${sets_.slice(0, 8).map(s => `<div class="bar"><span title="${esc(s.n)}">${esc(s.n)}</span><div class="tr"><i class="${s.roi < 1 ? 'neg' : ''}" style="width:${Math.min(100, s.roi / maxRoi * 100)}%"></i></div><b class="${s.bal >= 0 ? 'pos' : 'neg'}">${Math.round(s.roi * 100)} %</b></div>`).join('')}</div></div>
       <div class="panel"><h3>Průměrné skóre podle produktu</h3><div class="bars">${prods.map(p => `<div class="bar"><span>${esc(p.n)}</span><div class="tr"><i style="width:${p.avg * 10}%"></i></div><b>${dec(p.avg)}</b></div>`).join('')}</div></div>
-      <div class="panel"><h3>Nejlepší a nejhorší</h3><div style="display:grid;gap:12px">${openingCard(sorted[0].o, sorted[0].e)}${sorted.length > 1 ? openingCard(sorted[sorted.length - 1].o, sorted[sorted.length - 1].e) : ''}</div></div>
-    </div>`;
+      <div class="panel"><h3>Nejlepší a nejhorší opening</h3><div style="display:grid;gap:12px">${openingCard(sorted[0].o, sorted[0].e)}${sorted.length > 1 ? openingCard(sorted[sorted.length - 1].o, sorted[sorted.length - 1].e) : ''}</div></div>
+    </div>
+    <div class="panel" style="margin-top:16px"><h3>Podle sady</h3><div class="chips" style="margin:-4px 0 12px">${ST_SORT.map(([k, n]) => `<button type="button" class="chip" data-stsort="${k}" aria-pressed="${statSort === k}">${n}</button>`).join('')}</div><div id="stTab"></div><p class="note">Na balíček: kolik v průměru vypadlo proti tomu, kolik tě balíček stál. Dárky se počítají za běžnou cenu.</p></div>`;
+  statTable();
   animateIn($('v-statistiky'));
   drawChart(T.ev);
+}
+let statSets = [], statSort = 'roi';
+const ST_SORT = [['roi', 'Návratnost'], ['bal', 'Bilance'], ['pv', 'Na balíček'], ['paid', 'Utraceno'], ['cnt', 'Počet']];
+function statTable() {
+  const el = $('stTab'); if (!el) return; const k = statSort, L = statSets.slice().sort((a, b) => (b[k] ?? -1e9) - (a[k] ?? -1e9));
+  el.innerHTML = `<div class="sttab">${L.map((x, i) => `<div class="str"><span class="rk">${i + 1}</span><span class="n"><b>${esc(x.n)}</b><small>${x.cnt}× · ${x.packs} ${plural(x.packs, 'balíček', 'balíčky', 'balíčků')} · utraceno ${kc(x.paid)}</small></span><span class="spp">${x.pv != null ? `<b>${kc(x.pv)}</b><small>za ${kc(x.pc)}</small>` : '<small>—</small>'}</span><span class="sbl"><b class="${x.bal >= 0 ? 'pos' : 'neg'}">${kcs(x.bal)}</b><small>${Math.round(x.roi * 100)} %</small></span></div>`).join('')}</div>`;
 }
 let chartRO = null;
 function drawChart(ev) {
@@ -2669,6 +2872,7 @@ function openSettings() {
     <div class="frow">
       <div class="field money"><label for="sBulk">Bulk za balíček</label><input type="number" id="sBulk" min="0" step="1" value="${settings.bulk}"></div>
       <div class="field"><label for="sGrade">Cena gradingu za kartu (EUR)</label><input type="number" id="sGrade" min="0" step="1" value="${settings.gradeCost}"></div>
+      <div class="field money"><label for="sShip">Poštovné a pojištění na PSA za kartu</label><input type="number" id="sShip" min="0" step="10" value="${settings.gradeShip ?? 150}"></div>
       <div class="field"><label for="sRate">Kurz Kč/EUR (prázdné = ECB ${dec(rateInfo.rate, 3)})</label><input type="number" id="sRate" min="0" step="0.01" value="${settings.rateManual || ''}"></div>
     </div>
    </div>
@@ -2690,8 +2894,8 @@ async function exportData() {
 const camMode2 = on => document.documentElement.classList.toggle('cams', on); // nothing is drawn behind the camera
 function sheet(html) { const d = $('dlg'); stopCam(); scanStop(); camMode2(html.includes('id="cam"')); if (html.includes('id="cam"')) clearTimeout(camIdle); d.classList.remove('pick', 'wishm'); d.innerHTML = html; if (!d.open) d.showModal(); }
 function closeSheet() { const d = $('dlg'); stopCam(); if (d.open) d.close(); }
-function toast(t, undo) {
-  $('toastT').textContent = t; undoFn = undo || null; $('toastU').hidden = !undo;
+function toast(t, undo, label) {
+  $('toastT').textContent = t; undoFn = undo || null; $('toastU').hidden = !undo; $('toastU').textContent = label || 'Zpět';
   const el = $('toast'); el.hidden = true; void el.offsetWidth; el.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, undo ? 6000 : 3000);
 }
@@ -3082,7 +3286,7 @@ const findHit = key => { const [oid, hid] = String(key).split('|'); const o = op
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
-  if (navClick(d, t) || cgClick(d) || colClick(d, t)) return;
+  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d)) return;
   if (d.cgown != null) { const r = cgRec(d.cgown), x = r ? {h:r.x, lang:r.lang} : cgLast; if (x) openCentering(cgCardOf(x.h, x.lang, r && r.ref)); return; }
   if (d.cgscan != null) { const top = scanTop; openCentering(top && cgCardOf(top.h, top.lang), scanShot); return; }
   if (d.lang) {
@@ -3136,19 +3340,19 @@ document.addEventListener('click', async ev => {
   else if (d.scan !== undefined) openScanner();
   else if (d.lvnext !== undefined) liveResume(true);
   else if (d.cgdone !== undefined) closeSheet();
-  else if (wishing() && (d.oadd || d.jadd)) { const id = d.oadd || d.jadd, c = d.jadd && asiaCard(id, ownLang), h = c ? asiaHit(c, ownLang) : withLoc(fromIdx(cardIdx.byId.get(id) || {id}), ownLang), x = wAdd(h, ownLang), m = $('addMsg'); if (m) { m.hidden = false; m.innerHTML = `<span>${x ? '♥ ' : ''}<b>${esc((h.loc && h.loc.n) || h.name)}</b> ${x ? 'je ve wishlistu' : 'už ve wishlistu je'}</span>`; } }
+  else if (wishing() && (d.oadd || d.jadd)) { const id = d.oadd || d.jadd, c = d.jadd && asiaCard(id, ownLang), h = c ? asiaHit(c, ownLang) : withLoc(fromIdx(cardIdx.byId.get(id) || {id}), ownLang), x = wAdd(h, ownLang), m = $('addMsg'); if (x && $('dlg').classList.contains('watchm')) { const v = hitValue(x, x.lang); if (v > 0) { x.target = Math.round(v * 0.9); x.tb = v; } else x.wpend = true; persistWish(); } if (m) { m.hidden = false; m.innerHTML = `<span>${x ? '♥ ' : ''}<b>${esc((h.loc && h.loc.n) || h.name)}</b> ${x ? ($('dlg').classList.contains('watchm') ? 'je ve wishlistu, hlídám ji' : 'je ve wishlistu') : 'už ve wishlistu je'}</span>`; } }
   else if (picking() && (d.oadd || d.sadd)) { const id = d.oadd || d.sadd, L = d.oadd ? ownLang : scanLang; cgPicked(withLoc(fromIdx(cardIdx.byId.get(id) || {id}), L), L); }
   else if (picking() && d.jadd) { const L = $('scanOut') ? scanLang : ownLang, c = asiaCard(d.jadd, L); if (c) cgPicked(asiaHit(c, L), L); }
   else if (d.oadd) { addMsg(addOwned(d.oadd, ownLang, 'manual')); renderAddRes(); }
   else if (d.jadd) {
     const src = $('scanOut') ? 'scan' : 'manual';
-    addJa(d.jadd, src, src === 'scan' ? scanLang : ownLang).then(x => { if (!x) return; addMsg(x); if ($('addRes')) renderAddRes(); if ($('scanOut')) liveResume(true); });
+    addJa(d.jadd, src, src === 'scan' ? scanLang : ownLang).then(x => { if (!x) return; if (src === 'scan') serPush(x); addMsg(x); if ($('addRes')) renderAddRes(); if ($('scanOut')) liveResume(true); });
   }
   else if (d.aen !== undefined) { addJaOff = !addJaOff; fillAddSets(); renderAddRes(); }
   else if (d.allsets !== undefined) { addSet = ''; fillAddSets(); renderAddRes(); }
   else if (d.rescan) { setCardLang(d.rescan); if (scanArgs && !scanBusy) scanCanvas(...scanArgs); }
-  else if (d.sadd) { addMsg(addOwned(d.sadd, scanLang, 'scan')); liveResume(true); }
-  else if (d.oundo) { undoAdd(d.oundo); const m = $('addMsg') || $('scanMsg'); if (m) m.hidden = true; renderAddRes(); }
+  else if (d.sadd) { const x = addOwned(d.sadd, scanLang, 'scan'); serPush(x); addMsg(x); liveResume(true); }
+  else if (d.oundo) { undoAdd(d.oundo); { let i = -1; ser.L.forEach((e, j) => { if (e.uid === d.oundo) i = j; }); if (i >= 0) { ser.L.splice(i, 1); serDraw(); } } const m = $('addMsg') || $('scanMsg'); if (m) m.hidden = true; renderAddRes(); }
   else if (d.own) { const x = owned.find(o => o.uid === d.own); if (x) openCard(x, x.lang, {own:x.uid}); }
   else if (d.oinc) { const x = owned.find(o => o.uid === d.oinc); if (x) { setQty(x, x.qty + 1); persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.odec) { const x = owned.find(o => o.uid === d.odec); if (x && x.qty > 1) { setQty(x, x.qty - 1); persistOwned(); $('oq').textContent = x.qty; } }
@@ -3166,7 +3370,7 @@ document.addEventListener('click', async ev => {
   else if (t.id === 'sSave') {
     LANGS.forEach(l => { const i = $('co_' + l.k); if (i) { const v = parseFloat(i.value); if (!isNaN(v)) settings.coef[l.k] = v; } });
     settings.bulk = Math.max(0, parseFloat($('sBulk').value) || 0);
-    settings.gradeCost = Math.max(0, parseFloat($('sGrade').value) || 0);
+    settings.gradeCost = Math.max(0, parseFloat($('sGrade').value) || 0); settings.gradeShip = Math.max(0, parseFloat($('sShip').value) || 0);
     const r = parseFloat($('sRate').value); settings.rateManual = r > 0 ? r : null;
     save(LS.set, settings); closeSheet(); render(); toast('Nastavení uloženo.');
   }
@@ -3178,6 +3382,7 @@ $('dlg').addEventListener('close', () => { stopCam(); scanStop(); camMode2(false
 $('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
 document.addEventListener('input', ev => {
   const t = ev.target;
+  if (t.classList.contains('fnin')) return fnShow(t);
   if (t.id === 'setFindQ') { setFind = t.value; setMax = 60; renderSetAll(); }
   else if (t.id === 'stQ') { st.q = t.value; st.max = 60; stGrid(); }
   else if (t.dataset.wt) { const x = wish.find(o => o.uid === t.dataset.wt); if (x) { x.target = t.value === '' ? null : Math.max(0, Number(t.value)); persistWish(); } }
@@ -3197,6 +3402,8 @@ document.addEventListener('input', ev => {
   else if (t.id === 'bxQ') { bxQ = t.value; renderBoxRows(); }
   else if (t.id === 'bxP') { bx.price = t.value === '' ? null : Math.max(0, Number(t.value)); const x = bx.rec && boxes.find(o => o.uid === bx.rec); if (x) { x.buy = bx.price; persistBoxes(); } boxVerdict(); clearTimeout(bxT); bxT = setTimeout(() => { const b = bx && boxCalc(bx.sid, bx.k); if (b && b.ev != null && $('bxO')) loadPool(bx.sid).then(P => { if ($('bxO')) boxOpenInfo(P, b); }).catch(() => {}); }, 350); }
   else if (t.id === 'sellQ') { sellQ = t.value; renderSellList(); }
+  else if (t.id === 'wpQ') { wpQ = t.value; renderWatchPick(); }
+  else if (t.id === 'serP') serVerdict();
   else if (t.dataset.oovr != null) { const x = owned.find(o => o.uid === t.dataset.oovr); if (x) { x.override = t.value === '' ? null : Number(t.value); persistOwned(); } }
   else if (t.dataset.ovr != null) { const h = draft.hits[+t.dataset.ovr]; if (h) { h.override = t.value === '' ? null : Number(t.value); saveDraft(); updLsc(); } }
 });
@@ -3210,6 +3417,8 @@ document.addEventListener('change', async ev => {
   else if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
   else if (t.id === 'addLang' || t.id === 'scanLang') { setCardLang(t.value); renderAddRes(); if (t.id === 'scanLang') { loadPaddle(scanLang).catch(() => {}); if (CJK(scanLang)) loadVisA(scanLang).catch(() => {}); } if (t.id === 'scanLang' && lvC && lvC.state !== 'busy') { liveLast = null; liveResume(true); } }
+  else if (t.dataset.wtg) { setTarget(t.dataset.wtg, t.value === '' ? null : Number(t.value)); if (view === 'hlidani' && !$('dlg').open) renderWatch(); }
+  else if (t.dataset.wbox) { const [sid, k] = t.dataset.wbox.split('|'); boxWatch(sid, k, t.value === '' ? null : Number(t.value)); }
   else if (t.dataset.olang) { const x = owned.find(o => o.uid === t.dataset.olang); if (x) {
     const old = x.loc && x.loc.id, L = x.lang = t.value; let c = null;
     if (CJK(L)) { try { const X = await loadAsia(L); c = (isJaLoc(x.loc) && X.byId.get(old)) || (X.byEn.get(x.id) || []).slice().sort((a, b) => a.x - b.x || b.s.b - a.s.b)[0] || null; } catch {} }
@@ -3252,6 +3461,7 @@ const NI = {
   grading:I('<path d="M12 3l2.600 2 3.300-.1.900 3.200 2.700 1.900-1.200 3.100 1.200 3.100-2.700 1.900-.9 3.200-3.300-.1L12 23l-2.600-1.800-3.300.1-.9-3.200-2.700-1.900 1.200-3.100L2.500 10l2.700-1.900.9-3.200 3.300.1z" transform="scale(.92) translate(1 -.6)"/><path d="m9 12 2 2 4-4"/>'),
   penize:I('<path d="M3 7h18v12H3zM3 7l3-3h12l3 3"/><circle cx="12" cy="13" r="2.500"/>'),
   trh:I('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+  hlidani:I('<path d="M6 9a6 6 0 0 1 12 0c0 6 2.500 7 2.500 7h-17S6 15 6 9M10 20h4"/><path d="M19 3l2 2M5 3 3 5"/>'),
   menu:I('<rect x="4" y="4" width="6" height="6" rx="1.500"/><rect x="14" y="4" width="6" height="6" rx="1.500"/><rect x="4" y="14" width="6" height="6" rx="1.500"/><rect x="14" y="14" width="6" height="6" rx="1.500"/>'),
 };
 // every place of the app, once: the side panel, the phone menu and the tabs are all drawn from this
@@ -3260,14 +3470,42 @@ const NAV = [
   {k:'sbirka', n:'Sbírka', c:'#3d8bff', c2:'#33e0ff', v:[['sbirka', 'Moje karty', 'Co máš a kolik to stojí'], ['sady', 'Sady', 'Co v nich je a co ti chybí'], ['wishlist', 'Wishlist', 'Karty, které chceš']]},
   {k:'boxy', n:'Boxy a ETB', c:'#a06bff', c2:'#ff6bcb', v:[['boxy', 'Poradce', 'Koupit, otevřít, prodat?'], ['mojeboxy', 'Moje boxy', 'Co máš doma zavřené'], ['nanecisto', 'Nanečisto', 'Otevři si box zadarmo']]},
   {k:'openingy', n:'Openingy', c:'#ff4d6d', c2:'#ff9d3c', v:[['historie', 'Historie', 'Všechno, co jsi otevřel'], ['statistiky', 'Statistiky', 'Bilance a nejlepší sady'], ['novy', 'Nový opening', 'Zapsat otevření']]},
-  {k:'penize', n:'Peníze a trh', c:'#35d07f', c2:'#b6ff5c', v:[['penize', 'Nákupy a prodeje', 'Kolik jsi opravdu vydělal'], ['trh', 'Trh', 'Co roste, padá a vychází']]},
-  {k:'grading', n:'Grading', c:'#ffc400', c2:'#ff7a1a', v:[['centering', 'Centering', 'Změř okraje a odhadni PSA'], ['grading', 'Co poslat', 'Které karty se vyplatí']]},
+  {k:'penize', n:'Peníze a trh', c:'#35d07f', c2:'#b6ff5c', v:[['penize', 'Nákupy a prodeje', 'Kolik jsi opravdu vydělal'], ['hlidani', 'Hlídání cen', 'Co zlevnilo a zdražilo'], ['trh', 'Trh', 'Co roste, padá a vychází']]},
+  {k:'grading', n:'Grading', c:'#ffc400', c2:'#ff7a1a', v:[['centering', 'Centering', 'Změř okraje a odhadni PSA'], ['grading', 'Vyplatí se PSA?', 'Které karty poslat na grading']]},
 ];
 const VIEWS = NAV.flatMap(g => g.v.map(x => x[0])), grpOf = v => NAV.find(g => g.v.some(x => x[0] === v)) || NAV[0];
 const navLink = ([v, n, d], long) => `<a href="#${v}" data-nav="${v}"><i>${NI[v]}</i><span><b>${n}</b>${long ? `<small>${d}</small>` : ''}</span></a>`;
+// "what do you want to do?": every page and the most used actions, found by any word (no diacritics needed)
+const KW = {domu:'domu home start prehled', sbirka:'karty sbirka hodnota moje graf', sady:'sada sady set kolekce chase co je uvnitr chybi', wishlist:'chci prani wishlist', boxy:'etb box booster bundle vyplati koupit otevrit prodat poradce', mojeboxy:'moje boxy doma zavrene sealed', nanecisto:'simulace zadarmo otevrit nanecisto zkusit', historie:'historie openingy otevrene seznam', statistiky:'statistiky bilance navratnost utraceno utratil vratilo nejlepsi nejhorsi sada graf balicek prumer opening', novy:'novy opening zapsat otevrel', penize:'penize nakup prodej vydelal utratil plus minus', trh:'trh ceny roste pada novinky vychazi', hlidani:'hlidat hlidani cena ceny cil upozorneni alert zlevnilo zdrazilo prodat koupit hranice etb box karta', centering:'centering okraje zmerit psa odhad znamka', grading:'psa grading gradovat vyplati poslat bgs cgc znamka poplatek postovne'};
+const FN_ACT = [['scan', 'Skenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', 'sken skenovat foto kamera vyfotit pridat kartu', 'cam'],
+  ['scanser', 'Skenovat víc karet za sebou', 'Série: každou poznanou kartu rovnou přidám', 'serie hromadne vic karet booster otevrel naskenovat vsechny najednou', 'cam'],
+  ['addopen', 'Najít kartu podle jména', 'A přidat ji do sbírky', 'najit hledat pridat jmeno rucne karta', 'search'],
+  ['buyopen', 'Koupil jsem', 'Kartu, box nebo něco dalšího', 'koupil nakup zaplatil', 'novy'],
+  ['sellopen', 'Prodal jsem', 'Kartu nebo box', 'prodal prodej', 'penize'],
+  ['wadd', 'Hlídat cenu', 'Až karta nebo box zlevní či zdraží', 'hlidat cenu cena cil alert upozornit zlevni zdrazi etb box karta', 'hlidani'],
+  ['cfg', 'Nastavení', 'Kurz, bulk, poplatek a poštovné za grading', 'nastaveni kurz bulk poplatek postovne koeficient grading', 'menu'],
+  ['cfg', 'Záloha dat', 'Přenos do jiného telefonu', 'zaloha export import prenos obnovit soubor', 'menu'],
+  ['acc', 'Účet', 'Přihlášení a synchronizace', 'ucet prihlasit synchronizace cloud odhlasit', 'menu']];
+const FN_STOP = new Set('a i v ve na do se si je jsem jsi mam muj moje co jak kde kolik chci chtel bych to ten ta ty za od pro po k s z u o mi me'.split(' '));
+function fnFind(q) {
+  const W0 = norm(q).replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(Boolean), W = W0.filter(w => !FN_STOP.has(w)); if (!W0.length) return []; if (!W.length) W.push(...W0);
+  const all = [...NAV.flatMap(g => g.v.map(([v, n, d]) => ({v, n, d, k:KW[v] || '', g:g.n, c:g.c, c2:g.c2, ico:NI[v]}))), ...FN_ACT.map(([a, n, d, k, ic]) => ({a, n, d, k, ico:ic === 'cam' ? ICON.cam : ic === 'search' ? ICON.search : NI[ic], c:'#ff7a1a', c2:'#ffc400'}))];
+  const need = Math.max(1, Math.ceil(W.length * 0.6));
+  return all.map(x => { const nm = norm(x.n).split(/[^a-z0-9]+/), rest = norm(x.d + ' ' + x.k + ' ' + (x.g || '')).split(/[^a-z0-9]+/); let sc = 0, hit = 0; for (const w of W) { const a = nm.some(t => t.startsWith(w)) ? 3 : rest.some(t => t.startsWith(w)) ? 1 : w.length > 3 && [...nm, ...rest].some(t => t.includes(w)) ? 0.5 : 0; if (a) { hit++; sc += a; } } if (hit < need) return null; return Object.assign(x, {sc}); }).filter(Boolean).sort((a, b) => b.sc - a.sc).slice(0, 8);
+}
+const fnHTML = q => { const L = fnFind(q); return L.length ? L.map(x => `${x.v ? `<a href="#${x.v}" data-nav="${x.v}"` : `<button type="button" data-fn="${x.a}"`} class="fnx" style="--ac:${x.c};--ac2:${x.c2}"><i>${x.ico}</i><span><b>${esc(x.n)}</b><small>${esc(x.d)}${x.g && x.g !== x.n ? ` · ${esc(x.g)}` : ''}</small></span>${x.v ? '</a>' : '</button>'}`).join('') : `<p class="mute fn0">Nic takového jsem nenašel. Zkus jiné slovo, třeba „cena“, „ETB“ nebo „PSA“.</p>`; };
+function fnShow(inp) { const box = inp.closest('.side,.menu'), q = inp.value.trim(); box.classList.toggle('q', !!q); box.querySelector('.fnr').innerHTML = q ? fnHTML(q) : ''; }
+// actions run through the same buttons the rest of the app uses
+function fnRun(a) {
+  if ($('menuD').open) $('menuD').close(); document.querySelectorAll('.fnin').forEach(i => { i.value = ''; fnShow(i); });
+  if (a === 'cfg') return openSettings(); if (a === 'acc') return openAccount();
+  const b = document.createElement('button'); b.type = 'button'; b.hidden = true; b.setAttribute('data-' + a, ''); document.body.appendChild(b); b.click(); b.remove();
+}
+const fnBox = id => `<div class="srch fns">${ICON.search}<input type="search" class="fnin" id="${id}" placeholder="${id === 'fnQs' ? 'Najít funkci…  /' : 'Co chceš udělat? Třeba „PSA“ nebo „ETB“'}" autocomplete="off" enterkeyhint="go" aria-label="Najít funkci"></div><div class="fnr" role="list"></div>`;
 function drawNav() {
+  $('side').querySelector('.brand').insertAdjacentHTML('afterend', fnBox('fnQs'));
   $('side').insertAdjacentHTML('beforeend', NAV.map(g => `<div class="sg" style="--ac:${g.c};--ac2:${g.c2}">${g.v.length > 1 ? `<h4>${g.n}</h4>` : ''}${g.v.map(x => navLink(x)).join('')}</div>`).join(''));
-  $('menuD').innerHTML = `<div class="mh"><b>Menu</b><button type="button" class="ib" data-menux aria-label="Zavřít menu">✕</button></div><div class="mg">${NAV.slice(1).map((g, i) => `<section style="--ac:${g.c};--ac2:${g.c2};--i:${i}"><h4>${g.n}</h4><div>${g.v.map(x => navLink(x, true)).join('')}</div></section>`).join('')}</div><div class="mf"><button type="button" class="btn sm" data-acc>Účet</button><button type="button" class="btn sm" data-cfg>Nastavení</button></div>`;
+  $('menuD').innerHTML = `<div class="mh"><b>Menu</b><button type="button" class="ib" data-menux aria-label="Zavřít menu">✕</button></div>${fnBox('fnQ')}<div class="mg">${NAV.slice(1).map((g, i) => `<section style="--ac:${g.c};--ac2:${g.c2};--i:${i}"><h4>${g.n}</h4><div>${g.v.map(x => navLink(x, true)).join('')}</div></section>`).join('')}</div><div class="mf"><button type="button" class="btn sm" data-acc>Účet</button><button type="button" class="btn sm" data-cfg>Nastavení</button></div>`;
 }
 function openMenu() { const d = $('menuD'); if (!d.open) { d.classList.remove('out'); d.showModal(); } }
 function closeMenu() { const d = $('menuD'); if (!d.open) return; if (RM.matches) { d.close(); return; } d.classList.add('out'); setTimeout(() => { d.classList.remove('out'); if (d.open) d.close(); }, 180); }
@@ -3283,7 +3521,7 @@ function drawTabs() {
 function openPlus() {
   const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
   sheet(`<div class="shd"><span class="grab"></span><h3>Co chceš přidat?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd qas">
-    ${row('data-goto="novy"', NI.boxy, 'Nový opening', 'Otevřel jsem balíček, ETB nebo box', '#ff4d6d')}${row('data-scan', ICON.cam, 'Naskenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', '#3d8bff')}${row('data-buyopen', NI.novy, 'Koupil jsem', 'Kartu, box nebo něco dalšího', '#a06bff')}${row('data-sellopen', NI.penize, 'Prodal jsem', 'Kartu nebo box', '#35d07f')}${row('data-goto="centering"', NI.centering, 'Změřit centering', 'A odhadnout známku PSA', '#ffc400')}</div>`);
+    ${row('data-goto="novy"', NI.boxy, 'Nový opening', 'Otevřel jsem balíček, ETB nebo box', '#ff4d6d')}${row('data-scan', ICON.cam, 'Naskenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', '#3d8bff')}${row('data-scanser', ICON.cam, 'Naskenovat víc karet', 'Třeba celý booster: každou kartu rovnou přidám', '#33e0ff')}${row('data-buyopen', NI.novy, 'Koupil jsem', 'Kartu, box nebo něco dalšího', '#a06bff')}${row('data-sellopen', NI.penize, 'Prodal jsem', 'Kartu nebo box', '#35d07f')}${row('data-goto="centering"', NI.centering, 'Změřit centering', 'A odhadnout známku PSA', '#ffc400')}</div>`);
 }
 
 // ---------------- BOXES: buy, open, keep or sell ----------------
@@ -3379,7 +3617,8 @@ function openBox(sid, k, o) {
    <div class="sbd bxd"><div class="bxhead">${prodShow(sid, k) || (g ? `<img src="${esc(g)}" alt="" class="logo">` : '')}<div><small>${esc(bkN(k))} · ${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')}</small><b>${kc(b.S)}</b><small>běžná cena na Cardmarketu</small></div></div>
      ${rec ? '' : `<div class="chips" style="margin:12px 0">${ks.map(([kk, n]) => `<button type="button" class="chip" data-box="${esc(sid)}|${kk}" aria-pressed="${kk === k}">${n}</button>`).join('')}</div>`}
      <div class="bxq">${rec ? '' : `<div class="seg"><button type="button" data-bxm="want" aria-pressed="${bx.mode === 'want'}">Chci ho koupit</button><button type="button" data-bxm="have" aria-pressed="${bx.mode === 'have'}">Mám ho doma</button></div>`}
-       <div class="field money"><label for="bxP">${bx.mode === 'want' ? 'Za kolik ho nabízejí?' : 'Za kolik jsi ho koupil?'}</label><input type="number" id="bxP" min="0" step="1" inputmode="numeric" placeholder="${Math.round(b.S)}" value="${bx.price ?? ''}"></div>${bx.mode === 'have' ? '<p class="note" style="margin:8px 0 0">Dostal jsi ho? Napiš 0.</p>' : ''}</div>
+       <div class="field money"><label for="bxP">${bx.mode === 'want' ? 'Za kolik ho nabízejí?' : 'Za kolik jsi ho koupil?'}</label><input type="number" id="bxP" min="0" step="1" inputmode="numeric" placeholder="${Math.round(b.S)}" value="${bx.price ?? ''}"></div>${bx.mode === 'have' ? '<p class="note" style="margin:8px 0 0">Dostal jsi ho? Napiš 0.</p>' : ''}
+       ${rec ? `<div class="field money" style="margin-top:10px"><label for="bxW">Hlídat prodej: dej mi vědět, až bude stát aspoň</label><input type="number" id="bxW" min="0" step="1" inputmode="numeric" data-wtg="${esc('b:' + rec.uid)}" placeholder="${Math.round(b.S * 1.15)}" value="${rec.sell || ''}"></div>` : bx.mode === 'want' ? (w => `<div class="field money" style="margin-top:10px"><label for="bxW">Hlídat cenu: dej mi vědět, až bude stát nejvýš</label><input type="number" id="bxW" min="0" step="1" inputmode="numeric" data-wbox="${esc(sid + '|' + k)}" placeholder="${Math.round(b.S * 0.9)}" value="${w ? w.t : ''}"></div>`)(bwList().find(x => x.sid === sid && x.k === k)) : ''}</div>
      <div id="bxV"></div>
      <div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Kdyby sis ho otevřel</h2></div><div id="bxO">${b.ev == null ? '<p class="mute">Pro tuhle sadu nemám šance na hity.</p>' : '<div class="load"><span class="spin"></span>Otevírám 4 000 boxů nanečisto…</div>'}</div>
      <button type="button" class="btn sm" data-goto="${esc(setHash('en|' + sid))}" style="margin-top:14px">Celá sada a chase karty</button>
@@ -3624,7 +3863,7 @@ const ntfBox = () => wish.some(x => x.target > 0) ? `<div class="ntf"><i>${I('<p
 // ---------------- HOME ----------------
 let bnT = null, cdT = null;
 function renderHome() {
-  const T = totals(), M = money(), val = M.cards + M.boxes, any = openings.length + owned.length + boxes.length > 0, W = wishHits();
+  const T = totals(), M = money(), val = M.cards + M.boxes, any = openings.length + owned.length + boxes.length > 0, WH = watchItems().filter(x => x.hit);
   const recent = T.ev.slice().sort((a, b) => (b.o.date || '').localeCompare(a.o.date || '') || (b.o.createdAt || 0) - (a.o.createdAt || 0)).slice(0, 8);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone, ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const qa = (act, ico, n, c, c2) => `<button type="button" class="qk" ${act} style="--ac:${c};--ac2:${c2}"><i>${ico}</i><b>${n}</b></button>`;
@@ -3634,7 +3873,7 @@ function renderHome() {
         ${any ? `<div class="hst"><a href="#sbirka"><span>Karty</span><b>${kc(M.cards)}</b></a><a href="#mojeboxy"><span>Boxy</span><b>${kc(M.boxes)}</b></a><a href="#penize"><span>${M.total >= 0 ? 'V plusu' : 'V minusu'}</span><b class="${M.total >= 0 ? 'pos' : 'neg'}">${kcs(M.total)}</b></a></div>` : '<button type="button" class="btn fire" data-plus>Začít</button>'}</div>
       <div class="hfan" id="heroFan" aria-hidden="true"></div></div>
     <div class="qks">${qa('data-scan', ICON.cam, 'Skenovat', '#3d8bff', '#33e0ff')}${qa('data-goto="novy"', NI.novy, 'Opening', '#ff2d55', '#ff9d3c')}${qa('data-goto="boxy"', NI.boxy, 'Vyplatí se box?', '#8a4dff', '#ff6bcb')}${qa('data-goto="nanecisto"', NI.nanecisto, 'Nanečisto', '#ff7a1a', '#ffc400')}</div>
-    ${W.length ? `<a class="up1 wnote" href="#wishlist"><div><b>${W.length === 1 ? `${esc((W[0].loc && W[0].loc.n) || W[0].name)} je pod tvojí cílovou cenou` : `${W.length} ${plural(W.length, 'karta', 'karty', 'karet')} z wishlistu pod cílovou cenou`}</b><small>${W.slice(0, 3).map(x => `${esc((x.loc && x.loc.n) || x.name)} ${kc(hitValue(x, x.lang))}`).join(' · ')}</small></div><span class="cd">Otevřít</span></a>` : ''}
+    ${WH.length ? `<a class="up1 wnote" href="#hlidani"><div><b>${WH.length === 1 ? `${esc(WH[0].name)}: cena ${WH[0].side === 'buy' ? 'klesla' : 'stoupla'} na tvoji hranici` : `${wCount(WH.length).replace(/^h/, 'H')} tvé hranice`}</b><small>${WH.slice(0, 3).map(x => `${esc(x.name)} ${kc(x.now)}`).join(' · ')}</small></div><span class="cd">Otevřít</span></a>` : ''}
     <div id="liveBox"><div class="load"><span class="spin"></span>Načítám novinky…</div></div>
     <div class="sh"><h2>Poslední openingy</h2>${openings.length ? '<a href="#historie">Všechny</a>' : ''}</div>
     ${recent.length ? `<div class="hrow">${recent.map(x => openingCard(x.o, x.e)).join('')}</div>` : `<div class="emptyb"><h3>Zatím prázdno</h3><p>Tvoje openingy se ukážou tady.</p><a class="btn fire" href="#novy">Zapsat opening</a></div>`}
@@ -3711,6 +3950,8 @@ function renderTrh() {
 
 // clicks of everything above
 function navClick(d, t) {
+  if (d.fn) { fnRun(d.fn); return true; }
+  if (d.nav !== undefined && t.classList.contains('fnx')) document.querySelectorAll('.fnin').forEach(i => { i.value = ''; fnShow(i); });
   if ((d.acc !== undefined || d.cfg !== undefined) && $('menuD').open) { $('menuD').close(); if (d.cfg !== undefined) openSettings(); else openAccount(); return true; }
   if (d.nav !== undefined || d.tab !== undefined) { if ($('menuD').open) closeMenu(); return false; }
   if (d.menu !== undefined) openMenu();
@@ -3770,6 +4011,7 @@ function render() {
   else if (view === 'nanecisto') renderNc();
   else if (view === 'penize') renderMoney();
   else if (view === 'trh') renderTrh();
+  else if (view === 'hlidani') renderWatch();
 }
 let entT = null, ntfWas = 'no';
 function route() {
@@ -3789,12 +4031,24 @@ function route() {
   if (view === 'novy' && draft.setId) ensureSetCards(draft.setId);
   render();
   if (changed) scrollTo(0, 0); else if (view === 'sady' && was !== setSel) scrollTo(0, setSel ? 0 : setY);
-  wishDot(); drawTabs();
+  wishDot(); watchDot(); drawTabs();
   if (view === 'wishlist') ntfState().then(x => { if (view === 'wishlist' && x !== ntfWas) { ntfWas = x; if (!$('dlg').open) renderWish(); } }).catch(() => {});
   if (!changed) return;
   const el = $('v-' + view); el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); clearTimeout(entT); entT = setTimeout(() => el.classList.remove('enter'), 1100);
 }
 addEventListener('hashchange', route);
+// the search: Enter opens the first result, "/" jumps into it, Esc empties it
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t.classList && t.classList.contains('fnin')) {
+    if (e.key === 'Enter') { const f = t.closest('.side,.menu').querySelector('.fnr .fnx'); if (f) { e.preventDefault(); f.click(); } }
+    else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; fnShow(t); }
+    return;
+  }
+  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !$('dlg').open) {
+    e.preventDefault(); const sd = $('fnQs'); if (sd && sd.offsetParent) sd.focus(); else { openMenu(); setTimeout(() => $('fnQ') && $('fnQ').focus(), 60); }
+  }
+});
 
 // ---------------- boot ----------------
 { // one-time: known states of records for the sync, without prices
@@ -3803,7 +4057,7 @@ addEventListener('hashchange', route);
 drawNav();
 view = '';
 route();
-loadSets(); loadRate(); loadSealed(); setTimeout(asiaBackfill, 2500); setTimeout(freshPrices, 3500); setTimeout(watchSave, 9000);
+loadSets(); loadRate(); loadSealed(); setTimeout(asiaBackfill, 2500); setTimeout(freshPrices, 3500); setTimeout(watchSave, 9000); setTimeout(() => { if (!freshP) watchCheck(); }, 12000);
 if (hasSess() || /[?&](code|error_description)=/.test(location.search)) loadSB().catch(() => {});
 Promise.resolve(window.IMG_FALLBACK || {}).then(d => {
   imgStatic = d || {};
