@@ -93,15 +93,55 @@ function loadSB() {
       const was = accUser && accUser.id;
       accUser = session ? session.user : null;
       if (ev === 'PASSWORD_RECOVERY') { recovering = true; setTimeout(openAccount, 0); }
+      if (!accUser && was && !leaving) setTimeout(() => accLost(was), 0);
       if (accUser && accUser.id !== was) { setTimeout(() => { sync(true); }, 0); }
       accUI();
     });
     const {data} = await sb.auth.getSession();
     accUser = data.session ? data.session.user : null;
+    if (accUser && accEnter(accUser.id)) render();
     if (/[?&](code|error_description)=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
     accUI();
     return sb;
   })().catch(e => { sbP = null; throw e; });
+}
+// every account keeps its own Pokémon: switching accounts puts the previous one's data aside instead of mixing it in
+const ACC_PARK = 'pot.park.', ACC_KEYS = [LS.open, LS.owned, LS.wish, LS.boxes, LS.trades, LS.sync, LS.draft, LS.set, 'pot.wseen.v1', 'pot.bwarn.v1'];
+let leaving = false;
+const accEmpty = () => !openings.length && !owned.length && !wish.length && !boxes.length && !trades.length;
+function accClear() {
+  openings = []; owned = []; wish = []; boxes = []; trades = []; draft = blankDraft(); settings = Object.assign({}, DEF_SETTINGS, {coef:{}}); wseen = [];
+  ACC_KEYS.forEach(k => { try { localStorage.removeItem(k); } catch {} });
+  ownLang = scanLang = 'en';
+}
+// who: an account id, or 'host' for what was made here without an account
+function accPark(who) {
+  if (!accEmpty()) {
+    try { localStorage.setItem(ACC_PARK + who, JSON.stringify({openings, owned, wish, boxes, trades, settings, draft, wseen, sync:load(LS.sync, null), t:Date.now()})); }
+    catch { if (who === 'host') return false; } // full storage: data made without an account has no other copy, so it stays
+  } else try { localStorage.removeItem(ACC_PARK + who); } catch {}
+  accClear(); return true;
+}
+function accUnpark(who) {
+  const D = load(ACC_PARK + who, null); if (!D) return false;
+  openings = D.openings || []; owned = D.owned || []; wish = D.wish || []; boxes = D.boxes || []; trades = D.trades || [];
+  settings = Object.assign({}, DEF_SETTINGS, D.settings || {}); draft = Object.assign(blankDraft(), D.draft || {}); wseen = D.wseen || [];
+  quietSave = true; save(LS.open, openings); save(LS.owned, owned); save(LS.wish, wish); save(LS.boxes, boxes); save(LS.trades, trades); save(LS.set, settings); save(LS.draft, draft); save('pot.wseen.v1', wseen); quietSave = false;
+  if (D.sync) save(LS.sync, D.sync); else try { localStorage.removeItem(LS.sync); } catch {}
+  try { localStorage.removeItem(ACC_PARK + who); } catch {}
+  ownLang = scanLang = settings.ownLang || 'en'; return true;
+}
+// make sure the data on this device belongs to this account before it is merged with the cloud
+function accEnter(id) {
+  const m = load(LS.sync, {}); if (m.uid === id) return false;
+  if (m.uid) accPark(m.uid); // somebody else's Pokémon go aside
+  if (load(ACC_PARK + id, null)) { if (!accEmpty() && !accPark('host')) return true; accUnpark(id); }
+  return true;
+}
+// the session ended by itself (expired, or signed out in another tab): hide this account's data, bring back what was here before
+function accLost(id) {
+  if (load(LS.sync, {}).uid === id) { accPark(id); accUnpark('host'); }
+  closeSheet(); render(); toast('Byl jsi odhlášen z účtu. Tvoje Pokémony jsou schované a vrátí se, až se znovu přihlásíš.');
 }
 function hashOf(v) {
   const s = JSON.stringify(v, (k, x) => k === '_t' ? undefined : x) || '';
@@ -123,6 +163,16 @@ async function sync(first) {
   syncing = true; syncErr = null; accUI();
   const uidNow = accUser.id;
   try {
+    if (accEnter(uidNow) && !$('dlg').open) render();
+    const {data:row, error} = await sb.from('user_data').select('data').eq('user_id', uidNow).maybeSingle();
+    if (error) throw error;
+    const R = (row && row.data) || {};
+    if (!accUser || accUser.id !== uidNow) return;
+    // Pokémon saved here without an account, and the account already has its own: ask before mixing them
+    if (!load(LS.sync, {}).uid && !accEmpty() && ['openings', 'owned', 'wish', 'boxes', 'trades'].some(k => (R[k] || []).length)) {
+      const n = openings.length, c = owned.length;
+      if (!confirm(`V tomhle zařízení máš uložené bez účtu ${n ? `${n} ${plural(n, 'opening', 'openingy', 'openingů')}` : ''}${n && c ? ' a ' : ''}${c ? `${c} ${plural(c, 'kartu', 'karty', 'karet')}` : ''}${!n && !c ? 'pár věcí' : ''}.\n\nPřidat to do účtu ${accUser.email}?\n\nKdyž dáš Zrušit, zůstanou schované v zařízení a vrátí se po odhlášení.`)) { accPark('host'); render(); }
+    }
     const now = Date.now(), meta = load(LS.sync, {});
     const known = meta.uid === uidNow ? meta.h || {} : {};
     // what changed or disappeared here since the last sync
@@ -133,9 +183,6 @@ async function sync(first) {
     Object.keys(known).forEach(k => { if (!have.has(k)) del[k] = Math.max(del[k] || 0, now); });
     let sT = meta.uid === uidNow ? meta.sT || 0 : 0;
     if (meta.uid !== uidNow || meta.sh !== hashOf(settings)) sT = now;
-    const {data:row, error} = await sb.from('user_data').select('data').eq('user_id', uidNow).maybeSingle();
-    if (error) throw error;
-    const R = (row && row.data) || {};
     // first sign-in on this device: account settings win over local defaults
     if (meta.uid !== uidNow && R.settings) sT = 0;
     Object.entries(R.del || {}).forEach(([k, v]) => { if (!(del[k] >= v)) del[k] = v; });
@@ -151,9 +198,9 @@ async function sync(first) {
     quietSave = true; save(LS.open, openings); save(LS.owned, owned); save(LS.wish, wish); save(LS.boxes, boxes); save(LS.trades, trades); save(LS.set, settings); quietSave = false;
     const h = {}; openings.forEach(o => h['id:' + o.id] = hashRec(o)); [...owned, ...wish, ...boxes, ...trades].forEach(x => h['uid:' + x.uid] = hashRec(x));
     save(LS.sync, {uid:uidNow, email:accUser.email, hv:2, h, sh:hashOf(settings), sT, del, last:Date.now()});
+    ownLang = scanLang = settings.ownLang || ownLang;
     if (hashOf([openings, owned, wish, boxes, trades, settings]) !== before) {
       freshAt = 0; setTimeout(freshPrices, 500);
-      ownLang = scanLang = settings.ownLang || ownLang;
       if (!$('dlg').open) render();
       if (first && openings.length > nLocal) toast(`Načteno z účtu: ${openings.length} ${plural(openings.length, 'opening', 'openingy', 'openingů')}, ${owned.length} ${plural(owned.length, 'karta', 'karty', 'karet')} ve sbírce.`);
     }
@@ -166,7 +213,7 @@ async function sync(first) {
 }
 const ago = t => { const s = Math.round((Date.now() - t) / 1000); return s < 10 ? 'právě teď' : s < 60 ? `před ${s} s` : s < 3600 ? `před ${Math.round(s / 60)} min` : s < 86400 ? `před ${Math.round(s / 3600)} h` : fmtDate(new Date(t).toISOString().slice(0, 10)); };
 function accUI() {
-  const b = $('accBtn'); if (b) { b.classList.toggle('on', !!accUser); b.classList.toggle('busy', syncing); b.setAttribute('aria-label', accUser ? `Účet – ${accUser.email}` : 'Přihlásit se'); }
+  const b = $('accBtn'); if (b) { b.dataset.ini = accUser ? (accUser.email || '?')[0].toUpperCase() : ''; b.classList.toggle('on', !!accUser); b.classList.toggle('busy', syncing); b.setAttribute('aria-label', accUser ? `Účet – ${accUser.email}` : 'Přihlásit se'); }
   const st = $('accSync'); if (st) st.innerHTML = syncStatus();
   const hb = $('accBox'); if (hb && accUser) hb.remove();
 }
@@ -203,9 +250,9 @@ function openAccount() {
      <div class="sbd">
        <div class="accme"><span class="av">${esc((accUser.email || '?')[0].toUpperCase())}</span><div><small>Přihlášen jako</small><b>${esc(accUser.email)}</b></div></div>
        <p class="accst" id="accSync">${syncStatus()}</p>
-       <p class="mute" style="font-size:14px">Openingy, sbírka i nastavení se ukládají do účtu samy. Přihlas se stejným e-mailem v mobilu i na počítači a všude uvidíš totéž.</p>
-       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn sm fire" data-accsync>Synchronizovat teď</button><button type="button" class="btn sm ghost" data-accout>Odhlásit se</button></div>
-       <p class="note">Po odhlášení se data z tohoto zařízení smažou – v účtu zůstanou a po přihlášení se vrátí.${m.last ? '' : ' Zatím ale nic synchronizováno nebylo.'}</p>
+       <p class="mute" style="font-size:14px">Každý účet má svoje vlastní openingy, sbírku, hlídání cen i nastavení. Ukládají se do účtu samy. Přihlas se stejným e-mailem v mobilu i na počítači a všude uvidíš totéž.</p>
+       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn sm fire" data-accsync>Synchronizovat teď</button><button type="button" class="btn sm ghost" data-accother>Přihlásit jiný účet</button><button type="button" class="btn sm ghost" data-accout>Odhlásit se</button></div>
+       <p class="note">Po odhlášení se tvoje data z tohoto zařízení schovají. V účtu zůstanou a po přihlášení se vrátí. Kdo se tu přihlásí jiným účtem, uvidí jen svoje Pokémony.${m.last ? '' : ' Zatím ale nic synchronizováno nebylo.'}</p>
      </div>`);
     return;
   }
@@ -249,14 +296,18 @@ async function accSubmit(form) {
   } catch (e) { accNote(esc(authMsg(e))); }
   finally { if ($('aGo')) $('aGo').disabled = false; }
 }
-async function accLogout() {
+async function accLogout(other) {
   const b = document.querySelector('[data-accout]'); if (b) b.disabled = true;
-  clearTimeout(syncT); await sync();
-  if (syncErr && !confirm('Poslední změny se nepodařilo uložit do účtu a po odhlášení se ztratí. Odhlásit i tak?')) { if (b) b.disabled = false; return; }
+  leaving = true; clearTimeout(syncT); await sync();
+  const id = accUser && accUser.id, lost = !!syncErr;
   try { await sb.auth.signOut(); } catch {}
-  accUser = null; openings = []; owned = []; wish = []; boxes = []; trades = []; draft = blankDraft();
-  [LS.open, LS.owned, LS.wish, LS.boxes, LS.trades, LS.sync, LS.draft].forEach(k => { try { localStorage.removeItem(k); } catch {} });
-  closeSheet(); accUI(); render(); toast('Odhlášeno. Data jsou v bezpečí v účtu.');
+  accUser = null;
+  // saved in the account: nothing of it stays here. Not saved: it waits here for the next sign-in
+  if (lost && id) accPark(id); else { accClear(); if (id) try { localStorage.removeItem(ACC_PARK + id); } catch {} }
+  accUnpark('host'); leaving = false;
+  closeSheet(); accUI(); render();
+  if (other) { accMode = 'in'; openAccount(); }
+  toast(lost ? 'Odhlášeno. Poslední změny se nestihly uložit – počkají tady a odešlou se, až se znovu přihlásíš.' : other ? 'Odhlášeno. Přihlas se jiným účtem.' : 'Odhlášeno. Tvoje Pokémony jsou v bezpečí v účtu.');
 }
 document.addEventListener('submit', e => { if (e.target.id === 'accForm' || e.target.id === 'pwForm') { e.preventDefault(); accSubmit(e.target); } });
 addEventListener('online', () => scheduleSync(500));
@@ -737,6 +788,7 @@ function renderProdStep() {
       ${draft.gift ? `<div class="field money big" style="grid-column:1/-1"><label for="fWorth">Kolik běžně stojí</label><input type="number" id="fWorth" min="0" step="1" inputmode="numeric" value="${esc(Math.round(giftWorth(draft)))}"></div><p class="note" style="margin:0;grid-column:1/-1">Do útraty se počítá 0 Kč. Hodnocení porovná karty s touhle cenou, takže dárek nedostane 10/10 jen proto, že byl zadarmo.</p>` : `<div class="field money big" style="grid-column:1/-1"><label for="fPrice">Za kolik jsi to koupil</label><input type="number" id="fPrice" min="0" step="1" inputmode="numeric" value="${esc(draft.price)}"></div>`}
       <div class="field"><label for="fPacks">Počet balíčků</label><input type="number" id="fPacks" min="0" step="1" inputmode="numeric" value="${esc(draft.packs)}"></div>
       <div class="field"><label for="fDate">Datum</label><input type="date" id="fDate" value="${esc(draft.date || todayStr())}"></div>
+      <p class="note" id="budN" style="grid-column:1/-1;margin:0"${budHint(draft.gift ? 0 : Number(draft.price) || 0, draft.date, draftOld()) ? '' : ' hidden'}>${budHint(draft.gift ? 0 : Number(draft.price) || 0, draft.date, draftOld())}</p>
       <div class="field" style="grid-column:1/-1"><label for="fPlace">${draft.gift ? 'Od koho nebo k čemu (nepovinné)' : 'Kde koupeno (nepovinné)'}</label><input type="text" id="fPlace" placeholder="${draft.gift ? 'Vánoce, narozeniny, babička…' : 'Alza, Smarty, burza, kamarád…'}" value="${esc(draft.place)}"></div>
     </div>`;
 }
@@ -2725,7 +2777,7 @@ function wRow(x) {
   const line = !x.now ? 'Cenu zatím neznám' : x.hit ? `<b class="pos">✓ ${buy ? 'Pod' : 'Nad'} hranicí o ${kc(d)}</b>` : `${buy ? 'Musí zlevnit' : 'Musí zdražit'} o ${kc(d)} (${dec(d / x.now * 100, 0)} %)`;
   return `<div class="wrw${x.hit ? ' ok' : ''}"><button type="button" class="gcard" ${x.act}>${x.pic}<span><b>${esc(x.name)}</b><small>${esc(x.sub)}</small><small>Teď ${x.now ? kc(x.now) : '—'}${ch != null && Math.abs(ch) >= 0.5 ? ` · <em class="${(ch >= 0) === !buy ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch), 0)} % od nastavení</em>` : ''}</small></span></button>
     <div class="wside"><label class="money wtg"><span>${buy ? 'Koupit nejvýš za' : 'Prodat aspoň za'}</span><input type="number" min="0" step="1" inputmode="numeric" data-wtg="${esc(x.key)}" value="${Math.round(x.t)}"></label><small>${line}</small><i class="wbar"><i style="width:${pct}%"></i></i></div>
-    <button type="button" class="ib wx" data-wrmv="${esc(x.key)}" aria-label="Přestat hlídat: ${esc(x.name)}">✕</button></div>`;
+    ${x.side === 'sell' && x.hit ? `<button type="button" class="btn sm fire wsl" data-lst="${esc(x.key[0] === 'b' ? 'box:' + x.key.slice(2) : x.key.slice(2))}">Prodat</button>` : ''}<button type="button" class="ib wx" data-wrmv="${esc(x.key)}" aria-label="Přestat hlídat: ${esc(x.name)}">✕</button></div>`;
 }
 const wOpts = () => {
   const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
@@ -2777,7 +2829,7 @@ function watchPicked(key) {
   setTimeout(() => { const i = document.querySelector(`[data-wtg="${CSS.escape(k2)}"]`); if (i) { i.scrollIntoView({block:'center', behavior:RM.matches ? 'auto' : 'smooth'}); i.focus({preventScroll:true}); i.select(); } }, 350);
 }
 // in a card's detail (collection or opening) and in a box's detail
-const sellBlock = ref => { const r = cgRec(ref); if (!r) return ''; const now = hitValue(r.x, r.lang); return `<div class="wblk"><div class="field money"><label for="wSell">Hlídat prodej: dej mi vědět, až bude stát aspoň</label><input type="number" id="wSell" min="0" step="1" inputmode="numeric" data-wtg="${esc('s:' + ref)}" placeholder="${now ? Math.round(now * 1.15) : 'cena'}" value="${r.x.sell || ''}"></div></div>`; };
+const sellBlock = ref => { const r = cgRec(ref); if (!r) return ''; const now = hitValue(r.x, r.lang); return `<div class="wblk"><div class="field money"><label for="wSell">Hlídat prodej: dej mi vědět, až bude stát aspoň</label><input type="number" id="wSell" min="0" step="1" inputmode="numeric" data-wtg="${esc('s:' + ref)}" placeholder="${now ? Math.round(now * 1.15) : 'cena'}" value="${r.x.sell || ''}"></div><button type="button" class="btn sm ghost" data-lst="${esc(ref)}" style="margin-top:10px;width:100%">Chci ji prodat: cena a hotový inzerát</button></div>`; };
 function watchClick(d) {
   if (d.wadd !== undefined) { if (view !== 'hlidani') location.hash = 'hlidani'; openWatchAdd(); }
   else if (d.wpk) openWatchPick(d.wpk);
@@ -2873,6 +2925,7 @@ function openSettings() {
       <div class="field money"><label for="sBulk">Bulk za balíček</label><input type="number" id="sBulk" min="0" step="1" value="${settings.bulk}"></div>
       <div class="field"><label for="sGrade">Cena gradingu za kartu (EUR)</label><input type="number" id="sGrade" min="0" step="1" value="${settings.gradeCost}"></div>
       <div class="field money"><label for="sShip">Poštovné a pojištění na PSA za kartu</label><input type="number" id="sShip" min="0" step="10" value="${settings.gradeShip ?? 150}"></div>
+      <div class="field money"><label for="sBud">Měsíční rozpočet (prázdné = vypnuto)</label><input type="number" id="sBud" min="0" step="50" value="${budget() || ''}"></div>
       <div class="field"><label for="sRate">Kurz Kč/EUR (prázdné = ECB ${dec(rateInfo.rate, 3)})</label><input type="number" id="sRate" min="0" step="0.01" value="${settings.rateManual || ''}"></div>
     </div>
    </div>
@@ -3286,7 +3339,7 @@ const findHit = key => { const [oid, hid] = String(key).split('|'); const o = op
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
-  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d)) return;
+  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d) || budDo(d) || lstDo(d)) return;
   if (d.cgown != null) { const r = cgRec(d.cgown), x = r ? {h:r.x, lang:r.lang} : cgLast; if (x) openCentering(cgCardOf(x.h, x.lang, r && r.ref)); return; }
   if (d.cgscan != null) { const top = scanTop; openCentering(top && cgCardOf(top.h, top.lang), scanShot); return; }
   if (d.lang) {
@@ -3365,16 +3418,17 @@ document.addEventListener('click', async ev => {
   else if (d.accmode) { accMode = d.accmode; openAccount(); }
   else if (d.accsync !== undefined) { loadSB().then(() => sync()); }
   else if (d.accout !== undefined) accLogout();
+  else if (d.accother !== undefined) accLogout(true);
   else if (t.id === 'exportBtn') exportData();
   else if (t.id === 'installBtn' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; render(); }); }
   else if (t.id === 'sSave') {
     LANGS.forEach(l => { const i = $('co_' + l.k); if (i) { const v = parseFloat(i.value); if (!isNaN(v)) settings.coef[l.k] = v; } });
     settings.bulk = Math.max(0, parseFloat($('sBulk').value) || 0);
-    settings.gradeCost = Math.max(0, parseFloat($('sGrade').value) || 0); settings.gradeShip = Math.max(0, parseFloat($('sShip').value) || 0);
+    settings.gradeCost = Math.max(0, parseFloat($('sGrade').value) || 0); settings.gradeShip = Math.max(0, parseFloat($('sShip').value) || 0); { const v = Math.round(parseFloat($('sBud').value) || 0); if (v > 0) settings.budget = v; else delete settings.budget; }
     const r = parseFloat($('sRate').value); settings.rateManual = r > 0 ? r : null;
     save(LS.set, settings); closeSheet(); render(); toast('Nastavení uloženo.');
   }
-  else if (t.id === 'sReset') { settings = Object.assign({}, DEF_SETTINGS, {coef:{}}); save(LS.set, settings); openSettings(); render(); }
+  else if (t.id === 'sReset') { const keep = {}; ['bw', 'budget', 'ownLang', 'lpf', 'lcond'].forEach(k => { if (settings[k] != null) keep[k] = settings[k]; }); settings = Object.assign({}, DEF_SETTINGS, {coef:{}}, keep); save(LS.set, settings); openSettings(); render(); }
   else if (t.id === 'toastU') { if (undoFn) undoFn(); undoFn = null; $('toast').hidden = true; }
 });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } } });
@@ -3391,16 +3445,18 @@ document.addEventListener('input', ev => {
   else if (t.id === 'hitQ') { hitQuery = t.value; if (hitScope === 'all') searchGlobal(hitQuery); else { const rf = $('rfil'); if (rf) rf.style.display = hitQuery ? 'none' : ''; renderGallery(); } }
   else if (t.id === 'histQ') { histQuery = t.value; const keep = t.selectionStart; renderHistory(); const n = $('histQ'); n.focus(); n.setSelectionRange(keep, keep); }
   else if (t.id === 'fWorth') { draft.worth = t.value === '' ? null : Number(t.value); saveDraft(); updLsc(); }
-  else if (t.id === 'fPrice') { draft.price = t.value === '' ? '' : Number(t.value); draft.priceTouched = true; saveDraft(); updLsc(); }
+  else if (t.id === 'fPrice') { draft.price = t.value === '' ? '' : Number(t.value); draft.priceTouched = true; saveDraft(); updLsc(); budUpd(draft.gift ? 0 : Number(draft.price) || 0, draft.date, draftOld()); }
   else if (t.id === 'fPacks') { draft.packs = t.value === '' ? '' : Number(t.value); saveDraft(); updLsc(); }
-  else if (t.id === 'fDate') { draft.date = t.value; saveDraft(); }
+  else if (t.id === 'fDate') { draft.date = t.value; saveDraft(); budUpd(draft.gift ? 0 : Number(draft.price) || 0, draft.date, draftOld()); }
   else if (t.id === 'fPlace') { draft.place = t.value; saveDraft(); }
   else if (t.id === 'fExtra') { draft.extra = t.value === '' ? 0 : Number(t.value); saveDraft(); renderFoot(); updLsc(); }
   else if (t.id === 'addQ') { addQ = t.value; renderAddRes(); }
   else if (t.dataset.obuy) { const x = owned.find(o => o.uid === t.dataset.obuy); if (x) { if (t.value === '') delete x.buy; else x.buy = Math.max(0, Number(t.value)); persistOwned(); } }
   else if (t.dataset.trc) { const x = trades.find(o => o.uid === t.dataset.trc); if (x) { x.cost = t.value === '' ? null : Math.max(0, Number(t.value)); persistTrades(); } }
   else if (t.id === 'bxQ') { bxQ = t.value; renderBoxRows(); }
-  else if (t.id === 'bxP') { bx.price = t.value === '' ? null : Math.max(0, Number(t.value)); const x = bx.rec && boxes.find(o => o.uid === bx.rec); if (x) { x.buy = bx.price; persistBoxes(); } boxVerdict(); clearTimeout(bxT); bxT = setTimeout(() => { const b = bx && boxCalc(bx.sid, bx.k); if (b && b.ev != null && $('bxO')) loadPool(bx.sid).then(P => { if ($('bxO')) boxOpenInfo(P, b); }).catch(() => {}); }, 350); }
+  else if (lstInput(t)) {}
+  else if (t.id === 'sfP' && sale && sale.kind === 'buy') budUpd(Number(t.value) || 0, ($('sfD') || {}).value);
+  else if (t.id === 'bxP') { if (bx.mode === 'have' && !bx.rec) budUpd(Number(t.value) || 0, todayStr()); bx.price = t.value === '' ? null : Math.max(0, Number(t.value)); const x = bx.rec && boxes.find(o => o.uid === bx.rec); if (x) { x.buy = bx.price; persistBoxes(); } boxVerdict(); clearTimeout(bxT); bxT = setTimeout(() => { const b = bx && boxCalc(bx.sid, bx.k); if (b && b.ev != null && $('bxO')) loadPool(bx.sid).then(P => { if ($('bxO')) boxOpenInfo(P, b); }).catch(() => {}); }, 350); }
   else if (t.id === 'sellQ') { sellQ = t.value; renderSellList(); }
   else if (t.id === 'wpQ') { wpQ = t.value; renderWatchPick(); }
   else if (t.id === 'serP') serVerdict();
@@ -3476,21 +3532,23 @@ const NAV = [
 const VIEWS = NAV.flatMap(g => g.v.map(x => x[0])), grpOf = v => NAV.find(g => g.v.some(x => x[0] === v)) || NAV[0];
 const navLink = ([v, n, d], long) => `<a href="#${v}" data-nav="${v}"><i>${NI[v]}</i><span><b>${n}</b>${long ? `<small>${d}</small>` : ''}</span></a>`;
 // "what do you want to do?": every page and the most used actions, found by any word (no diacritics needed)
-const KW = {domu:'domu home start prehled', sbirka:'karty sbirka hodnota moje graf', sady:'sada sady set kolekce chase co je uvnitr chybi', wishlist:'chci prani wishlist', boxy:'etb box booster bundle vyplati koupit otevrit prodat poradce', mojeboxy:'moje boxy doma zavrene sealed', nanecisto:'simulace zadarmo otevrit nanecisto zkusit', historie:'historie openingy otevrene seznam', statistiky:'statistiky bilance navratnost utraceno utratil vratilo nejlepsi nejhorsi sada graf balicek prumer opening', novy:'novy opening zapsat otevrel', penize:'penize nakup prodej vydelal utratil plus minus', trh:'trh ceny roste pada novinky vychazi', hlidani:'hlidat hlidani cena ceny cil upozorneni alert zlevnilo zdrazilo prodat koupit hranice etb box karta', centering:'centering okraje zmerit psa odhad znamka', grading:'psa grading gradovat vyplati poslat bgs cgc znamka poplatek postovne'};
+const KW = {domu:'domu home start prehled', sbirka:'karty sbirka hodnota moje graf', sady:'sada sady set kolekce chase co je uvnitr chybi', wishlist:'chci prani wishlist', boxy:'etb box booster bundle vyplati koupit otevrit prodat poradce', mojeboxy:'moje boxy doma zavrene sealed', nanecisto:'simulace zadarmo otevrit nanecisto zkusit', historie:'historie openingy otevrene seznam', statistiky:'statistiky bilance navratnost utraceno utratil vratilo nejlepsi nejhorsi sada graf balicek prumer opening', novy:'novy opening zapsat otevrel', penize:'penize nakup prodej vydelal utratil plus minus rozpocet', trh:'trh ceny roste pada novinky vychazi', hlidani:'hlidat hlidani cena ceny cil upozorneni alert zlevnilo zdrazilo prodat koupit hranice etb box karta', centering:'centering okraje zmerit psa odhad znamka', grading:'psa grading gradovat vyplati poslat bgs cgc znamka poplatek postovne'};
 const FN_ACT = [['scan', 'Skenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', 'sken skenovat foto kamera vyfotit pridat kartu', 'cam'],
   ['scanser', 'Skenovat víc karet za sebou', 'Série: každou poznanou kartu rovnou přidám', 'serie hromadne vic karet booster otevrel naskenovat vsechny najednou', 'cam'],
   ['addopen', 'Najít kartu podle jména', 'A přidat ji do sbírky', 'najit hledat pridat jmeno rucne karta', 'search'],
   ['buyopen', 'Koupil jsem', 'Kartu, box nebo něco dalšího', 'koupil nakup zaplatil', 'novy'],
   ['sellopen', 'Prodal jsem', 'Kartu nebo box', 'prodal prodej', 'penize'],
+  ['lstpick', 'Chci prodat', 'Cena a hotový inzerát na Vinted nebo Bazoš', 'prodat prodam inzerat vinted bazos cardmarket facebook marketplace cena kartu karty box', 'penize'],
+  ['budset', 'Měsíční rozpočet', 'Kolik chci za měsíc utratit', 'rozpocet limit utrata mesic mesicne utratit kapesne setrit', 'penize'],
   ['wadd', 'Hlídat cenu', 'Až karta nebo box zlevní či zdraží', 'hlidat cenu cena cil alert upozornit zlevni zdrazi etb box karta', 'hlidani'],
   ['cfg', 'Nastavení', 'Kurz, bulk, poplatek a poštovné za grading', 'nastaveni kurz bulk poplatek postovne koeficient grading', 'menu'],
   ['cfg', 'Záloha dat', 'Přenos do jiného telefonu', 'zaloha export import prenos obnovit soubor', 'menu'],
   ['acc', 'Účet', 'Přihlášení a synchronizace', 'ucet prihlasit synchronizace cloud odhlasit', 'menu']];
-const FN_STOP = new Set('a i v ve na do se si je jsem jsi mam muj moje co jak kde kolik chci chtel bych to ten ta ty za od pro po k s z u o mi me'.split(' '));
+const FN_STOP = new Set('a i v ve na do se si je jsem jsi mam muj moje co jak kde kolik chci chtel bych to ten ta ty za od pro po k s z u o mi me muzu muze potrebuju chtela bys nejak'.split(' '));
 function fnFind(q) {
   const W0 = norm(q).replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(Boolean), W = W0.filter(w => !FN_STOP.has(w)); if (!W0.length) return []; if (!W.length) W.push(...W0);
   const all = [...NAV.flatMap(g => g.v.map(([v, n, d]) => ({v, n, d, k:KW[v] || '', g:g.n, c:g.c, c2:g.c2, ico:NI[v]}))), ...FN_ACT.map(([a, n, d, k, ic]) => ({a, n, d, k, ico:ic === 'cam' ? ICON.cam : ic === 'search' ? ICON.search : NI[ic], c:'#ff7a1a', c2:'#ffc400'}))];
-  const need = Math.max(1, Math.ceil(W.length * 0.6));
+  const need = Math.max(1, Math.round(W.length * 0.5));
   return all.map(x => { const nm = norm(x.n).split(/[^a-z0-9]+/), rest = norm(x.d + ' ' + x.k + ' ' + (x.g || '')).split(/[^a-z0-9]+/); let sc = 0, hit = 0; for (const w of W) { const a = nm.some(t => t.startsWith(w)) ? 3 : rest.some(t => t.startsWith(w)) ? 1 : w.length > 3 && [...nm, ...rest].some(t => t.includes(w)) ? 0.5 : 0; if (a) { hit++; sc += a; } } if (hit < need) return null; return Object.assign(x, {sc}); }).filter(Boolean).sort((a, b) => b.sc - a.sc).slice(0, 8);
 }
 const fnHTML = q => { const L = fnFind(q); return L.length ? L.map(x => `${x.v ? `<a href="#${x.v}" data-nav="${x.v}"` : `<button type="button" data-fn="${x.a}"`} class="fnx" style="--ac:${x.c};--ac2:${x.c2}"><i>${x.ico}</i><span><b>${esc(x.n)}</b><small>${esc(x.d)}${x.g && x.g !== x.n ? ` · ${esc(x.g)}` : ''}</small></span>${x.v ? '</a>' : '</button>'}`).join('') : `<p class="mute fn0">Nic takového jsem nenašel. Zkus jiné slovo, třeba „cena“, „ETB“ nebo „PSA“.</p>`; };
@@ -3521,7 +3579,7 @@ function drawTabs() {
 function openPlus() {
   const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
   sheet(`<div class="shd"><span class="grab"></span><h3>Co chceš přidat?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd qas">
-    ${row('data-goto="novy"', NI.boxy, 'Nový opening', 'Otevřel jsem balíček, ETB nebo box', '#ff4d6d')}${row('data-scan', ICON.cam, 'Naskenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', '#3d8bff')}${row('data-scanser', ICON.cam, 'Naskenovat víc karet', 'Třeba celý booster: každou kartu rovnou přidám', '#33e0ff')}${row('data-buyopen', NI.novy, 'Koupil jsem', 'Kartu, box nebo něco dalšího', '#a06bff')}${row('data-sellopen', NI.penize, 'Prodal jsem', 'Kartu nebo box', '#35d07f')}${row('data-goto="centering"', NI.centering, 'Změřit centering', 'A odhadnout známku PSA', '#ffc400')}</div>`);
+    ${row('data-goto="novy"', NI.boxy, 'Nový opening', 'Otevřel jsem balíček, ETB nebo box', '#ff4d6d')}${row('data-scan', ICON.cam, 'Naskenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', '#3d8bff')}${row('data-scanser', ICON.cam, 'Naskenovat víc karet', 'Třeba celý booster: každou kartu rovnou přidám', '#33e0ff')}${row('data-buyopen', NI.novy, 'Koupil jsem', 'Kartu, box nebo něco dalšího', '#a06bff')}${row('data-lstpick', NI.penize, 'Chci prodat', 'Cena a hotový inzerát na Vinted nebo Bazoš', '#33e0ff')}${row('data-sellopen', NI.penize, 'Prodal jsem', 'Kartu nebo box', '#35d07f')}${row('data-goto="centering"', NI.centering, 'Změřit centering', 'A odhadnout známku PSA', '#ffc400')}</div>`);
 }
 
 // ---------------- BOXES: buy, open, keep or sell ----------------
@@ -3617,14 +3675,14 @@ function openBox(sid, k, o) {
    <div class="sbd bxd"><div class="bxhead">${prodShow(sid, k) || (g ? `<img src="${esc(g)}" alt="" class="logo">` : '')}<div><small>${esc(bkN(k))} · ${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')}</small><b>${kc(b.S)}</b><small>běžná cena na Cardmarketu</small></div></div>
      ${rec ? '' : `<div class="chips" style="margin:12px 0">${ks.map(([kk, n]) => `<button type="button" class="chip" data-box="${esc(sid)}|${kk}" aria-pressed="${kk === k}">${n}</button>`).join('')}</div>`}
      <div class="bxq">${rec ? '' : `<div class="seg"><button type="button" data-bxm="want" aria-pressed="${bx.mode === 'want'}">Chci ho koupit</button><button type="button" data-bxm="have" aria-pressed="${bx.mode === 'have'}">Mám ho doma</button></div>`}
-       <div class="field money"><label for="bxP">${bx.mode === 'want' ? 'Za kolik ho nabízejí?' : 'Za kolik jsi ho koupil?'}</label><input type="number" id="bxP" min="0" step="1" inputmode="numeric" placeholder="${Math.round(b.S)}" value="${bx.price ?? ''}"></div>${bx.mode === 'have' ? '<p class="note" style="margin:8px 0 0">Dostal jsi ho? Napiš 0.</p>' : ''}
+       <div class="field money"><label for="bxP">${bx.mode === 'want' ? 'Za kolik ho nabízejí?' : 'Za kolik jsi ho koupil?'}</label><input type="number" id="bxP" min="0" step="1" inputmode="numeric" placeholder="${Math.round(b.S)}" value="${bx.price ?? ''}"></div>${rec ? '' : `<p class="note" id="budN" style="margin:8px 0 0"${bx.mode === 'have' && budHint(bx.price, todayStr()) ? '' : ' hidden'}>${bx.mode === 'have' ? budHint(bx.price, todayStr()) : ''}</p>`}${bx.mode === 'have' ? '<p class="note" style="margin:8px 0 0">Dostal jsi ho? Napiš 0.</p>' : ''}
        ${rec ? `<div class="field money" style="margin-top:10px"><label for="bxW">Hlídat prodej: dej mi vědět, až bude stát aspoň</label><input type="number" id="bxW" min="0" step="1" inputmode="numeric" data-wtg="${esc('b:' + rec.uid)}" placeholder="${Math.round(b.S * 1.15)}" value="${rec.sell || ''}"></div>` : bx.mode === 'want' ? (w => `<div class="field money" style="margin-top:10px"><label for="bxW">Hlídat cenu: dej mi vědět, až bude stát nejvýš</label><input type="number" id="bxW" min="0" step="1" inputmode="numeric" data-wbox="${esc(sid + '|' + k)}" placeholder="${Math.round(b.S * 0.9)}" value="${w ? w.t : ''}"></div>`)(bwList().find(x => x.sid === sid && x.k === k)) : ''}</div>
      <div id="bxV"></div>
      <div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Kdyby sis ho otevřel</h2></div><div id="bxO">${b.ev == null ? '<p class="mute">Pro tuhle sadu nemám šance na hity.</p>' : '<div class="load"><span class="spin"></span>Otevírám 4 000 boxů nanečisto…</div>'}</div>
      <button type="button" class="btn sm" data-goto="${esc(setHash('en|' + sid))}" style="margin-top:14px">Celá sada a chase karty</button>
      <div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Jak se vyvíjí cena</h2></div><div class="lc" id="bxCh"></div>
      <p class="note">Průměr je spočítaný ze šancí na hity, které změřila komunita na tisících balíčků${b.s.est ? ' (u téhle nové sady zatím podle tří předchozích)' : ''}, a z dnešních cen karet. Promo karty a doplňky z krabice v něm nejsou. Horní odhad za rok počítá s růstem jako loni, dolní s polovinou. Ceny můžou i klesnout.</p></div>
-   <div class="sft">${rec ? `<button type="button" class="btn sm ghost" data-mbrm="${esc(rec.uid)}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm" data-sell="box:${esc(rec.uid)}">Prodal jsem</button><button type="button" class="btn sm fire" data-mbopen="${esc(rec.uid)}">Otevřel jsem</button>` : `${b.ev != null ? `<button type="button" class="btn sm ghost" data-ncgo="${esc(sid)}|${k}">Otevřít nanečisto</button>` : ''}<span class="sp"></span><button type="button" class="btn sm fire" data-mbadd>Přidat do mých boxů</button>`}</div>`);
+   <div class="sft">${rec ? `<button type="button" class="btn sm ghost" data-mbrm="${esc(rec.uid)}" style="color:var(--bad)">Odebrat</button><span class="sp"></span><button type="button" class="btn sm" data-lst="box:${esc(rec.uid)}">Chci prodat</button><button type="button" class="btn sm fire" data-mbopen="${esc(rec.uid)}">Otevřel jsem</button>` : `${b.ev != null ? `<button type="button" class="btn sm ghost" data-ncgo="${esc(sid)}|${k}">Otevřít nanečisto</button>` : ''}<span class="sp"></span><button type="button" class="btn sm fire" data-mbadd>Přidat do mých boxů</button>`}</div>`);
   boxVerdict();
   const P = boxD.days.map((d, i) => ({n:dayNo(d), v:b.x.h[i] == null ? null : b.x.h[i] * rate()})).filter(p => p.v != null), t = dayNo(todayStr()); if (P.length && P[P.length - 1].n < t) P.push({n:t, v:b.S});
   if (P.length > 2) lcMount($('bxCh'), {pts:P, est:dayNo(boxD.r)}, {range:'y', note:P[0].n < dayNo(boxD.r) ? LC_EST(boxD.r) : ''}); else $('bxCh').innerHTML = '<p class="lcnote">Vývoj ceny se teprve sbírá.</p>';
@@ -3775,15 +3833,16 @@ function renderMoney() {
       <div class="flow"><span>Utratil jsi</span><div class="tr"><i class="out" style="width:${M.spent / mx * 100}%"></i></div><b>${kc(M.spent)}</b><span>Prodal jsi a máš doma</span><div class="tr"><i class="in" style="width:${M.got / mx * 100}%"></i><i class="hm" style="width:${M.home / mx * 100}%"></i></div><b>${kc(M.got + M.home)}</b></div>
       <p class="lg2"><span><i class="in"></i>Prodeje po poplatcích ${kc(M.got)}</span><span><i class="hm"></i>Co máš doma ${kc(M.home)}</span></p>
       ${M.free ? `<p class="note">${M.free} ${plural(M.free, 'věc nemá', 'věci nemají', 'věcí nemá')} nákupní cenu (${kc(M.freeV)}), proto v zisku ${plural(M.free, 'není', 'nejsou', 'nejsou')}. Doplníš ji v detailu karty, boxu nebo openingu.</p>` : ''}${M.odd ? `<p class="note">Chybí i u ${M.odd} ${plural(M.odd, 'prodeje', 'prodejů', 'prodejů')} za ${kc(M.oddV)}. Klepni na prodej a doplň ji.</p>` : ''}</div>
+    ${budgetBox(false)}
     <div class="chips" style="margin:16px 0 4px">${[['all', 'Všechno'], ['buy', 'Nákupy'], ['sell', 'Prodeje']].map(([k, n]) => `<button type="button" class="chip" data-monf="${k}" aria-pressed="${monF === k}">${n}</button>`).join('')}</div>
     ${G.map(g => `<div class="mgr"><h3>${g.m ? monthY(g.m) : 'Bez data'}</h3><b class="${g.L.reduce((a, x) => a + x.czk, 0) >= 0 ? 'pos' : 'mute'}">${kcs(g.L.reduce((a, x) => a + x.czk, 0))}</b></div><div class="led">${g.L.map(x => { const lg = !x.img && x.sid && setLogo(x.sid), pi = !x.img && x.sid && prodImg(x.sid, x.k, {any:true}); return `<button type="button" class="ler ${x.t}" ${x.act}><span class="im">${x.img ? `<img src="${esc(imgSrc(x.img))}" alt="" loading="lazy">` : pi ? pi : lg ? `<img class="lo" src="${esc(lg)}" alt="" loading="lazy">` : NI[x.t === 'open' ? 'boxy' : 'penize']}</span><span class="tx"><b>${esc(x.n)}</b><small>${esc(x.s)} · ${esc(fmtDate(x.d))}</small></span><span class="pr"><b class="${x.czk > 0 ? 'pos' : ''}">${x.gift ? '0 Kč' : kcs(x.czk)}</b>${x.gain != null ? `<small class="${x.gain >= 0 ? 'pos' : 'neg'}">zisk ${kcs(x.gain)}</small>` : ''}</span></button>`; }).join('')}</div>`).join('') || '<div class="empty">Tady zatím nic není.</div>'}` :
     '<div class="emptyb"><h3>Zatím žádné nákupy ani prodeje</h3><p>Zapiš, za kolik jsi karty a boxy koupil a prodal, a uvidíš skutečný zisk. Openingy s cenou se sem počítají samy.</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button type="button" class="btn fire" data-sellopen>Zapsat prodej</button><button type="button" class="btn ghost" data-buyopen>Zapsat nákup</button></div></div>'}`;
   animateIn(el);
 }
-let sellQ = '';
-function openSell() {
-  sellQ = ''; const any = owned.length + boxes.length + allPulls().some(p => left(p.h) > 0);
-  sheet(`<div class="shd"><span class="grab"></span><h3>Co jsi prodal?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${any ? `<div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="sellQ" placeholder="Hledej kartu nebo box" autocomplete="off"></div><div id="sellR"></div>` : '<p class="mute">Ve sbírce ani v boxech nic nemáš. Můžeš ale zapsat prodej čehokoli jiného.</p>'}</div><div class="sft"><button type="button" class="btn sm ghost" data-sell="other">Něco jiného</button></div>`);
+let sellQ = '', sellMode = 'sold';
+function openSell(mode) {
+  sellQ = ''; sellMode = mode === 'lst' ? 'lst' : 'sold'; const any = owned.length + boxes.length + allPulls().some(p => left(p.h) > 0);
+  sheet(`<div class="shd"><span class="grab"></span><h3>${sellMode === 'lst' ? 'Co chceš prodat?' : 'Co jsi prodal?'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${any ? `<div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="sellQ" placeholder="Hledej kartu nebo box" autocomplete="off"></div><div id="sellR"></div>` : '<p class="mute">Ve sbírce ani v boxech nic nemáš. Můžeš ale zapsat prodej čehokoli jiného.</p>'}</div>${sellMode === 'lst' ? '' : '<div class="sft"><button type="button" class="btn sm ghost" data-sell="other">Něco jiného</button></div>'}`);
   if (any) renderSellList();
 }
 function renderSellList() {
@@ -3805,7 +3864,7 @@ function openSellForm(ref, buy) {
     ${o ? `<div class="field"><label for="sfN">Co to bylo?</label><input type="text" id="sfN" placeholder="${buy ? 'Třeba obaly na karty' : 'Třeba balík běžných karet'}" maxlength="80"></div>` : ''}
     <div class="field money"><label for="sfP">${buy ? 'Kolik jsi zaplatil' : s.max > 1 && !o ? 'Cena celkem' : 'Za kolik'}</label><input type="number" id="sfP" min="0" step="1" inputmode="numeric" placeholder="${s.v ? Math.round(s.v) : ''}"></div>
     ${!o && s.max > 1 ? `<div class="field"><label for="sfQ">Kolik kusů (máš ${s.max})</label><input type="number" id="sfQ" min="1" max="${s.max}" step="1" inputmode="numeric" value="1"></div>` : ''}
-    ${buy ? '' : '<div class="field money"><label for="sfF">Poplatky a poštovné</label><input type="number" id="sfF" min="0" step="1" inputmode="numeric" placeholder="0"></div>'}
+    ${buy ? '<p class="note" id="budN" hidden style="grid-column:1/-1;margin:0"></p>' : '<div class="field money"><label for="sfF">Poplatky a poštovné</label><input type="number" id="sfF" min="0" step="1" inputmode="numeric" placeholder="0"></div>'}
     <div class="field"><label for="sfD">Datum</label><input type="date" id="sfD" value="${todayStr()}" max="${todayStr()}"></div></div>
     ${s.from ? '<p class="note">Karta je z openingu. V openingu zůstane, ale ze sbírky zmizí.</p>' : !o && s.buy == null ? '<p class="note">Nákupní cenu tu nemáš, takže prodej nepočítám do zisku. Můžeš ji doplnit později.</p>' : ''}<p class="err" id="sfE" hidden></p></div>
    <div class="sft"><button type="button" class="btn sm ghost" ${buy ? 'data-buyopen' : 'data-sellopen'}>Zpět</button><span class="sp"></span><button type="button" class="btn sm fire" data-selldo>Uložit</button></div>`);
@@ -3835,6 +3894,129 @@ function openTrade(u) {
 function openBuy() {
   const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
   sheet(`<div class="shd"><span class="grab"></span><h3>Co jsi koupil?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd qas">${row('data-goto="boxy"', NI.boxy, 'Box nebo ETB', 'Vyber sadu a přidej ho do svých boxů', '#a06bff')}${row('data-addopen', ICON.search, 'Kartu', 'Najdi ji podle jména a napiš cenu', '#3d8bff')}${row('data-scan', ICON.cam, 'Kartu – naskenovat', 'Vyfoť ji a napiš cenu', '#ff7a1a')}${row('data-buyother', NI.penize, 'Něco jiného', 'Obaly, alba, grading, poštovné', '#35d07f')}</div>`);
+}
+
+// ---------------- SELL HELPER: the right price, what is left after fees, a ready listing ----------------
+const LPF = [
+  ['vinted', 'Vinted', 0, 'Na Vintedu prodávající nic neplatí, poplatek za ochranu platí kupující.'],
+  ['bazos', 'Bazoš', 0, 'Inzerát na Bazoši je zdarma.'],
+  ['fb', 'Facebook', 0, 'Skupiny a Marketplace jsou zdarma.'],
+  ['cm', 'Cardmarket', 5, 'Cardmarket si u soukromých prodejců bere asi 5 % z ceny. Před prodejem si to ověř u sebe v účtu.'],
+];
+const LCOND = {
+  card:[['nm', 'Jako nová', 'Near Mint', 'bez škrábanců a ohnutí'], ['ex', 'Výborná', 'Excellent', 'drobné stopy na hranách'], ['gd', 'Dobrá', 'Good', 'viditelné opotřebení hran a rohů'], ['pl', 'Hraná', 'Played', 'hraná, ohlazené hrany, bez trhlin']],
+  box:[['new', 'Nový, zatavený', 'Sealed', 'originálně zatavený, neotevřený'], ['open', 'Otevřený', 'Opened', 'otevřený, ale kompletní']],
+};
+const CM_LANG = {en:'English', ja:'Japanese', de:'German', fr:'French', it:'Italian', es:'Spanish', pt:'Portuguese', ko:'Korean', zh:'S-Chinese'};
+const eurF = v => (v || 0).toLocaleString('cs-CZ', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' €';
+const niceP = v => !(v > 0) ? 0 : v < 30 ? Math.max(1, Math.round(v)) : v < 100 ? Math.round(v / 5) * 5 : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 50) * 50;
+let lst = null;
+function lstInfo(ref) {
+  const s = sellInfo(ref); if (!s || s.kind === 'other') return null;
+  const o = Object.assign({}, s, {avg:[]});
+  if (s.kind === 'card') {
+    const r = cgRec(ref), x = r.x, L = x.loc, c = !isJaLoc(L) && x.id && cardCache[x.id], K = coef(r.lang), R = rate();
+    Object.assign(o, {lang:r.lang, num:(L && L.l) || x.localId || '', set:r.sn || (L && L.sn) || x.setName || '', rar:x.rarity ? rarL(x.rarity) : '', en:x.name});
+    if (c) [c.e7, c.e30].forEach(e => { if (e) o.avg.push(e * K * R); });
+  } else { const x = boxes.find(b => b.uid === ref.slice(4)); if (!x) return null; Object.assign(o, {lang:'en', set:x.setName, kindN:bkN(x.kind)}); }
+  const v = o.v || 0, lo = Math.min(v, ...o.avg), hi = Math.max(v, ...o.avg);
+  o.tiers = v ? [['quick', 'Prodat rychle', niceP(Math.min(v * 0.9, Math.max(v * 0.8, lo * 0.95))), 'Levnější než ostatní, zmizí do pár dní'], ['fair', 'Běžná cena', niceP(v), 'Kolik se za ni teď platí'], ['max', 'Zkusit víc', niceP(Math.min(v * 1.3, Math.max(v * 1.1, hi * 1.05))), 'Může trvat, než se někdo ozve']].filter((t, i, A) => t[0] === 'fair' || !A.some((u, j) => j !== i && u[2] === t[2] && (u[0] === 'fair' || j < i))) : [];
+  o.cheap = v > 0 && v < 60;
+  return o;
+}
+function openListing(ref) {
+  const o = lstInfo(ref); if (!o) return;
+  const cs = LCOND[o.kind === 'box' ? 'box' : 'card'], fair = o.tiers[1];
+  lst = {ref, o, pf:settings.lpf || 'vinted', cond:cs.some(c => c[0] === settings.lcond) ? settings.lcond : cs[0][0], tier:fair ? 'fair' : null, price:fair ? fair[2] : 0, ship:0, txt:null};
+  sheet(`<div class="shd"><span class="grab"></span><h3>Prodat: ${esc(o.name)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd" id="lstB"></div>
+   <div class="sft"><button type="button" class="btn sm ghost" data-lpsold>Prodal jsem</button><span class="sp"></span>${navigator.share ? '<button type="button" class="btn sm" data-lpshare>Sdílet</button>' : ''}<button type="button" class="btn sm fire" data-lpcopy>Zkopírovat inzerát</button></div>`);
+  lstDraw();
+}
+function lstNet() { const L = lst, f = LPF.find(x => x[0] === L.pf), fee = Math.round(L.price * f[2] / 100); return {f, fee, net:L.price - fee - (L.ship || 0)}; }
+function lstText() {
+  const L = lst, o = L.o, lg = langOf(o.lang), c = LCOND[o.kind === 'box' ? 'box' : 'card'].find(x => x[0] === L.cond), pr = kc(L.price), cmp = o.v && L.price <= o.v * 1.02 ? `\nPro srovnání: na Cardmarketu se teď prodává kolem ${kc(o.v)}.` : '';
+  if (o.kind === 'box') return `Pokémon ${o.kindN} ${o.set} – ${c[1].toLowerCase()}\n\nProdám Pokémon ${o.kindN} ${o.set}, ${c[3]}.\nCena: ${pr}.\nPošlu dobře zabalený přes Zásilkovnu nebo Balíkovnu, poštovné platí kupující. Osobní předání po domluvě.${cmp}`;
+  return `Pokémon karta ${o.name}${o.num ? ' ' + o.num : ''} – ${o.set} (${lg.c})\n\nProdám Pokémon kartu ${o.name}${o.en && o.en !== o.name ? ` (${o.en})` : ''} ze sady ${o.set}${o.num ? `, číslo ${o.num}` : ''}${o.rar ? `, ${o.rar}` : ''}.\nJazyk: ${lg.n.toLowerCase()}.\nStav: ${c[1].toLowerCase()} (${c[2]}), ${c[3]}.\nCena: ${pr}.\nPošlu v obalu a toploaderu, aby se neohnula. Poštovné platí kupující, osobní předání po domluvě.${cmp}`;
+}
+function lstDraw() {
+  const b = $('lstB'), L = lst; if (!b || !L) return; const o = L.o, N = lstNet(), cs = LCOND[o.kind === 'box' ? 'box' : 'card'], cm = L.pf === 'cm', gain = o.buy != null ? N.net - o.buy : null;
+  if (!L.txt || !L.edited) L.txt = lstText();
+  const cmName = cs.find(c => c[0] === L.cond)[2], q = encodeURIComponent(o.kind === 'box' ? `${o.set} ${o.kindN}` : `${o.en || o.name} ${o.num || ''}`.trim());
+  b.innerHTML = `<p class="mute" style="margin:0 0 12px">${esc(o.sub)}${o.v ? ` · teď kolem ${kc(o.v)}` : ''}${o.max > 1 ? ` · máš ${o.max}×` : ''}</p>
+    <div class="lbl2">Kde budeš prodávat</div><div class="chips">${LPF.map(([k, n]) => `<button type="button" class="chip" data-lpf="${k}" aria-pressed="${L.pf === k}">${n}</button>`).join('')}</div>
+    <div class="lbl2">Za kolik</div>${o.tiers.length ? `<div class="lpt">${o.tiers.map(([k, n, v, d]) => `<button type="button" data-lpp="${k}" aria-pressed="${L.tier === k}"><small>${n}</small><b>${cm ? eurF(v / rate()) : kc(v)}</b><em>${d}</em></button>`).join('')}</div>` : '<p class="mute" style="margin:0">Cenu na Cardmarketu neznám, napiš svoji.</p>'}
+    ${o.cheap ? '<p class="note" style="margin:8px 0 0">Karty za pár korun se samy skoro neprodají a poštovné by bylo dražší než karta. Vyplatí se je prodat v balíku s dalšími.</p>' : ''}
+    <div class="frow" style="margin-top:10px"><div class="field money"><label for="lpP">Tvoje cena</label><input type="number" id="lpP" min="0" step="1" inputmode="numeric" value="${L.price || ''}" placeholder="cena"></div><div class="field money"><label for="lpS">Poštovné, které platíš ty</label><input type="number" id="lpS" min="0" step="1" inputmode="numeric" value="${L.ship || ''}" placeholder="0"></div></div>
+    <div class="lbl2">Stav</div><div class="chips">${cs.map(([k, n]) => `<button type="button" class="chip" data-lcond="${k}" aria-pressed="${L.cond === k}">${n}</button>`).join('')}</div>
+    <div class="lpr"><div><small>Zůstane ti</small><b class="${N.net > 0 ? 'pos' : ''}">${kc(N.net)}</b></div><p>${kc(L.price)}${N.fee ? ` − poplatek ${kc(N.fee)}` : ''}${L.ship ? ` − poštovné ${kc(L.ship)}` : ''}${gain != null ? `<br>Koupil jsi za ${kc(o.buy)}, takže <b class="${gain >= 0 ? 'pos' : 'neg'}">${gain >= 0 ? 'vyděláš' : 'proděláš'} ${kc(Math.abs(gain))}</b>` : ''}</p><small class="mute">${esc(N.f[3])}</small></div>
+    ${cm ? `<div class="lbl2">Na Cardmarketu</div><ol class="lsteps"><li><a href="https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${q}" target="_blank" rel="noopener">Najdi ${o.kind === 'box' ? 'produkt' : 'kartu'} na Cardmarketu</a>${o.kind === 'box' ? '' : ` (${esc(o.set)}${o.num ? ' #' + esc(o.num) : ''})`}</li><li>Klepni na <b>Sell</b></li>${o.kind === 'box' ? '' : `<li>Language: <b>${CM_LANG[o.lang] || 'English'}</b></li><li>Condition: <b>${cmName}</b></li>`}<li>Price: <b>${eurF(L.price / rate())}</b></li></ol>`
+    : `<div class="lbl2">Hotový inzerát <span class="mute">(můžeš ho upravit)</span></div><textarea id="lpT" rows="9" spellcheck="false">${esc(L.txt)}</textarea>`}`;
+}
+function lstDo(d) {
+  if (!lst) return false;
+  if (d.lpf) { lst.pf = settings.lpf = d.lpf; save(LS.set, settings); lstDraw(); return true; }
+  if (d.lcond) { lst.cond = settings.lcond = d.lcond; save(LS.set, settings); lst.edited = false; lstDraw(); return true; }
+  if (d.lpp) { const t = lst.o.tiers.find(x => x[0] === d.lpp); if (t) { lst.tier = t[0]; lst.price = t[2]; lst.edited = false; lstDraw(); } return true; }
+  if (d.lpcopy !== undefined || d.lpshare !== undefined) {
+    const txt = lst.pf === 'cm' ? `${lst.o.name}${lst.o.num ? ' #' + lst.o.num : ''} · ${eurF(lst.price / rate())}` : ($('lpT') ? $('lpT').value : lst.txt);
+    if (d.lpshare !== undefined) { navigator.share({text:txt}).catch(() => {}); return true; }
+    // the sheet covers toasts, so the button itself says it worked
+    const btn = document.querySelector('[data-lpcopy]'), say = (t, ok) => { if (!btn) return; btn.textContent = t; btn.classList.toggle('ok', !!ok); clearTimeout(lst.ct); lst.ct = setTimeout(() => { if (btn.isConnected) { btn.textContent = 'Zkopírovat inzerát'; btn.classList.remove('ok'); } }, 2200); };
+    const manual = () => { const t = $('lpT'); if (t) { t.focus(); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} say(ok ? '✓ Zkopírováno' : 'Označ text a zkopíruj', ok); } else say('Zkopíruj ručně'); };
+    (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => say('✓ Zkopírováno', true)).catch(manual);
+    return true;
+  }
+  if (d.lpsold !== undefined) { const L = lst, N = lstNet(); openSellForm(L.ref); const p = $('sfP'), f = $('sfF'); if (p && L.price) p.value = L.price; if (f && (N.fee || L.ship)) f.value = N.fee + (L.ship || 0); return true; }
+  return false;
+}
+function lstInput(t) {
+  if (!lst) return false;
+  if (t.id === 'lpP') { lst.price = Math.max(0, Number(t.value) || 0); lst.tier = (lst.o.tiers.find(x => x[2] === lst.price) || [null])[0]; lst.edited = false; const T = $('lpT'), N = lstNet(); lst.txt = lstText(); if (T) T.value = lst.txt; lstPart(); return true; }
+  if (t.id === 'lpS') { lst.ship = Math.max(0, Number(t.value) || 0); lstPart(); return true; }
+  if (t.id === 'lpT') { lst.txt = t.value; lst.edited = true; return true; }
+  return false;
+}
+// typing a price must not rebuild the fields being typed into
+function lstPart() { const b = $('lstB'); if (!b) return; const keep = document.activeElement && document.activeElement.id, pos = keep && document.activeElement.selectionStart; lstDraw(); const e = keep && $(keep); if (e) { e.focus(); try { e.setSelectionRange(pos, pos); } catch {} } }
+
+// ---------------- BUDGET: how much to spend on Pokémon in a month ----------------
+const monthNow = () => todayStr().slice(0, 7);
+const budget = () => Math.max(0, Number(settings.budget) || 0);
+const spentIn = m => -ledger().reduce((a, x) => a + ((x.d || '').startsWith(m) ? Math.min(0, x.czk) : 0), 0);
+const monN = m => monthY(m).split(' ')[0];
+function budgetBox(home) {
+  const B = budget();
+  if (!B) return home ? '' : `<div class="bud off"><div><b>Měsíční rozpočet</b><small>Nastav si, kolik chceš za měsíc utratit, a uvidíš, kolik ti zbývá.</small></div><button type="button" class="btn sm" data-budset>Nastavit</button></div>`;
+  const m = monthNow(), sp = spentIn(m), lf = B - sp, st = sp > B ? 'over' : sp >= B * 0.8 ? 'warn' : 'ok', tag = home ? 'a' : 'div';
+  const hist = home ? '' : (() => { const M = []; for (let i = 5; i >= 0; i--) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); M.push(d.toISOString().slice(0, 7)); } const V = M.map(spentIn), mx = Math.max(B, ...V, 1); return `<div class="bhist" aria-label="Útrata za posledních 6 měsíců">${M.map((k, i) => `<div title="${monthY(k)}: ${kc(V[i])}"><i class="${V[i] > B ? 'over' : ''}" style="height:max(3px,calc((100% - 18px) * ${(V[i] / mx).toFixed(3)}))"></i><small>${monN(k).slice(0, 3)}</small></div>`).join('')}<span class="bl" style="bottom:calc((100% - 18px) * ${(B / mx).toFixed(3)} + 18px)" title="Rozpočet ${kc(B)}"></span></div>`; })();
+  return `<${tag} class="bud ${st}"${home ? ' href="#penize"' : ''}><div class="bh"><small>Rozpočet na ${monN(m)}</small><b>${lf >= 0 ? `Zbývá ${kc(lf)}` : `Přetaženo o ${kc(-lf)}`}</b></div><i class="bbar"><i style="width:${Math.min(100, sp / B * 100)}%"></i></i><div class="bf"><small>Utraceno ${kc(sp)} z ${kc(B)}</small>${home ? '' : '<button type="button" class="lnk" data-budset>Změnit</button>'}</div>${hist}</${tag}>`;
+}
+// before spending: what the budget will look like afterwards (only for this month)
+function budHint(extra, date, minus) {
+  const B = budget(), m = monthNow(); if (!B || !(extra > 0) || (date && date.slice(0, 7) !== m)) return '';
+  const lf = B - (spentIn(m) - (minus || 0)) - extra;
+  return lf >= 0 ? `Z rozpočtu na ${monN(m)} ti pak zbude ${kc(lf)}.` : `<b class="neg">Tímhle přetáhneš rozpočet na ${monN(m)} o ${kc(-lf)}.</b>`;
+}
+function budUpd(extra, date, minus) { const n = $('budN'); if (!n) return; const t = budHint(extra, date, minus); n.innerHTML = t; n.hidden = !t; }
+const draftOld = () => { const o = draft.id && openings.find(x => x.id === draft.id); return o && !o.gift && (o.date || '').startsWith(monthNow()) ? Number(o.price) || 0 : 0; };
+function openBudget() {
+  const B = budget();
+  sheet(`<div class="shd"><span class="grab"></span><h3>Měsíční rozpočet</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd"><p class="mute" style="margin-top:0">Kolik chceš za měsíc dát za Pokémony? Na Přehledu pak uvidíš, kolik ti zbývá, a když budeš zapisovat opening nebo nákup, řeknu ti, jestli se do rozpočtu vejde.</p>
+     <div class="field money big"><label for="budV">Rozpočet na měsíc</label><input type="number" id="budV" min="0" step="50" inputmode="numeric" value="${B || ''}" placeholder="třeba 1500"></div>
+     <div class="chips" style="margin-top:10px">${[500, 1000, 1500, 2000, 3000].map(v => `<button type="button" class="chip" data-budp="${v}">${kc(v)}</button>`).join('')}</div>
+     <p class="note">Počítá se všechno, co v appce zapíšeš jako útratu: openingy, koupené karty, boxy i ostatní nákupy. Dárky ne. Prodeje rozpočet nenavyšují.</p></div>
+   <div class="sft">${B ? '<button type="button" class="btn sm ghost" data-budoff>Vypnout</button>' : ''}<span class="sp"></span><button type="button" class="btn sm fire" data-budsave>Uložit</button></div>`);
+}
+function budDo(d) {
+  if (d.budset !== undefined) { openBudget(); return true; }
+  if (d.budp) { const i = $('budV'); if (i) i.value = d.budp; return true; }
+  if (d.budsave !== undefined || d.budoff !== undefined) {
+    const v = d.budoff !== undefined ? 0 : Math.max(0, Math.round(Number(($('budV') || {}).value) || 0));
+    settings.budget = v || undefined; if (!v) delete settings.budget; save(LS.set, settings); closeSheet(); render();
+    { const lf = v - spentIn(monthNow()); toast(!v ? 'Rozpočet vypnutý.' : lf >= 0 ? `Rozpočet ${kc(v)} na měsíc. Tenhle měsíc ti zbývá ${kc(lf)}.` : `Rozpočet ${kc(v)} na měsíc. Tenhle měsíc už je přetažený o ${kc(-lf)}.`); } return true;
+  }
+  return false;
 }
 
 // ---------------- NOTIFICATIONS ----------------
@@ -3873,6 +4055,7 @@ function renderHome() {
         ${any ? `<div class="hst"><a href="#sbirka"><span>Karty</span><b>${kc(M.cards)}</b></a><a href="#mojeboxy"><span>Boxy</span><b>${kc(M.boxes)}</b></a><a href="#penize"><span>${M.total >= 0 ? 'V plusu' : 'V minusu'}</span><b class="${M.total >= 0 ? 'pos' : 'neg'}">${kcs(M.total)}</b></a></div>` : '<button type="button" class="btn fire" data-plus>Začít</button>'}</div>
       <div class="hfan" id="heroFan" aria-hidden="true"></div></div>
     <div class="qks">${qa('data-scan', ICON.cam, 'Skenovat', '#3d8bff', '#33e0ff')}${qa('data-goto="novy"', NI.novy, 'Opening', '#ff2d55', '#ff9d3c')}${qa('data-goto="boxy"', NI.boxy, 'Vyplatí se box?', '#8a4dff', '#ff6bcb')}${qa('data-goto="nanecisto"', NI.nanecisto, 'Nanečisto', '#ff7a1a', '#ffc400')}</div>
+    ${budget() && any ? budgetBox(true) : ''}
     ${WH.length ? `<a class="up1 wnote" href="#hlidani"><div><b>${WH.length === 1 ? `${esc(WH[0].name)}: cena ${WH[0].side === 'buy' ? 'klesla' : 'stoupla'} na tvoji hranici` : `${wCount(WH.length).replace(/^h/, 'H')} tvé hranice`}</b><small>${WH.slice(0, 3).map(x => `${esc(x.name)} ${kc(x.now)}`).join(' · ')}</small></div><span class="cd">Otevřít</span></a>` : ''}
     <div id="liveBox"><div class="load"><span class="spin"></span>Načítám novinky…</div></div>
     <div class="sh"><h2>Poslední openingy</h2>${openings.length ? '<a href="#historie">Všechny</a>' : ''}</div>
@@ -3981,7 +4164,9 @@ function navClick(d, t) {
   else if (d.ncagain !== undefined) ncStart(nc.sid, nc.k);
   else if (d.ncquit !== undefined) { nc = null; renderNc(); scrollTo(0, 0); }
   else if (d.sellopen !== undefined) openSell();
-  else if (d.sell) openSellForm(d.sell);
+  else if (d.sell) { if (sellMode === 'lst') openListing(d.sell); else openSellForm(d.sell); }
+  else if (d.lst) openListing(d.lst);
+  else if (d.lstpick !== undefined) openSell('lst');
   else if (d.selldo !== undefined) sellSave();
   else if (d.buyopen !== undefined) openBuy();
   else if (d.buyother !== undefined) openSellForm('other', true);

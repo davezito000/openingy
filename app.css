@@ -930,3 +930,37 @@ dialog.menu::backdrop{background:none}
 .str .rk{font-weight:800;color:var(--dim);text-align:center}.str b{display:block;font-size:15px}.str small{display:block;font-size:12.5px;color:var(--mute)}
 .str .n b{line-height:1.25}.str .spp,.str .sbl{text-align:right;white-space:nowrap}
 @media(max-width:420px){.str{grid-template-columns:20px minmax(0,1fr) auto}.str .spp{display:none}}
+
+/* v26: the signed-in account shows its letter */
+.ib.acc[data-ini]:not([data-ini=""]) svg{display:none}
+.ib.acc[data-ini]:not([data-ini=""])::before{content:attr(data-ini);font:800 17px/1 Unbounded,sans-serif;color:#fff;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#3d8bff,#a06bff)}
+/* v26: sell helper */
+.lbl2{font-size:13px;font-weight:700;color:var(--mute);margin:16px 0 8px}.lbl2 .mute{font-weight:500}
+.lpt{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.lpt button{text-align:left;background:var(--s2);border:2px solid transparent;border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.lpt button[aria-pressed=true]{border-color:var(--org);background:rgb(255 122 26/.1)}
+.lpt small{font-size:12px;color:var(--mute);font-weight:700}.lpt b{font:700 17px/1.25 Unbounded,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lpt em{font-style:normal;font-size:11.5px;color:var(--dim);line-height:1.3}
+.lpr{margin-top:16px;background:linear-gradient(120deg,rgb(53 208 127/.14),var(--s2) 70%);border:1px solid rgb(53 208 127/.25);border-radius:16px;padding:14px}
+.lpr>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.lpr>div small{font-size:13px;color:var(--mute);font-weight:700}.lpr>div b{font:800 26px/1.1 Unbounded,sans-serif}
+.lpr p{margin:6px 0;font-size:14px;color:var(--mute);line-height:1.45}.lpr>small{display:block;font-size:12.5px;line-height:1.4}
+.lsteps{margin:0;padding-left:22px;font-size:15px;line-height:1.7}.lsteps a{color:var(--cyan);font-weight:700}
+#lpT{width:100%;background:var(--s2);border:2px solid transparent;border-radius:14px;padding:12px 14px;font:15px/1.5 inherit;color:var(--ink);resize:vertical;min-height:200px}
+#lpT:focus{outline:none;border-color:var(--org)}
+.wrw .wsl{grid-column:1/-1;justify-self:start}
+#lstB .chips{flex-wrap:wrap}
+@media (max-width:480px){.lpt{gap:6px}.lpt button{padding:9px 8px}.lpt b{font:800 15px/1.25 Inter,system-ui,sans-serif;overflow:visible;text-overflow:clip}.lpt em{display:none}}
+/* v26: monthly budget */
+.bud{display:block;margin-top:14px;background:var(--s1);border:1px solid rgb(255 255 255/.06);border-radius:18px;padding:14px 16px;color:var(--ink);text-decoration:none}
+.bud.off{display:flex;align-items:center;gap:12px;justify-content:space-between}.bud.off b{display:block}.bud.off small{display:block;font-size:13px;color:var(--mute);margin-top:2px;line-height:1.4}
+.bud .bh small{display:block;font-size:13px;color:var(--mute);font-weight:700}.bud .bh b{display:block;margin-top:2px;font:700 20px/1.2 Unbounded,sans-serif;overflow-wrap:anywhere}
+.bbar{display:block;height:8px;border-radius:4px;background:var(--s3);overflow:hidden;margin:10px 0 8px}.bbar i{display:block;height:100%;border-radius:4px;background:var(--good);transition:width .6s var(--ease)}
+.bud.warn .bbar i{background:var(--yel)}.bud.over .bbar i{background:var(--bad)}.bud.over .bh b{color:var(--bad)}.bud.warn .bh b{color:var(--yel)}
+.bud.over{border-color:rgb(255 90 78/.35)}
+.bf{display:flex;justify-content:space-between;align-items:center;gap:10px}.bf small{font-size:13px;color:var(--mute)}
+.bhist{position:relative;display:grid;grid-template-columns:repeat(6,1fr);gap:8px;height:110px;margin-top:14px;align-items:end}
+.bhist div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px}
+.bhist i{display:block;width:100%;max-width:34px;border-radius:6px 6px 2px 2px;background:var(--blue);}.bhist i.over{background:var(--bad)}
+.bhist small{font-size:11px;color:var(--dim);height:14px}
+.bhist .bl{position:absolute;left:0;right:0;border-top:2px dashed rgb(255 255 255/.25);pointer-events:none}
+
+[data-lpcopy].ok{background:var(--good);color:#04140b}
