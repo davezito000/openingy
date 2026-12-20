@@ -861,3 +861,10 @@ dialog.menu::backdrop{background:none}
 .stbx{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.stbx button{display:flex;flex-direction:column;gap:2px;padding:14px;text-align:left;background:var(--s1);border-radius:18px;transition:background .2s}.stbx button:hover{background:var(--s2)}.stbx .ph{height:104px;display:grid;place-items:center;margin-bottom:8px}.stbx .ph img{width:auto;height:auto;max-width:100%;max-height:104px;object-fit:contain}.stbx .ph svg{width:44px;height:44px;color:var(--mute)}.stbx b{font-size:14.5px}.stbx small{color:var(--mute);font-size:12.5px}.stbx strong{margin-top:auto;padding-top:6px;font-size:17px}
 #stF{margin-bottom:14px}#stAll{scroll-margin-top:80px}
 @media(max-width:700px){.sthero{grid-template-columns:minmax(0,1fr);padding:18px;gap:8px;min-height:0}.sthero .fan{order:-1;width:100%;height:194px;margin-bottom:6px}.sthero .fan img{width:112px}.sthero .lg{max-height:56px;margin-bottom:10px}.stch{grid-auto-columns:150px}.stbx{grid-template-columns:repeat(2,minmax(0,1fr))}.rrow{padding:10px 12px}}
+
+/* the camera is on: everything behind it rests, so the phone has power for the picture */
+.cams .amb,.cams main,.cams .ticker,.cams .side,.cams .top,.cams .bnav,.cams .tabs{visibility:hidden}
+.cams .amb i,.cams main *,.cams main *::before,.cams main *::after,.cams .ticker *,.cams .bnav *,.cams .top *{animation-play-state:paused!important}
+.cams dialog.sheet::backdrop{background:#0b0a10;backdrop-filter:none;-webkit-backdrop-filter:none}
+.cams .cam .torch{backdrop-filter:none;-webkit-backdrop-filter:none}.cams .cam .frame i{animation:none}
+@media(max-width:1023px){.amb i{filter:none;will-change:auto;animation:none;background:radial-gradient(closest-side,var(--o,#ff2d55),transparent)!important}.amb i:nth-child(1){--o:var(--ac)}.amb i:nth-child(2){--o:var(--ac2)}.amb i:nth-child(3){--o:#2f6bff}}

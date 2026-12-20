@@ -1543,33 +1543,50 @@ function loadOCR(lang) {
 // than Tesseract. No text detector needed – the card's name and number sit in known strips, we read several of them.
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const PADDLE = {ja:'cjk', zh:'cjk', ko:'ko', en:'latin', de:'latin', fr:'latin', es:'latin', it:'latin', pt:'latin'}, padP = {};
+// ---- heavy work runs in workers, so the buttons answer even on a slow phone (scan-worker.js) ----
+const mkWork = () => {
+  let w = null, n = 0, ok = false, bad = false; const P = new Map();
+  const drop = why => { if (w) w.terminate(); w = null; const L = [...P.values()]; P.clear(); L.forEach(p => { clearTimeout(p.to); p.rej(new Error(why)); }); };
+  return {get bad() { return bad; }, drop:() => drop('stop'), call(fn, a, move, ms = 30000) {
+    if (bad) return Promise.reject(new Error('worker'));
+    if (!w) {
+      try { w = new Worker('scan-worker.js'); } catch { bad = true; return Promise.reject(new Error('worker')); }
+      w.onmessage = e => { ok = true; const p = P.get(e.data.id); if (!p) return; P.delete(e.data.id); clearTimeout(p.to); if ('e' in e.data) p.rej(new Error(e.data.e)); else p.res(e.data.r); };
+      w.onerror = () => { if (!ok) bad = true; drop('worker'); };
+    }
+    return new Promise((res, rej) => { const id = ++n; P.set(id, {res, rej, to:setTimeout(() => drop('slow'), ms)}); w.postMessage({id, fn, a}, move || []); });
+  }};
+};
+const eye = mkWork(), reader = mkWork();
+let camIdle = null; // the models take a lot of memory: let them go when the scanner is not used
+const camRest = () => { clearTimeout(camIdle); camIdle = setTimeout(() => { if (camStream || scanBusy) return camRest(); eye.drop(); reader.drop(); Object.keys(padP).forEach(k => delete padP[k]); }, 60000); };
+// long loops on the page let taps through every few milliseconds
+let brT = 0;
+const breathe = async () => { if (performance.now() - brT > 20) { await new Promise(r => setTimeout(r, 0)); brT = performance.now(); } };
+// a step of vision.js in the worker, on the page only when the browser has no workers
+async function eyeDo(fn, mk, move, local) { if (!eye.bad) try { const a = mk(); return await eye.call(fn, a, move(a)); } catch (e) { if (!eye.bad) throw e; } return local(mk()); }
 const loadPaddle = lang => {
   const k = PADDLE[lang]; if (!k) return Promise.reject(new Error('no model'));
   return padP[k] = padP[k] || (async () => {
+    try { await reader.call('load', {k, ort:ORT}, null, 90000); return {k}; } catch (e) { if (['stop', 'slow'].includes(e.message) || navigator.onLine === false) throw e; }
     if (!window.ort) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = ORT + 'ort.wasm.min.js'; s.onload = res; s.onerror = () => rej(new Error('ort')); document.head.appendChild(s); });
     ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1;
     const [sess, txt] = await Promise.all([ort.InferenceSession.create(`ocr/${k}.onnx`, {executionProviders:['wasm']}), fetch(`ocr/${k}.txt`).then(r => r.text())]);
-    // the dictionary file starts with a placeholder line ("#") that is not a class; class 0 is the CTC blank
-    const dict = txt.split('\n').slice(1); if (dict[dict.length - 1] === '') dict.pop();
-    return {sess, dict};
+    return {sess, dict:Vision.dict(txt)};
   })().catch(e => { delete padP[k]; throw e; });
 };
+let padCv = null;
 async function padRead(P, src, x, y, w, h) {
   const W = src.width, H = src.height, sw = W * w, sh = H * h, th = 48, tw = Math.min(1280, Math.max(48, Math.round(sw * th / sh / 8) * 8));
-  const c = document.createElement('canvas'); c.width = tw; c.height = th;
+  const c = padCv = padCv || document.createElement('canvas'); c.width = tw; c.height = th;
   const g = c.getContext('2d', {willReadFrequently:true}); g.imageSmoothingQuality = 'high';
   g.drawImage(src, W * x, H * y, sw, sh, 0, 0, tw, th);
   const d = g.getImageData(0, 0, tw, th).data, n = tw * th, f = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) { f[i] = d[i * 4 + 2] / 127.5 - 1; f[n + i] = d[i * 4 + 1] / 127.5 - 1; f[2 * n + i] = d[i * 4] / 127.5 - 1; }
-  const out = await P.sess.run({[P.sess.inputNames[0]]:new ort.Tensor('float32', f, [1, 3, th, tw])});
-  const o = out[P.sess.outputNames[0]], [, T, C] = o.dims, a = o.data;
-  let t = '', last = 0, cs = 0, cn = 0;
-  for (let i = 0; i < T; i++) {
-    let mi = 0, mv = -1; for (let k = 0, b = i * C; k < C; k++) if (a[b + k] > mv) { mv = a[b + k]; mi = k; }
-    if (mi && mi !== last) { t += P.dict[mi - 1] ?? ''; cs += mv; cn++; }
-    last = mi;
-  }
-  return {t:t.trim(), c:cn ? cs / cn : 0};
+  if (P.k) return reader.call('read', {k:P.k, f, tw, th}, [f.buffer]);
+  await breathe();
+  const out = await P.sess.run({[P.sess.inputNames[0]]:new ort.Tensor('float32', f, [1, 3, th, tw])}), o = out[P.sess.outputNames[0]];
+  return Vision.ctc(o.data, o.dims, P.dict);
 }
 // Pokémon names in other languages -> English card names (PokeAPI species names, data/names.json)
 const NAME_COLS = {de:1, fr:2, es:3, it:4, ja:5, ko:6, zh:[7, 8]};
@@ -1632,6 +1649,7 @@ async function toggleTorch() {
 }
 // switch the light off first – iOS keeps it burning when the track is only stopped
 function stopCam() {
+  if (lvC) { [lvC.work, lvC.spare, lvC.sm, lvC.pt, lvC.w && lvC.w.best && lvC.w.best.cv].forEach(c => { if (c) c.width = c.height = 0; }); lvC = null; } // phones have little memory for canvases
   camTok++; const st = camStream, v = $('camV'), tr = st && st.getVideoTracks()[0]; camStream = null; torchOn = false;
   if (!st) return;
   const kill = () => { st.getTracks().forEach(t => t.stop()); if (v && v.srcObject === st) v.srcObject = null; };
@@ -1657,9 +1675,10 @@ function openScanner(keep) {
      <div id="scanMsg" class="amsg" hidden></div>
      <div id="scanOut"></div>
    </div>`);
-  loadIndex().catch(() => {}); loadPaddle(scanLang).catch(() => {}); if (CJK(scanLang)) loadVisA(scanLang).catch(() => {});
-  startCam();
+  // the camera first, the models when it already runs
+  startCam().then(() => sleep(500)).then(async () => { if (!$('cam')) return; loadPaddle(scanLang).catch(() => {}); await loadIndex(); await sleep(50); if ($('cam')) (CJK(scanLang) ? loadVisA(scanLang) : loadVis('en')).catch(() => {}); }).catch(() => {});
 }
+const camMsg = t => { const m = $('scanMsg'); if (m) { m.hidden = !t; m.innerHTML = t ? `<span>${t}</span>` : ''; } };
 async function startCam(W = 1920, H = 1440) {
   const box = $('cam'); if (!box) return; const tok = ++camTok;
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || !isSecureContext) return;
@@ -1667,9 +1686,10 @@ async function startCam(W = 1920, H = 1440) {
     const st = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:W}, height:{ideal:H}}, audio:false});
     const v = $('camV');
     if (!$('dlg').open || !v || tok !== camTok || document.visibilityState === 'hidden') { st.getTracks().forEach(t => t.stop()); return; }
-    camStream = st; v.srcObject = st; await v.play().catch(() => {});
+    camStream = st; v.srcObject = st; await Promise.race([v.play().catch(() => {}), sleep(4000)]);
     if (tok !== camTok) return; box.classList.add('on'); $('shot').disabled = false; liveStart();
-  } catch {}
+    setTimeout(() => { if (tok !== camTok || v.videoWidth) return; stopCam(); box.classList.remove('on'); $('shot').disabled = true; camMsg('Kamera nedává obraz. Zavři jiné aplikace, které ji používají, nebo kartu vyfoť tlačítkem „Vyfotit kartu“.'); }, 5000);
+  } catch (e) { if (tok === camTok && $('cam')) camMsg(e && e.name === 'NotAllowedError' ? 'Nemám povolenou kameru. Povol ji v nastavení prohlížeče, nebo kartu vyfoť tlačítkem „Vyfotit kartu“.' : 'Kameru se nepodařilo spustit. Vyfoť kartu tlačítkem „Vyfotit kartu“.'); }
 }
 // what is inside the on-screen frame (plus a bit of surroundings), in video pixels
 function camRect(pad = 0.08) {
@@ -1703,11 +1723,12 @@ function liveStart() {
   if (shown) liveHold(); else liveSay(lvC, 'Namiř na kartu', '');
   setTimeout(liveTick, 120);
 }
-function liveTick() {
+async function liveTick() {
   const L = lvC, v = $('camV'); if (!L || L.tok !== camTok || !camStream || !v) return;
   const t = performance.now();
-  if (L.state === 'look' && !scanBusy && v.videoWidth && v.currentTime !== L.ct) { L.ct = v.currentTime; try { liveLook(L, t); } catch (e) { if (location.hostname === 'localhost') console.error(e); } }
-  if (lvC === L) setTimeout(liveTick, Math.max(50, Math.min(250, performance.now() - t)));
+  if (L.state === 'look' && !scanBusy && v.videoWidth && v.currentTime !== L.ct) { L.ct = v.currentTime; try { await liveLook(L, t); } catch (e) { if (lvC === L && location.hostname === 'localhost') console.error(e); } }
+  // at least half of the time is left for everything else, the phone does not heat up
+  const d = performance.now() - t; if (lvC === L) setTimeout(liveTick, eye.bad ? Math.max(120, d * 1.5) : Math.max(40, 140 - d, Math.min(400, d * 0.5)));
 }
 function liveSay(L, txt, cls, now) {
   const c = $('cam'), p = $('lvP'), t = performance.now(); if (!c || !p) return;
@@ -1719,24 +1740,15 @@ function liveOutline(R, q) {
   const g = document.querySelector('#lvQ polygon'); if (!g) return;
   g.setAttribute('points', q ? q.map(p => ((R.sx + p[0]) * R.sc + R.ox).toFixed(1) + ',' + ((R.sy + p[1]) * R.sc + R.oy).toFixed(1)).join(' ') : '');
 }
-// the edges known from the last frame, if they are still there (a full search runs every fifth frame)
-function liveTrack(L, im) {
-  if (!L.q || L.miss || (L.tr = (L.tr || 0) + 1) % 5 === 0) return null;
-  const r = Vision.refine(im, L.q), w = Vision.dist(L.q[0], L.q[1]); if (!r.every((p, i) => Vision.dist(p, L.q[i]) < w * 0.02)) return null;
-  const o = Vision.outline(im, r); return o.round > 0.4 && Math.min(...o.edge) > 14 ? r : null;
-}
 // phones have little memory for big canvases: keep the one that is no longer needed
 function liveDrop(L) { if (L.w && L.w.best) L.spare = L.w.best.cv; L.w = null; }
-function liveLook(L, t) {
+async function liveLook(L, t) {
   const R = camRect(), cv = grabFrame(L.work, R), W = cv.width, H = cv.height, k = Math.min(1, 460 / Math.max(W, H)), M = L.m;
   const sw = Math.round(W * k), sh = Math.round(H * k); if (L.sm.width !== sw || L.sm.height !== sh) { L.sm.width = sw; L.sm.height = sh; }
-  const sx = L.sm.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'medium'; sx.drawImage(cv, 0, 0, sw, sh);
-  const im = cvData(L.sm), ex = Vision.expose(im), tr = liveTrack(L, ex), f = tr ? null : Vision.findQuad(ex, true), all = [[0, 0], [sw - 1, 0], [sw - 1, sh - 1], [0, sh - 1]];
-  const A = Vision.look(im, all); let q = tr || (f && f.ok ? f.q : null);
-  // lost for a moment: follow the edges from the previous frame
-  if (!q && L.q && L.miss < 6) { const r = Vision.refine(ex, L.q), w = Vision.dist(L.q[0], L.q[1]); if (r.every((p, i) => Vision.dist(p, L.q[i]) < w * 0.02)) { q = r; L.miss++; } } else if (q) L.miss = 0;
-  let I = q ? Vision.look(im, q) : A;
-  if (q && I.std < 10) { q = null; I = A; } // an empty table, a sheet of paper
+  const sx = L.sm.getContext('2d', {willReadFrequently:false}); sx.imageSmoothingQuality = 'medium'; sx.drawImage(cv, 0, 0, sw, sh);
+  const st = {q:L.q, miss:L.miss, tr:L.tr}, o = await eyeDo('live', () => ({im:cvData(L.sm), s:st}), a => [a.im.d.buffer], a => Vision.live(a.im, a.s));
+  if (lvC !== L || L.tok !== camTok || L.state !== 'look' || scanBusy) return; // closed or taken by hand meanwhile
+  const {q, I, A} = o; L.miss = o.miss; L.tr = o.tr;
   const big = q && q.map(p => [(p[0] + 0.5) * W / sw - 0.5, (p[1] + 0.5) * H / sh - 0.5]);
   liveOutline(R, big);
   // movement since the last frame, as a share of the card width
@@ -1766,7 +1778,7 @@ function liveLook(L, t) {
   }
   L.bad = 0;
   // sharpness on six patches of the card, read at (nearly) full resolution
-  const px = L.pt.getContext('2d', {willReadFrequently:true}), Q = big || [[0, 0], [W, 0], [W, H], [0, H]], r = LV_P * Math.max(1, Vision.dist(Q[0], Q[1]) / 900), at = Vision.homog(Q, 1, 1);
+  const px = L.pt.getContext('2d', {willReadFrequently:false}), Q = big || [[0, 0], [W, 0], [W, H], [0, H]], r = LV_P * Math.max(1, Vision.dist(Q[0], Q[1]) / 900), at = Vision.homog(Q, 1, 1);
   LV_PATCH.forEach(([u, v], i) => { const p = at(u, v); px.drawImage(cv, p[0] - r / 2, p[1] - r / 2, r, r, i % 3 * LV_P, (i / 3 | 0) * LV_P, LV_P, LV_P); });
   const sharp = Vision.sharp(cvData(L.pt), LV_P), dark = I.lum < 48, hot = I.glare > 0.008, blur = sharp < 0.085, skew = L.grade && I.skew > 0.06;
   const s = sharp * (1 - Math.min(0.6, mv * 25)) * (1 - Math.min(0.5, I.glare * 12)) * (1 - Math.min(0.5, I.skew * (L.grade ? 4 : 1))) * Math.min(1, 0.3 + I.lum / 80) * (I.lum > 225 ? 0.7 : 1) * (0.75 + 0.25 * Math.min(1, cw / sw / 0.75));
@@ -1788,7 +1800,7 @@ function liveShoot(L, b, weak) {
 function liveHold() { const L = lvC; if (!L) return; L.state = 'hold'; L.w = null; liveOutline(null, null); liveSay(L, '', '', true); const b = $('lvN'); if (b) b.hidden = false; const c = $('cam'); if (c) c.classList.add('hold'); }
 function liveResume(clear) {
   const L = lvC, o = $('scanOut'); if (clear && o) o.innerHTML = '';
-  const b = $('lvN'), c = $('cam'); if (b) b.hidden = true; if (c) c.classList.remove('hold');
+  const b = $('lvN'), c = $('cam'); if (b) { b.hidden = true; b.textContent = 'Skenovat další'; } if (c) c.classList.remove('hold');
   if (!L || L.tok !== camTok) return;
   L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.seen = performance.now(); L.txt = null; liveSay(L, 'Namiř na kartu', '', true);
   const sb = document.querySelector('#dlg .sbd'); if (sb) sb.scrollTo({top:0, behavior:'smooth'});
@@ -1796,9 +1808,9 @@ function liveResume(clear) {
 function liveAfterScan() {
   const L = lvC; if (!L || L.tok !== camTok || !$('camV')) return;
   if (scanFound) { L.retry = 0; liveHold(); const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
-  // not recognised: two more tries with another frame, then wait for a different picture
-  if (++L.retry <= 2) liveLast = null; else L.retry = 0;
-  L.state = 'look'; L.w = null; L.still = 0;
+  // not recognised: one more try with another frame, then wait for a tap (trying for ever only heats the phone)
+  if (++L.retry <= 1) { liveLast = null; L.state = 'look'; L.w = null; L.still = 0; return; }
+  L.retry = 0; liveLast = null; liveHold(); const b = $('lvN'); if (b) b.textContent = 'Zkusit znovu';
 }
 const liveUi = () => '<svg class="lvq" id="lvQ" aria-hidden="true"><polygon points=""/></svg><div class="lvp" id="lvP" role="status"></div><button type="button" class="btn fire lvn" id="lvN" data-lvnext hidden>Skenovat další</button>';
 async function fileCanvas(f, max = 2200) {
@@ -1843,19 +1855,26 @@ function lev(a, b) {
 }
 const NOISE = new Set(['hp', 'basic', 'stage', 'stage1', 'stage2', 'evolves', 'from', 'pokemon', 'trainer', 'item', 'supporter', 'stadium', 'tool', 'energy', 'ability', 'weakness', 'resistance', 'retreat', 'illus', 'ex', 'v', 'gx']);
 // lines: [{t, w}] -> Map(nameKey -> score 0..1)
-function nameScores(lines, lang) {
-  const out = new Map();
-  if (CJK(lang)) cjkScores(lines, lang, out);
+// letters used in a name as bits: every letter the other side does not have costs at least one edit, so most names are skipped at once
+const bits = s => { let m = 0; for (let i = 0; i < s.length; i++) m |= 1 << (s.charCodeAt(i) & 31); return m; };
+const pop = m => { m -= m >>> 1 & 0x55555555; m = (m & 0x33333333) + (m >>> 2 & 0x33333333); return Math.imul(m + (m >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+async function nameScores(lines0, lang, on) {
+  const out = new Map(), uq = new Map(); lines0.forEach(l => { const o = uq.get(l.t); if (!o || l.w > o.w) uq.set(l.t, l); });
+  const lines = [...uq.values()]; // neighbouring strips often read the same
+  if (CJK(lang)) for (const l of lines) { await breathe(); if (on) on(); cjkScores([l], lang, out); }
   const pool = CJK(lang) ? cardIdx.names : cardIdx.names.concat(aliasesFor(lang));
-  lines.forEach(({t, w}) => {
+  for (const nm of pool) if (nm.m == null) { nm.m = bits(nm.k.replace(/ /g, '')); }
+  for (let {t, w} of lines) {
+    await breathe(); if (on) on();
     const evo = /evolves|from|entwickelt|évolution de|evoluciona|evolve da|進化|진화|进化/i.test(t);
     t = t.replace(/(\w)\s*[€£8]\s*[xX]\b/g, '$1 ex').replace(/@/g, 'c');
     const words = kk(t).split(' ').filter(x => x && !/^\d+$/.test(x));
     // name line often comes glued together ("JUmbreonVaaxe") – slide every name over the letters
     if (w >= 0.9 && !evo) {
-      const flat = norm(t).replace(/[^a-z]/g, '').slice(0, 40);
+      const flat = norm(t).replace(/[^a-z]/g, '').slice(0, 40), fm = ~bits(flat); let it = 0;
       for (const nm of pool) {
-        const c = nm.c; if (c.length < 4 || /\d/.test(c)) continue;
+        if (!(++it & 1023)) { await breathe(); if (on) on(); }
+        const c = nm.c; if (c.length < 4 || pop(nm.m & fm) > (c.length + 1) * 0.2 || /\d/.test(c)) continue;
         let bs = 0;
         for (let L = c.length - 1; L <= c.length + 1; L++) for (let i = 0; i + L <= flat.length; i++) { const v = 1 - lev(flat.substr(i, L), c) / Math.max(L, c.length); if (v > bs) bs = v; }
         if (bs >= 0.8) { const key = nm.to || nm.k, v = bs * w * 0.97 + 0.01 * nm.w; if (v > (out.get(key) || 0)) out.set(key, v); }
@@ -1864,15 +1883,16 @@ function nameScores(lines, lang) {
     for (let k = 1; k <= 4; k++) for (let i = 0; i + k <= words.length; i++) {
       const ph = words.slice(i, i + k).join(' ');
       if (ph.replace(/ /g, '').length < 3 || (k === 1 && NOISE.has(ph))) continue;
+      await breathe(); if (on) on(); const pm = bits(ph.replace(/ /g, ''));
       for (const nm of pool) {
-        if (nm.w !== k || Math.abs(nm.k.length - ph.length) > Math.max(2, ph.length * 0.3)) continue;
+        if (nm.w !== k || pop(nm.m & ~pm) > Math.max(ph.length, nm.k.length) * 0.28 + 1e-6 || pop(pm & ~nm.m) > Math.max(ph.length, nm.k.length) * 0.28 + 1e-6 || Math.abs(nm.k.length - ph.length) > Math.max(2, ph.length * 0.3)) continue;
         const s = 1 - lev(ph, nm.k) / Math.max(ph.length, nm.k.length);
         if (s < 0.72) continue;
         const key = nm.to || nm.k, v = s * w * (evo ? 0.45 : 1) + (k > 1 ? 0.02 * k : 0);
         if (v > (out.get(key) || 0)) out.set(key, v);
       }
     }
-  });
+  }
   // "Charizard" read -> also Charizard ex / V / VMAX / GX…, their logos are rarely readable
   [...out.entries()].forEach(([k, v]) => { if (v < 0.75) return; cardIdx.names.forEach(nm => { if (nm.k.length > k.length && nm.k.startsWith(k + ' ') && /^(ex|v|vmax|vstar|gx|ex δ|lv x|break|prime|legend|star|δ|v union|tag team gx|mega ex|m ex)$/.test(nm.k.slice(k.length + 1)) && (out.get(nm.k) || 0) < v * 0.98) out.set(nm.k, v * 0.98); }); });
   return out;
@@ -1924,7 +1944,7 @@ function rankCards(names, nums) {
   return [...sc.entries()].map(([c, s]) => ({c, s, n:numHit.has(c)})).sort((a, b) => b.s - a.s || (R[a.c.sid] ?? 999) - (R[b.c.sid] ?? 999));
 }
 // find the card in a free photo: pixels that differ from the background around the edges
-function findCard(cv) {
+async function findCard(cv) {
   const k = 360 / Math.max(cv.width, cv.height), w = Math.round(cv.width * k), h = Math.round(cv.height * k);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d', {willReadFrequently:true}); x.drawImage(cv, 0, 0, w, h);
@@ -1936,7 +1956,7 @@ function findCard(cv) {
   }
   const dist = (q, s) => Math.hypot(p[q] - s[0], p[q + 1] - s[1], p[q + 2] - s[2]);
   const fg = new Uint8Array(w * h);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = px(i, j); let m = 1e9; for (const s of samp) { const d = dist(q, s); if (d < m) { m = d; if (m < 34) break; } } fg[j * w + i] = m >= 34 ? 1 : 0; }
+  for (let j = 0; j < h; j++) { await breathe(); for (let i = 0; i < w; i++) { const q = px(i, j); let m = 1e9; for (const s of samp) { const d = dist(q, s); if (d < m) { m = d; if (m < 34) break; } } fg[j * w + i] = m >= 34 ? 1 : 0; } }
   // longest stretch of rows/columns that are mostly card, small gaps allowed (silver borders look like the table)
   const run = (cnt, n) => { const mx = Math.max(...cnt), th = mx * 0.3, gap = Math.round(n * 0.04); let best = [0, -1], st = -1, last = -1; for (let i = 0; i <= n; i++) { if (i < n && cnt[i] >= th) { if (st < 0) st = i; last = i; } else if (st >= 0 && (i === n || i - last > gap)) { if (last + 1 - st > best[1] - best[0]) best = [st, last + 1]; st = -1; } } return best; };
   const rows = new Array(h).fill(0), cols = new Array(w).fill(0);
@@ -1955,13 +1975,13 @@ function findCard(cv) {
   return out;
 }
 // tiny colour thumbnail of the artwork, normalised – compares a photo with database pictures
+let adA = null, adS = null; // reused: hundreds of pictures are compared in one scan
 function artDesc(src, R) {
   const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height, [X, Y, w, h] = R || [0, 0, W, H];
-  const a = document.createElement('canvas'); a.width = 48; a.height = 36;
-  const ax = a.getContext('2d', {willReadFrequently:true}); ax.imageSmoothingQuality = 'high';
+  if (!adA) { adA = mkCv(48, 36); adS = mkCv(16, 12); }
+  const a = adA, ax = a.getContext('2d', {willReadFrequently:true}); ax.imageSmoothingQuality = 'high'; ax.clearRect(0, 0, 48, 36);
   ax.drawImage(src, X + w * 0.08, Y + h * 0.1, w * 0.84, h * 0.45, 0, 0, 48, 36);
-  const s = document.createElement('canvas'); s.width = 16; s.height = 12;
-  const sx = s.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'high'; sx.drawImage(a, 0, 0, 16, 12);
+  const s = adS, sx = s.getContext('2d', {willReadFrequently:true}); sx.imageSmoothingQuality = 'high'; sx.clearRect(0, 0, 16, 12); sx.drawImage(a, 0, 0, 16, 12);
   const d = sx.getImageData(0, 0, 16, 12).data, v = new Float32Array(16 * 12 * 3);
   for (let i = 0, j = 0; i < d.length; i += 4) { v[j++] = d[i]; v[j++] = d[i + 1]; v[j++] = d[i + 2]; }
   // cells burnt out by a flash reflection say nothing about the picture
@@ -1988,7 +2008,7 @@ function imgDesc(c) {
 }
 // where exactly is the card? Try the detected box and card-shaped boxes of several sizes/offsets (sleeves, toploaders,
 // margins of the on-screen frame) and keep the one whose artwork looks most like a real card in the visual index
-function pickCrop(cv, det, detRect, cropped, vis) {
+async function pickCrop(cv, det, detRect, cropped, vis, on) {
   const W = cv.width, H = cv.height, rects = [];
   const fit = (bx, by, bw, bh) => { const w = Math.min(bw, bh / 1.397), h = w * 1.397; return [bx + (bw - w) / 2, by + (bh - h) / 2, w, h]; };
   const bases = [];
@@ -2004,41 +2024,51 @@ function pickCrop(cv, det, detRect, cropped, vis) {
   });
   // score on a small copy (fast)
   const k = Math.min(1, 700 / Math.max(W, H)), sm = document.createElement('canvas'); sm.width = Math.round(W * k); sm.height = Math.round(H * k);
-  sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height);
+  sm.getContext('2d', {willReadFrequently:true}).drawImage(cv, 0, 0, sm.width, sm.height);
   let best = null;
-  rects.forEach(({r, p}) => {
+  for (const {r, p} of rects) {
+    await breathe(); on();
     const t = visTop(vis, artDesc(sm, r.map(v => v * k)), 1)[0], s = t ? t.s + p : 0;
     if (!best || s > best.s) best = {r, s, id:t && t.id};
-  });
+  }
   if (!best) return null;
   const [x, y, w, h] = best.r, out = document.createElement('canvas'); out.width = Math.round(w); out.height = Math.round(h);
   out.getContext('2d').drawImage(cv, x, y, w, h, 0, 0, out.width, out.height);
   return {c:out, s:best.s};
 }
+const thumbOf = src => { const k = Math.min(1, 300 / src.width), c = mkCv(Math.round(src.width * k), Math.round(src.height * k)); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.75); };
+// a running scan can be stopped any time: closing the window, a new photo
+let scanRun = 0;
+function scanStop() { scanRun++; scanBusy = false; ocrLog = null; }
 async function scanCanvas(cv, cropped, quad) {
-  if (scanBusy) return; scanBusy = true; scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak; liveWeak = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
+  scanStop(); const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak; liveWeak = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
+  let slow = null;
+  try {
+  { const o = $('scanOut'); if (o) o.innerHTML = '<div class="load"><span class="spin"></span>Hledám kartu na fotce…</div>'; }
+  await sleep(30); on();
   // exact: all four edges found, the card is straightened (sleeve, table and perspective are gone)
-  const exact = cardFromPhoto(cv, cropped, quad), det = exact ? exact.cv : findCard(cv), detOk = !!exact || (det && (!cropped || det.width >= cv.width * 0.6));
-  let card = detOk ? det : cropped ? cv : null, src = card || cv; scanShot = cv;
-  let thumb = src.toDataURL('image/jpeg', 0.7);
+  const ex0 = await cardFromPhoto(cv, cropped, quad), exact = ex0 && !ex0.full ? ex0 : null; on(); // full = the photo may be the card itself, or a card on a plain table: the picture index decides below
+   const det = exact ? exact.cv : await findCard(cv); on(); const detOk = !!exact || (det && (!cropped || det.width >= cv.width * 0.6));
+  let card = detOk ? det : cropped ? cv : ex0 ? ex0.cv : null, src = card || cv; scanShot = cv;
+  let thumb = thumbOf(src);
   const stage = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><span class="spin"></span><b>${t}</b><div class="pbar"><i id="ocrP"></i></div></div></div>`; };
   stage('Připravuji čtení karty…');
   ocrLog = m => { const b = $('ocrP'); if (b && m && typeof m.progress === 'number') b.style.width = Math.round(m.progress * 100) + '%'; if (m && /loading|initializ/i.test(m.status || '') && $('scanOut')) { const s = $('scanOut').querySelector('b'); if (s && m.progress < 1) s.textContent = `Stahuji čtení textu${scanLang !== 'en' ? ' pro ' + langOf(scanLang).n.toLowerCase() : ''} (jen poprvé, ${CJK(scanLang) ? '~10' : '~4'} MB)…`; } };
-  try {
     const lang = scanLang, asian = CJK(lang);
     stage(`Připravuji čtení${asian ? ' pro ' + ({ja:'japonštinu', zh:'čínštinu', ko:'korejštinu'})[lang] : ' textu'} (poprvé se stahuje)…`);
-    const P = await loadPaddle(lang).catch(() => null);
-    const [w, , , vis] = await Promise.all([P ? null : loadOCR(lang), loadIndex(), lang !== 'en' ? loadNames().catch(() => null) : null, (asian ? loadVisA(lang) : loadVis('en')).catch(() => null), asian ? loadAsia(lang) : null]);
+    slow = setTimeout(() => { const b = run === scanRun && $('scanOut') && $('scanOut').querySelector('.scanst b'); if (b && /poprvé/.test(b.textContent)) b.textContent = 'Pořád stahuji čtení textu, máš pomalejší internet…'; }, 9000);
+    const P = await loadPaddle(lang).catch(() => null); on();
+    const [w, , , vis] = await Promise.all([P ? null : loadOCR(lang), loadIndex(), lang !== 'en' ? loadNames().catch(() => null) : null, (asian ? loadVisA(lang) : loadVis('en')).catch(() => null), asian ? loadAsia(lang) : null]); clearTimeout(slow); on();
     if (vis && !exact) {
       stage('Hledám kartu na fotce…');
-      const p = pickCrop(cv, det, detOk ? det._r : null, cropped || !det, vis);
-      if (p && (p.s >= 0.45 || !card)) { card = src = p.c; thumb = src.toDataURL('image/jpeg', 0.7); }
+      const p = await pickCrop(cv, det, detOk ? det._r : null, cropped || !det, vis, on); on();
+      if (p && (p.s >= 0.45 || !card)) { card = src = p.c; thumb = thumbOf(src); }
     }
     stage('Čtu jméno a číslo karty…');
     const lines = [], texts = [], promo = [], lone = [];
     const read = async (c, psm, wt) => {
       await w.setParameters({tessedit_pageseg_mode:String(psm), preserve_interword_spaces:asian ? '1' : '0'});
-      const {data} = await w.recognize(c);
+      const {data} = await w.recognize(c); on();
       texts.push(data.text || '');
       (data.text || '').split('\n').map(s => s.trim()).filter(s => s.length > 2).forEach((t, i) => lines.push({t, w:wt(i)}));
     };
@@ -2046,11 +2076,11 @@ async function scanCanvas(cv, cropped, quad) {
       // name: strips across the top of the card (the crop may be a bit off), number: strips at the bottom left
       const strips = async cc => {
         for (let y = exact ? 0.012 : 0; y <= (exact ? 0.075 : 0.15); y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
-          const r = await padRead(P, cc, x0, y, ww, 0.055);
+          const r = await padRead(P, cc, x0, y, ww, 0.055); on();
           if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); }
         }
         for (let y = exact ? 0.9 : 0.84; y <= (exact ? 0.96 : 0.975); y += 0.0125) for (const [x0, ww, hh] of asian ? [[0, 0.7, 0.04]] : [[0.02, 0.4, 0.035], [0.5, 0.48, 0.035]]) {
-          const r = await padRead(P, cc, x0, y, ww, hh);
+          const r = await padRead(P, cc, x0, y, ww, hh); on();
           if (!r.t || r.c < 0.5 || !/\d/.test(r.t)) continue;
           // "104103" → 104/103; "120/013/172" (damage + number) → both readings, the set total decides
           const t1 = r.t.replace(/(?<!\d)(\d{3})(\d{3})(?!\d)/, '$1/$2'), ms = [...t1.matchAll(/(?=(?<!\d)(\d{1,3})\/(\d{2,3})(?!\d))/g)].map(m => m[1] + '/' + m[2]);
@@ -2062,17 +2092,17 @@ async function scanCanvas(cv, cropped, quad) {
       };
       await strips(card);
       // nothing readable: the box was probably only the artwork – try the whole photo as the card
-      if (!nameScores(lines, lang).size && card !== cv) {
+      if (!(await nameScores(lines, lang, on)).size && card !== cv) {
         const W = cv.width, H = cv.height, w2 = Math.min(W, H / 1.397), h2 = w2 * 1.397, c2 = document.createElement('canvas');
         c2.width = Math.round(w2); c2.height = Math.round(h2); c2.getContext('2d').drawImage(cv, (W - w2) / 2, (H - h2) / 2, w2, h2, 0, 0, c2.width, c2.height);
         const n0 = texts.length; await strips(c2);
-        if (nameScores(lines, lang).size) { card = src = c2; thumb = src.toDataURL('image/jpeg', 0.7); } else texts.length = n0;
+        if ((await nameScores(lines, lang, on)).size) { card = src = c2; thumb = thumbOf(src); } else texts.length = n0;
       }
     } else if (card && asian) {
       // name bar: wide and tight crops, Asian scripts need a bigger picture
       await read(region(card, 0.02, 0.015, 0.8, 0.13, 1400), 6, () => 0.85);
       await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 7, () => 1);
-      if (rankCards(nameScores(lines, lang), []).length < 1) await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 6, () => 0.95);
+      if (rankCards(await nameScores(lines, lang, on), []).length < 1) await read(region(card, 0.15, 0.025, 0.6, 0.09, 1400), 6, () => 0.95);
       if (asian) {
         // Japanese (and Korean/Chinese) cards have their own numbering – read it for the Japanese index
         await w.setParameters({tessedit_char_whitelist:'0123456789/'});
@@ -2098,17 +2128,17 @@ async function scanCanvas(cv, cropped, quad) {
     // (promos have no total: "MEP 101" – a lone number only supports a name that was read)
     const numsOf = () => { if (asian) return []; const n = parseNums(texts.join('\n')); return n.length ? n : [...new Set(lone)].map(x => ({num:numKey(x), total:null})); };
     const promoUp = l => { const want = new Set(promo); want.forEach(id => { const c = cardIdx.byId.get(id); if (!c) return; let x = l.find(y => y.c === c); if (!x) l.push(x = {c, s:0}); x.s += x.s > 1.5 ? 4.5 : 2; x.n = true; }); return want.size ? l.sort((a, b) => b.s - a.s) : l; };
-    let names = nameScores(lines, lang), nums = numsOf();
+    let names = await nameScores(lines, lang, on), nums = numsOf();
     let best = promoUp(rankCards(names, nums));
     if (P && !card) {
       stage('Čtu celou kartu…');
-      for (let y = 0; y < 0.98; y += 0.03) { const r = await padRead(P, src, 0, y, 1, 0.06); if (r.t && r.c > 0.6) { texts.push(r.t); lines.push({t:r.t, w:Math.min(0.9, r.c)}); } }
-      names = nameScores(lines, lang); best = rankCards(names, nums);
+      for (let y = 0; y < 0.98; y += 0.03) { const r = await padRead(P, src, 0, y, 1, 0.06); on(); if (r.t && r.c > 0.6) { texts.push(r.t); lines.push({t:r.t, w:Math.min(0.9, r.c)}); } }
+      names = await nameScores(lines, lang, on); best = rankCards(names, nums);
     } else if (!P && (!card || !best.length || best[0].s < 2.6)) {
       stage('Čtu celou kartu…');
       const k = Math.min(1, 1600 / Math.max(src.width, src.height));
       await read(region(src, 0, 0, 1, 1, src.width * k), 11, i => Math.max(0.55, 0.95 - i * 0.03));
-      names = nameScores(lines, lang); nums = numsOf();
+      names = await nameScores(lines, lang, on); nums = numsOf();
       best = rankCards(names, nums);
     }
     // Japanese / Korean / Chinese card: answer with that print itself – never with the English one
@@ -2127,7 +2157,7 @@ async function scanCanvas(cv, cropped, quad) {
         // close race: compare the real pictures of the best few in finer detail
         if (jb[1] && jb[0].s - jb[1].s < 1.2) {
           stage(`Porovnávám obrázek s ${({ja:'japonskými', ko:'korejskými', zh:'čínskými'})[lang]} kartami…`);
-          const pool = jb.slice(0, 14).filter(x => x.c.img), ds = await Promise.all(pool.map(x => Promise.race([urlDesc('ja:' + x.c.id + (x.c.img || ''), x.c.img), sleep(2500).then(() => null)]))); // a slow picture server must not hold up the answer
+          const pool = jb.slice(0, 14).filter(x => x.c.img), ds = await Promise.all(pool.map(x => Promise.race([urlDesc('ja:' + x.c.id + (x.c.img || ''), x.c.img), sleep(2500).then(() => null)]))); on(); // a slow picture server must not hold up the answer
           pool.forEach((x, i) => { if (ds[i]) add(x, corr(me, ds[i])); });
           jb.sort((a, b) => b.s - a.s);
         }
@@ -2154,17 +2184,20 @@ async function scanCanvas(cv, cropped, quad) {
       vtopE.forEach((s, x) => addP(x));
       const g0 = best[0].c.k;
       best.forEach(x => { per[x.c.k] = (per[x.c.k] || 0) + 1; if (per[x.c.k] <= (x.c.k === g0 ? 45 : asian ? 30 : 18)) addP(x); });
-      const ds = await Promise.all(pool.map(x => imgDesc(x.c)));
+      const vs = vis ? visAll(vis, me) : null, pre = new Map(pool.map(x => [x, vs ? vs.of(x.c.id) : null])), gain = v => v == null ? 0 : Math.max(-0.6, (v - 0.35) * 6);
+      const near = new Set(pool.slice().sort((a, b) => b.s + gain(pre.get(b)) - a.s - gain(pre.get(a))).filter((x, i) => i < 24 || (pre.get(x) == null && i < 60)));
+      const ds = await Promise.all(pool.map(x => near.has(x) ? Promise.race([imgDesc(x.c), sleep(5000).then(() => null)]) : null)); on();
       // pictures we cannot load in the browser (CORS) still have their fingerprint from the index
-      pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : vtopE.has(x) ? vtopE.get(x) - 0.05 : null; x.s += x.v != null ? Math.max(-0.6, (x.v - 0.3) * 6) : 0; });
+      pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : pre.get(x) != null ? pre.get(x) - 0.05 : vtopE.has(x) ? vtopE.get(x) - 0.05 : null; x.s += x.v != null ? Math.max(-0.6, (x.v - 0.3) * 6) : 0; });
       best = pool.sort((a, b) => b.s - a.s).concat(best.filter(x => !inP.has(x)));
     }
     if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
     if (weak && best[0] && best[0].s < 4) best = [];
     scanFound = !!best[0]; scanResult(thumb, best, names, nums);
   } catch (e) {
+    if (run !== scanRun) return;
     const o = $('scanOut'); if (o) o.innerHTML = `<div class="err">${navigator.onLine === false ? 'Poprvé je potřeba internet – stáhne se databáze karet a rozpoznávání textu.' : 'Kartu se nepodařilo přečíst. Zkus to znovu.'}</div>`;
-  } finally { scanBusy = false; ocrLog = null; liveAfterScan(); }
+  } finally { clearTimeout(slow); if (run === scanRun) { scanBusy = false; ocrLog = null; liveAfterScan(); } }
 }
 if (location.hostname === 'localhost') window.__scanCanvas = (c, k) => scanCanvas(c, k);
 const tapT = () => picking() ? 'Našel jsem ji, klepni na ni.' : 'Našel jsem ji – klepni pro přidání.';
@@ -2654,7 +2687,8 @@ async function exportData() {
 }
 
 // ---------------- sheet, toast, confetti, tilt ----------------
-function sheet(html) { const d = $('dlg'); stopCam(); d.classList.remove('pick', 'wishm'); d.innerHTML = html; if (!d.open) d.showModal(); }
+const camMode2 = on => document.documentElement.classList.toggle('cams', on); // nothing is drawn behind the camera
+function sheet(html) { const d = $('dlg'); stopCam(); scanStop(); camMode2(html.includes('id="cam"')); if (html.includes('id="cam"')) clearTimeout(camIdle); d.classList.remove('pick', 'wishm'); d.innerHTML = html; if (!d.open) d.showModal(); }
 function closeSheet() { const d = $('dlg'); stopCam(); if (d.open) d.close(); }
 function toast(t, undo) {
   $('toastT').textContent = t; undoFn = undo || null; $('toastU').hidden = !undo;
@@ -2719,23 +2753,18 @@ const CG_LINE = {ol:'Levá hrana karty', or:'Pravá hrana karty', ot:'Horní hra
 const cvData = cv => { const c = cv.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, cv.width, cv.height); return {w:cv.width, h:cv.height, d:c.data}; };
 const dataCv = im => { const c = document.createElement('canvas'); c.width = im.w; c.height = im.h; c.getContext('2d', {willReadFrequently:true}).putImageData(new ImageData(im.d, im.w, im.h), 0, 0); return c; };
 // scanner: the card on a photo, straightened (null when its edges are not clear)
-function cardFromPhoto(cv, cam, quad) {
-  try { const im = Vision.expose(cvData(cv)); let q = Vision.findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:Vision.refine(im, quad), ok:true}; if (!q || !q.ok) return null; return {cv:dataCv(Vision.warp(im, q.q, CG_W, CG_H, 0)), q:q.q, full:!!q.full}; } catch { return null; }
+async function cardFromPhoto(cv, cam, quad) {
+  try { const r = await eyeDo('card', () => ({im:cvData(cv), cam, quad, W:CG_W, H:CG_H}), a => [a.im.d.buffer], a => Vision.card(a.im, a.cam, a.quad, a.W, a.H)); return r && {cv:dataCv(r.im), q:r.q, full:r.full}; } catch { return null; }
 }
 
 // ---- measuring ----
-function cgMeasure(src, quad, cam) {
-  const im = Vision.expose(cvData(src)), rq = quad && Vision.refine(im, quad), f = rq ? {q:rq, ok:Vision.outline(im, rq).round > 0.3} : Vision.findQuad(im, cam);
-  let q = f && f.q, ok = !!(f && f.ok);
-  if (!q || !ok) { const h = Math.min(im.h * 0.8, im.w * 0.8 * Vision.AR), w = h / Vision.AR, x = (im.w - w) / 2, y = (im.h - h) / 2; q = q && ok ? q : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
-  return cgWarp(src, im, q, ok);
-}
-function cgWarp(src, im, q, ok) {
-  const c = Vision.warp(im, q, CG_W, CG_H, CG_M), b = Vision.borders(c, CG_M), wear = Vision.wear(c, CG_M), dm = 2.5 * CG_S, k = {};
+// hand: corners set by the finger
+async function cgMeasure(src, quad, cam, hand) {
+  const {q, ok, c, b, wear, glare} = await eyeDo('measure', () => ({im:cvData(src), quad, cam, o:{W:CG_W, H:CG_H, M:CG_M, q:hand}}), a => [a.im.d.buffer], a => Vision.measure(a.im, a.quad, a.cam, a.o)), dm = 2.5 * CG_S, k = {};
   // a side counts only when the end of the border was really seen; otherwise its line is just a starting point for the finger
   for (const x of 'lrtb') k[x] = ok && b[x].v != null && b[x].conf >= 0.3 && b[x].v > 0.6 * CG_S && b[x].v < 7.5 * CG_S;
   const g = x => k[x] ? b[x].v : dm;
-  return {src, q, ok, cv:dataCv(c), L:{ol:0, or:0, ot:0, ob:0, il:g('l'), ir:g('r'), it:g('t'), ib:g('b')}, k, sure:{}, wear, glare:Vision.glare(c, CG_M),
+  return {src, q, ok, cv:dataCv(c), L:{ol:0, or:0, ot:0, ob:0, il:g('l'), ir:g('r'), it:g('t'), ib:g('b')}, k, sure:{}, wear, glare,
     ppm:(Vision.dist(q[0], q[1]) + Vision.dist(q[3], q[2])) / 126, tilt:Math.abs((b.l.slope - b.r.slope) / 2) * 180 / Math.PI};
 }
 function cgRatios(p) {
@@ -2890,7 +2919,7 @@ function cgLoupeLine(k) { const P = cg[cg.side], p = CG_POS[k], x = 'lr'.include
 function openCentering(card, shot) {
   cg = {card:card || null, front:null, back:null, side:'front', surf:0, sel:null, corners:false, at:null};
   closeSheet();
-  if (shot) try { cg.front = cgMeasure(shot); } catch {}
+  const me = cg; if (shot) cgMeasure(shot).then(p => { if (cg !== me || cg.front) return; cg.front = p; if (view === 'centering') renderCentering(); }).catch(() => {});
   if (location.hash === '#centering') { if (view === 'centering') renderCentering(); } else location.hash = 'centering';
 }
 function openCgCam(side) {
@@ -2909,7 +2938,7 @@ async function cgTake(cv, quad) {
   await new Promise(r => setTimeout(r, 40));
   const L = lvC && lvC.tok === camTok && camStream ? lvC : null;
   try {
-    let p = cgMeasure(cv, null, !!camStream); if (!p.ok && quad) p = cgMeasure(cv, quad);
+    let p = await cgMeasure(cv, null, !!camStream); if (!p.ok && quad) p = await cgMeasure(cv, quad); if (!$('scanOut') || (L && lvC !== L)) return;
     const sc = (p.ok ? 2 : 0) + (cgRatios(p).all ? 2 : 0) + Object.values(p.k).filter(Boolean).length / 4;
     if (L && quad) {
       if (!cgTry || sc > cgTry.sc) cgTry = {p, sc, n:cgTry ? cgTry.n : 0};
@@ -3037,8 +3066,7 @@ function cgClick(d) {
   else if (d.cgcancel != null) { cg.corners = false; renderCentering(); }
   else if (d.cgapply != null) { const P = cg[cg.side]; cg.corners = false; 
     // a finger is less exact than the edge itself: snap to it when it is right there
-    const im = cvData(P.src); let q = cg.q; try { const r = Vision.refine(im, q), lim = Vision.dist(q[0], q[1]) * 0.015; if (r && r.every((p, i) => Vision.dist(p, q[i]) < lim)) q = r; } catch {}
-    cg[cg.side] = cgWarp(P.src, im, q, true); renderCentering(); }
+    const me = cg, sd = cg.side; cgMeasure(P.src, null, false, cg.q).then(p => { if (cg !== me || cg[sd] !== P) return; cg[sd] = p; renderCentering(); }).catch(() => { if (cg === me) renderCentering(); }); }
   else if (d.cgsave != null) cgSave(d.ref, +d.cgsave);
   else if (d.cgpick != null) openCgPick();
   else if (d.cgref) { const r = cgRec(d.cgref); if (r) cgPicked(r.x, r.lang, r.ref); }
@@ -3126,7 +3154,7 @@ document.addEventListener('click', async ev => {
   else if (d.odec) { const x = owned.find(o => o.uid === d.odec); if (x && x.qty > 1) { setQty(x, x.qty - 1); persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.orm) { const i = owned.findIndex(o => o.uid === d.orm); if (i < 0) return; const [x] = owned.splice(i, 1); persistOwned(); closeSheet(); renderCollection(); toast(`Odebráno ze sbírky: ${x.name}`, () => { owned.splice(i, 0, x); persistOwned(); renderCollection(); }); }
   else if (t.closest && t.closest('#torchB')) toggleTorch();
-  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) { if (camMode === 'grade') { if (lvC) lvC.state = 'busy'; liveLast = null; cgTake(grabFrame()); } else if (!scanBusy) { const cv = grabFrame(); liveResume(true); liveLast = liveSig(cv); scanCanvas(cv, true); } } }
+  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) { if (camMode === 'grade') { if (lvC) lvC.state = 'busy'; liveLast = null; cgTake(grabFrame()); } else { const cv = grabFrame(); scanStop(); liveResume(true); liveLast = liveSig(cv); scanCanvas(cv, true); } } }
   else if (d.dot != null) slideTo($('slides'), +d.dot);
   else if (t.id === 'setBtn') openSettings();
   else if (t.id === 'accBtn' || d.acc !== undefined) openAccount();
@@ -3146,7 +3174,7 @@ document.addEventListener('click', async ev => {
   else if (t.id === 'toastU') { if (undoFn) undoFn(); undoFn = null; $('toast').hidden = true; }
 });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } } });
-$('dlg').addEventListener('close', () => { stopCam(); lvC = null; if (['sbirka', 'sady', 'wishlist', 'grading', 'mojeboxy', 'penize'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
+$('dlg').addEventListener('close', () => { stopCam(); scanStop(); camMode2(false); camRest(); if (['sbirka', 'sady', 'wishlist', 'grading', 'mojeboxy', 'penize'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
 $('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
 document.addEventListener('input', ev => {
   const t = ev.target;

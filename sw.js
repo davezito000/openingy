@@ -1,7 +1,7 @@
 // Offline shell + cache for card data and images.
-const V = 'denik-v23';
+const V = 'denik-v24';
 const OCR = 'denik-ocr-1'; // reading models: big and unchanging, kept across versions
-const SHELL = ['./', './index.html', './app.css', './app.js', './vision.js', './manifest.webmanifest', './img-fallback.js', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+const SHELL = ['./', './index.html', './app.css', './app.js', './vision.js', './scan-worker.js', './manifest.webmanifest', './img-fallback.js', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V + '-shell').then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

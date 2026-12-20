@@ -50,8 +50,9 @@ function expose(im) {
   for (let i = 0; i < d.length; i += 4) { o[i] = T[d[i]]; o[i + 1] = T[d[i + 1]]; o[i + 2] = T[d[i + 2]]; o[i + 3] = 255; }
   return {w:im.w, h:im.h, d:o};
 }
-// cam: a camera picture – the card never fills it exactly
-function findQuad(im, cam) {
+// cam: a camera picture – the card never fills it exactly · ms: time limit for live video (edges are sorted from the strongest, so the best ones come first)
+function findQuad(im, cam, ms) {
+  const t0 = performance.now(), late = k => ms && performance.now() - t0 > ms * k;
   const s = shrink(im, 420), {w, h, d} = s, gx = new Float32Array(w * h), gy = new Float32Array(w * h);
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     let bx = 0, by = 0;
@@ -75,6 +76,7 @@ function findQuad(im, cam) {
   };
   let best = null; const cand = [];
   for (const l of V) for (const r of V) {
+    if (late(0.5)) break;
     const ww = r.a - l.a; if (ww < w * 0.22 || Math.abs(l.t - r.t) > 0.14) continue;
     for (const t of H) for (const b of H) {
       const hh = b.a - t.a; if (hh < h * 0.25 || Math.abs(t.t - b.t) > 0.14) continue;
@@ -101,12 +103,12 @@ function findQuad(im, cam) {
   cand.sort((x, y) => y.score - x.score); const pool = [];
   for (const c of cand) { if (pool.length >= 60) break; if (!pool.some(o => o.q.every((p, i) => dist(p, c.q[i]) < w * 0.012))) pool.push(c); }
   const up = q => q.map(p => [(p[0] + 0.5) / s.k - 0.5, (p[1] + 0.5) / s.k - 0.5]);
-  for (const c of pool) { const v = outline(im, up(c.q)); Object.assign(c, v); c.score += v.gain; }
+  for (const c of pool) { if (late(0.8) && c.gain == null && best !== c && pool.indexOf(c) > 12) { c.score -= 9; Object.assign(c, {round:0, edge:[0]}); continue; } const v = outline(im, up(c.q)); Object.assign(c, v); c.score += v.gain; }
   pool.sort((x, y) => y.score - x.score);
   // around the best few: every side may really lie a few millimetres further out or in
   const seeds = []; for (const c of pool) { if (seeds.length >= 3) break; if (!seeds.some(o => o.q.every((p, i) => dist(p, c.q[i]) < w * 0.06))) seeds.push(c); }
-  for (const c of seeds) { const g = grow(im, up(c.q)); if (g && (!best || g.score > best.score)) best = g; if (best && best.score > 6.3) break; }
-  if (best && best.score < 6) { const g = grow(im, best.q); if (g && g.score > best.score) best = g; }
+  for (const c of seeds) { const g = grow(im, up(c.q)); if (g && (!best || g.score > best.score)) best = g; if (best && (best.score > 6.3 || late(1))) break; }
+  if (best && best.score < 6 && !late(1)) { const g = grow(im, best.q); if (g && g.score > best.score) best = g; }
   if (root.DBG) root.DBG.pool = pool;
   const fine = !!best && best.mn >= 0.5 && best.mean >= 0.68 && (best.score >= 4.6 && best.round > 0.25 ||
     // borderless artwork is never calm along the edge: four complete strong edges with rounded corners are enough
@@ -321,5 +323,46 @@ function sharp(im, P) {
     f += Math.abs(g[i] * 2 - g[i - 1] - g[i + 1]) + Math.abs(g[i] * 2 - g[i - w] - g[i + w]); c += Math.abs(g[i - 4] - g[i + 4]) + Math.abs(g[i - w * 4] - g[i + w * 4]); } }
   return f / (c + im.w * im.h * 0.8);
 }
-root.Vision = {outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
+// ---- whole steps, the same in the worker and on the page ----
+// one frame of live video. s = {q, miss, tr}: edges from the last frame, how long they are lost, frame counter
+function live(im, s) {
+  const w = im.w, h = im.h, ex = expose(im), near = (r, q) => { const d = dist(q[0], q[1]) * 0.02; return r.every((p, i) => dist(p, q[i]) < d); };
+  let q = null, miss = s.miss || 0, tr = s.tr || 0;
+  // the edges known from the last frame, if they are still there (a full search runs every fifth frame)
+  if (s.q && !miss && ++tr % 5) { const r = refine(ex, s.q); if (near(r, s.q)) { const o = outline(ex, r); if (o.round > 0.4 && Math.min(...o.edge) > 14) q = r; } }
+  if (!q) { const f = findQuad(ex, true, 400); if (f && f.ok) q = f.q; }
+  const A = look(im, [[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]]);
+  // lost for a moment: follow the edges from the previous frame
+  if (q) miss = 0; else if (s.q && miss < 6) { const r = refine(ex, s.q); if (near(r, s.q)) { q = r; miss++; } }
+  let I = q ? look(im, q) : A;
+  if (q && I.std < 10) { q = null; I = A; } // an empty table, a sheet of paper
+  return {q, miss, tr, I, A};
+}
+// the card on a photo, straightened (null when its edges are not clear)
+function card(im0, cam, quad, W, H) {
+  const im = expose(im0); let q = findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:refine(im, quad), ok:true};
+  return q && q.ok ? {im:warp(im, q.q, W, H, 0), q:q.q, full:!!q.full} : null;
+}
+// centering: o = {W, H, M} size of the straightened card and its margin, o.q = corners set by hand
+function measure(im0, quad, cam, o) {
+  const im = expose(im0); let q, ok;
+  if (o.q) { q = o.q; ok = true; try { const r = refine(im0, q), lim = dist(q[0], q[1]) * 0.015; if (r && r.every((p, i) => dist(p, q[i]) < lim)) q = r; } catch {} }
+  else {
+    const rq = quad && refine(im, quad), f = rq ? {q:rq, ok:outline(im, rq).round > 0.3} : findQuad(im, cam); q = f && f.q; ok = !!(f && f.ok);
+    if (!q || !ok) { const h = Math.min(im.h * 0.8, im.w * 0.8 * AR), w = h / AR, x = (im.w - w) / 2, y = (im.h - h) / 2; q = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
+  }
+  const c = warp(o.q ? im0 : im, q, o.W, o.H, o.M); return {q, ok, c, b:borders(c, o.M), wear:wear(c, o.M), glare:glare(c, o.M)};
+}
+// the dictionary file starts with a placeholder line ("#") that is not a class; class 0 is the CTC blank
+const dict = txt => { const d = txt.split('\n').slice(1); if (d[d.length - 1] === '') d.pop(); return d; };
+function ctc(a, dims, D) {
+  const [, T, C] = dims; let t = '', last = 0, cs = 0, cn = 0;
+  for (let i = 0; i < T; i++) {
+    let mi = 0, mv = -1; for (let k = 0, b = i * C; k < C; k++) if (a[b + k] > mv) { mv = a[b + k]; mi = k; }
+    if (mi && mi !== last) { t += D[mi - 1] ?? ''; cs += mv; cn++; }
+    last = mi;
+  }
+  return {t:t.trim(), c:cn ? cs / cn : 0};
+}
+root.Vision = {live, card, measure, dict, ctc, outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
 })(typeof window !== 'undefined' ? window : globalThis);
