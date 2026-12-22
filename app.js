@@ -1486,7 +1486,7 @@ function loadAsia(lang) {
       const sid = id.slice(0, id.lastIndexOf('-')), s = setOf.get(sid), row = dex ? nameRows[dex - 1] : null, m = JA_SFX.exec(n), sfx = m ? m[1].toLowerCase().replace('lv.x', 'lv x') : ''; if (!s) return;
       if (x && row && row[7]) n = row[7].split('|')[0] + (m ? m[1] : '');
       const sp = row ? kk(row[0]) : '', ek = sp && sfx && cardIdx.byK.has(sp + ' ' + sfx) ? sp + ' ' + sfx : sp, e = en && cardIdx.byId.get(en);
-      const c = {id, l, n, sid, s, img:asiaImg(img, sid, l), core:cjkNorm(n), k:kk(n), sp, ek, en:e ? en : '', enn:e ? e.name : row ? row[0] + (m ? ' ' + m[1] : '') : '', enk:e ? e.k : '', sfx0:m ? m[1] : '', num:numKey(l), r:r || null, jp:jp || (/~/.test(id) ? null : id), x:x ? 1 : 0};
+      const c = {id, l, n, sid, s, img:asiaImg(img, sid, l), core:coreOf(n, lang), dex, k:kk(n), sp, ek, en:e ? en : '', enn:e ? e.name : row ? row[0] + (m ? ' ' + m[1] : '') : '', enk:e ? e.k : '', sfx0:m ? m[1] : '', num:numKey(l), r:r || null, jp:jp || (/~/.test(id) ? null : id), x:x ? 1 : 0};
       cards.push(c); byId.set(id, c); if (!x) s.n++;
       const put = (M, k) => { if (!k) return; if (!M.has(k)) M.set(k, []); M.get(k).push(c); };
       put(bySp, sp); put(byEn, c.en); if (c.core.length >= 2) put(byCore, c.core);
@@ -1499,7 +1499,7 @@ function loadAsia(lang) {
   }).catch(e => { delete asiaP[lang]; throw e; });
 }
 const isAsiaId = id => /^ja:/.test(id || '');
-const asiaCard = (id, lang) => { id = String(id || '').replace(/^ja:/, ''); for (const l of [lang, 'ja', 'ko', 'zh']) { const c = AX(l) && AX(l).byId.get(id); if (c) return c; } return null; };
+const asiaCard = (id, lang) => { id = String(id || '').replace(/^ja:/, ''); const get = k => { for (const l of [lang, 'ja', 'ko', 'zh']) { const c = AX(l) && AX(l).byId.get(k); if (c) return c; } return null; }; return get(id) || (/~/.test(id) ? get(id.replace(/~.*/, '')) : null); }; // ~ = local print; some turned out to be the Japanese one
 function jaInfo(id, force) {
   const a = asiaCard(id); if (a && a.jp) id = a.jp; // Korean trainers are numbered differently: price of the matching Japanese card
   const k = 'ja:' + id, c = cardCache[k];
@@ -1525,13 +1525,14 @@ const asiaFetch = c => jaInfo(c.id).catch(() => null).then(() => jpEur(c) == nul
 const asiaRar = c => c.r || (cardCache[jpKey(c)] || {}).r || null;
 // card object for a tile (the price is already the right one, so the tile is drawn with lang 'en' = no coefficient)
 const asiaTile = (c, lang) => ({id:'ja:' + c.id, name:c.n, localId:c.l, image:c.img, rarity:asiaRar(c), eur:asiaEur(c, lang), setId:c.en ? setIdOf(c.en) : c.sid, setName:c.s.name});
-const asiaLoc = (c, lang) => { const j = jpEur(c); return {k:'ja', id:c.id, n:c.n, l:c.l, img:c.img, sn:c.s.name, e:j != null ? j * asiaRatio(lang) : null, r:asiaRar(c)}; };
+// cn = the same picture printed in mainland China: its own name, number and set
+const asiaLoc = (c, lang, cn) => { const j = jpEur(c); return Object.assign({k:'ja', id:c.id, n:c.n, l:c.l, img:c.img, sn:c.s.name, e:j != null ? j * asiaRatio(lang) : null, r:asiaRar(c)}, cn ? {n:cnName(c), l:cn.l, sn:cn.sn, cn:{l:cn.l, sn:cn.sn}} : null); };
 // the same card as an opening hit / collection item
-const asiaHit = (c, lang) => ({id:'ja:' + c.id, en:c.en || null, name:c.enn || c.n, localId:c.l, image:c.img, rarity:asiaRar(c), eur:enEur(c), setId:c.en ? setIdOf(c.en) : c.sid, setName:c.s.name, loc:asiaLoc(c, lang)});
+const asiaHit = (c, lang, cn) => ({id:'ja:' + c.id, en:c.en || null, name:c.enn || c.n, localId:c.l, image:c.img, rarity:asiaRar(c), eur:enEur(c), setId:c.en ? setIdOf(c.en) : c.sid, setName:c.s.name, loc:asiaLoc(c, lang, cn)});
 const asiaBrief = c => ({id:'ja:' + c.id, name:c.n, localId:c.l, image:c.img, _a:c, _set:c.s.name});
 const asiaSub = c => c.enn && kk(c.enn) !== c.k ? c.enn : '';
 const ownedQtyJa = (id, lang) => owned.filter(x => x.loc && x.loc.id === id && x.lang === lang).reduce((a, x) => a + x.qty, 0);
-const asiaAddTile = (c, lang, extra) => cardTile(asiaTile(c, lang), {lang:'en', act:'jadd', key:c.id, info:true, sub:asiaSub(c), picked:ownedQtyJa(c.id, lang), setLabel:c.s.name, loading:!asiaReady(c), extra:extra || ''});
+const asiaAddTile = (c, lang, extra, cn) => cardTile(cn ? Object.assign(asiaTile(c, lang), {name:cnName(c), localId:cn.l}) : asiaTile(c, lang), {lang:'en', act:'jadd', key:c.id, info:true, sub:asiaSub(c), picked:ownedQtyJa(c.id, lang), setLabel:cn ? cn.sn : c.s.name, loading:!asiaReady(c), extra:extra || ''});
 // sets in wizard ids: "ja:SV8a"
 const asiaKey = id => { const m = /^(ja|ko|zh):(.+)$/.exec(id || ''); return m && {lang:m[1], sid:m[2]}; };
 const asiaSetsFor = (lang, q) => {
@@ -1549,11 +1550,11 @@ const urlDesc = (key, url) => {
   });
   descCache.set(key, pr); return pr;
 };
-async function addJa(jid, src, lang) {
-  const c = asiaCard(jid, lang); if (!c) return null;
-  const x = addOwned(c.en || 'ja:' + c.id, lang, src, asiaLoc(c, lang));
+async function addJa(jid, src, lang, cn) {
+  const c = asiaCard(jid, lang); if (!c) return null; if (!cn && src === 'scan' && lang === 'zh') cn = cnFor(scanCn, c);
+  const x = addOwned(c.en || 'ja:' + c.id, lang, src, asiaLoc(c, lang, cn));
   if (!x.name) x.name = c.enn || c.n;
-  asiaFetch(c).then(() => { if (!x.loc) return; Object.assign(x.loc, asiaLoc(c, lang)); if (!x.rarity) x.rarity = x.loc.r; if (x.eur == null) x.eur = enEur(c); persistOwned(); if (view === 'sbirka' && !$('dlg').open) renderCollection(); }).catch(() => {});
+  asiaFetch(c).then(() => { if (!x.loc) return; Object.assign(x.loc, asiaLoc(c, lang, cn)); if (!x.rarity) x.rarity = x.loc.r; if (x.eur == null) x.eur = enEur(c); persistOwned(); if (view === 'sbirka' && !$('dlg').open) renderCollection(); }).catch(() => {});
   return x;
 }
 // cards saved in an Asian language but with the English print (older versions did that): switch them when there is exactly one such print
@@ -1574,10 +1575,10 @@ function searchAsia(q, lang, sid) {
   const X = AX(lang); q = String(q || '').trim(); let l = X.cards;
   q = q.split(/\s+/).filter(t => { const s = /[a-z]/i.test(t) && /\d/.test(t) && X.low.get(t.toLowerCase()); if (!s || (sid && s !== sid)) return true; sid = s; return false; }).join(' ');
   if (sid) l = l.filter(c => c.sid === sid);
-  const cj = cjkNorm(q), {name, num, total} = parseQ(q);
+  const cj = coreOf(q, lang), {name, num, total} = parseQ(q);
   if (cj) {
     let r = l.filter(c => c.core.includes(cj));
-    if (!r.length) { const sp = new Set(nameRows.filter(n => [5, 6, 7, 8].some(i => String(n[i] || '').split('|').some(x => x && cjkNorm(x).includes(cj)))).map(n => kk(n[0]))); r = l.filter(c => sp.has(c.sp)); }
+    if (!r.length) { const sp = new Set(nameRows.filter(n => [5, 6, 7, 8].some(i => String(n[i] || '').split('|').some(x => x && coreOf(x, lang).includes(cj)))).map(n => kk(n[0]))); r = l.filter(c => sp.has(c.sp)); }
     l = r;
   }
   if (name) {
@@ -1595,7 +1596,7 @@ function rankAsia(X, names, nums, raw, texts) {
   const sc = new Map(), base = k => k.replace(/ (ex|v|vmax|vstar|gx|ex δ|lv x|break|prime|legend|star|δ|v union|tag team gx|mega ex|m ex)$/, '');
   const top = [...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30), up = (c, v) => { if (v > (sc.get(c) || 0)) sc.set(c, v); };
   top.forEach(([k, s]) => (X.bySp.get(base(k)) || []).forEach(c => up(c, (names.get(c.ek) || s * 0.85) * 3)));
-  const lines = [...new Set(texts.map(cjkNorm).filter(t => t.length >= 2))], big = t => { const s = new Set(); for (let i = 0; i + 2 <= t.length; i++) s.add(t.substr(i, 2)); return s; }, lb = lines.map(big), best = [];
+  const lines = [...new Set(texts.map(t => coreOf(t, X.lang)).filter(t => t.length >= 2))], big = t => { const s = new Set(); for (let i = 0; i + 2 <= t.length; i++) s.add(t.substr(i, 2)); return s; }, lb = lines.map(big), best = [];
   X.byCore.forEach((cs, core) => {
     let v = 0;
     for (let i = 0; i < lines.length && v < 1; i++) {
@@ -1610,10 +1611,10 @@ function rankAsia(X, names, nums, raw, texts) {
   // "リザード" sits inside "リザードン" – the longer name counts
   best.filter(([c, v]) => !best.some(o => o[0].length > c.length && o[0].includes(c) && o[1] >= v)).forEach(([c, v, cs]) => cs.forEach(x => up(x, v * (c.length === 2 ? 2.4 : 2.9))));
   // the exact printed name beats longer ones; the suffix decides: name followed by "ex"/"V"/"GX"… only for those prints
-  const rl = String(raw).normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[一－—―‐ｰ\-](?=[\u30a0-\u30ff]|$)|(?<=[\u30a0-\u30ff])[一－—―‐ｰ\-]/g, 'ー');
+  const rl = (X.lang === 'zh' ? cnFold(raw) : String(raw)).normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[一－—―‐ｰ\-](?=[\u30a0-\u30ff]|$)|(?<=[\u30a0-\u30ff])[一－—―‐ｰ\-]/g, 'ー');
   if (cjkNorm(rl).length >= 2) sc.forEach((v, c) => {
     if (!c.core || c.core.length < 2) return;
-    const b = cjkNorm(c.n.replace(JA_SFX, '')), sx = (c.sfx0 || '').toLowerCase().replace(/\s+/g, ''); if (b.length < 2) return;
+    const b = coreOf(c.n.replace(JA_SFX, ''), X.lang), sx = (c.sfx0 || '').toLowerCase().replace(/\s+/g, ''); if (b.length < 2) return;
     let i = rl.indexOf(b), hit = 0;
     while (i >= 0) { const f = rl.slice(i + b.length, i + b.length + 6); hit = Math.max(hit, sx ? (f.startsWith(sx) ? 2 : 1) : (/^(vmax|vstar|v|gx|ex|break)/.test(f) ? 1 : 2)); i = rl.indexOf(b, i + 1); }
     if (hit === 2) sc.set(c, v + 0.6 + 0.05 * Math.min(12, b.length)); else if (hit === 1) sc.set(c, v - 0.8);
@@ -1745,6 +1746,78 @@ const NAME_COLS = {de:1, fr:2, es:3, it:4, ja:5, ko:6, zh:[7, 8]};
 let nameRows = null, nameRowsP = null;
 const loadNames = () => nameRows ? Promise.resolve(nameRows) : (nameRowsP = nameRowsP || getJSON('data/names.json').then(d => nameRows = d).catch(e => { nameRowsP = null; throw e; }));
 const cjkNorm = t => String(t || '').normalize('NFKC').replace(/[一－—―‐ｰ\-](?=[\u30a0-\u30ff]|$)|(?<=[\u30a0-\u30ff])[一－—―‐ｰ\-]/g, 'ー').replace(/[^\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g, '');
+// Mainland China prints: simplified characters, their own sets and numbers. Traditional → simplified (pairs) and the sets [code, name, official count, sets the pictures come from]
+const T2S = new Map(), S_ONLY = new Set();
+'亞亚來来俠侠俱具倖幸倫伦偉伟偵侦偽伪傑杰傘伞備备傳传傷伤優优儷俪兒儿內内冊册凍冻凱凯剛刚劃划劇剧劍剑劑剂勁劲動动務务勝胜勢势勵励匯汇區区厲厉參参員员啞哑啟启喚唤單单噴喷噸吨嚇吓嚮向圍围園园圓圆圖图團团執执堅坚場场塗涂塵尘墜坠壇坛壘垒壞坏壯壮壺壶夠够夢梦夥伙奧奥婦妇婭娅嬰婴學学宮宫實实寶宝將将專专尋寻對对導导層层屬属島岛帥帅師师帶带幣币幫帮幹干幾几庫库廈厦廚厨廠厂廢废廣广強强彈弹後后復复徵征惡恶愛爱慶庆憤愤憲宪憶忆應应懲惩懶懒戀恋戰战捲卷採采揚扬換换揮挥搖摇搗捣撢掸撥拨擊击擔担擬拟擲掷攔拦攪搅敗败斬斩斷断昇升時时晝昼暈晕曉晓書书會会東东梟枭棄弃棗枣楓枫極极槍枪樂乐標标樣样樹树橋桥機机檔档櫻樱歐欧歡欢歷历殺杀殼壳毬球氣气決决涼凉淚泪淨净渦涡渾浑湧涌準准溝沟溫温滾滚滿满漁渔潔洁潛潜潤润澀涩澤泽濃浓濱滨灘滩災灾烏乌無无煙烟熱热熾炽燈灯燒烧燙烫營营燭烛爐炉爺爷爾尔牆墙狀状獅狮獎奖獨独獲获獵猎獸兽獺獭現现瑪玛環环畢毕異异療疗發发盜盗盡尽監监盧卢盪荡碩硕碼码礎础礙碍礦矿祕秘祿禄禍祸禦御禮礼禱祷禿秃稜棱種种窺窥竈灶競竞筆笔節节篤笃簡简籃篮籠笼籤签糰团約约紅红紋纹納纳紐纽紙纸級级細细紳绅組组結结給给絨绒絲丝綠绿維维網网綿绵緊紧線线練练總总繩绳繭茧纏缠缽钵羅罗義义習习聖圣聯联聲声聶聂職职脈脉脫脱腦脑腳脚膠胶膽胆臺台與与舊旧茲兹荊荆華华萊莱萬万葉叶著着蒼苍蓋盖蓮莲蔥葱蕪芜薔蔷薩萨藍蓝藥药蘋苹蘭兰蘿萝虛虚號号蝕蚀蝦虾蝸蜗螢萤蟲虫蟻蚁蠍蝎蠑蝾蠻蛮衝冲補补裝装製制褲裤襲袭視视親亲覺觉觀观觸触訂订計计訓训記记詐诈詛诅試试詭诡誘诱說说調调請请諸诸諾诺謀谋謎谜講讲謝谢證证護护讀读變变讚赞豐丰豔艳豬猪貓猫貝贝負负財财貨货貪贪貫贯貴贵費费貼贴賀贺賊贼賴赖購购賽赛跡迹蹟迹躍跃車车軍军軸轴輕轻輝辉輪轮輸输轉转轍辙轟轰辮辫農农迴回連连進进遊游運运過过達达遠远選选遺遗邁迈邊边邏逻鄧邓醜丑醫医釀酿釘钉針针釣钓鈴铃鉗钳鉤钩銀银銃铳銅铜鋁铝鋸锯鋼钢錄录錘锤錠锭錯错鍊炼鍋锅鍛锻鍬锹鎖锁鎧铠鎬镐鎮镇鏈链鏟铲鏡镜鏢镖鏽锈鐘钟鐮镰鐲镯鐵铁鐸铎鐺铛鑑鉴鑰钥鑼锣鑽钻鑿凿長长門门閃闪開开間间闆板闇暗關关陣阵陳陈陸陆陽阳隊队隕陨隨随險险隱隐雙双雛雏雞鸡離离雲云電电霧雾靂雳靈灵韋韦韌韧響响頂顶預预頑顽頓顿領领頭头頸颈顎颚願愿顧顾顫颤風风飄飘飛飞飯饭飲饮飽饱飾饰餅饼養养餌饵餘余館馆馬马馴驯駒驹駝驼騎骑騰腾驅驱驕骄驗验驚惊驢驴髏髅體体髮发鬥斗鬧闹魚鱼魯鲁魷鱿鮮鲜鯉鲤鯊鲨鯨鲸鯰鲶鰍鳅鰓鳃鰭鳍鰻鳗鱈鳕鱗鳞鱷鳄鱸鲈鳥鸟鳳凤鳴鸣鴉鸦鴕鸵鴨鸭鴿鸽鵝鹅鶘鹕鶴鹤鷗鸥鷹鹰鸚鹦鹽盐麗丽麥麦黃黄點点鼴鼹齒齿龍龙龐庞龜龟'.replace(/(.)(.)/gu, (_, a, b) => { T2S.set(a, b); S_ONLY.add(b); return ''; });
+T2S.forEach((_, a) => S_ONLY.delete(a));
+const CN_SETS = [
+  ['CSM1cC', '横空出世 泽', 151, 'AC1b AC2b'],
+  ['CSM1aC', '横空出世 赫', 151, 'AC2b AC1b'],
+  ['CSM1bC', '横空出世 苍', 151, 'AC1a AC2a'],
+  ['CSM1.5C', '对战精英', 60, 'AC2b AC2a'],
+  ['CSM2bC', '交相辉映 魁', 150, 'AS5b AS6a'],
+  ['CSM2aC', '交相辉映 沐', 150, 'AS6b AS5a'],
+  ['CSM2cC', '交相辉映 唤', 150, 'AS5D AS6a AS5b'],
+  ['CSM2.5C', '炫奇争胜', 61, ''],
+  ['CS1aC', '极巨争锋 雷', 135, 'SC1A SC1D S4a'],
+  ['CS1bC', '极巨争锋 焰', 136, 'SC1B SC1D S4a'],
+  ['CS1.5C', '极巨攻防', 55, 'S4a'],
+  ['CS2bC', '浓墨重彩 靛', 115, 'S4 SC2A'],
+  ['CS2aC', '浓墨重彩 黎', 115, 'SC2B S4 SC2D'],
+  ['CS2.5C', '璀璨反击', 59, 'S4'],
+  ['CS3aC', '洪荒演武 茂', 125, 'S5I S6K'],
+  ['CS3bC', '洪荒演武 激', 122, 'S5R S6H'],
+  ['CS3.5C', '怒炎灼天', 66, 'S5a'],
+  ['CS4bC', '九彩汇聚 源', 132, 'S8 S7R'],
+  ['CS4aC', '九彩汇聚 朋', 132, 'S6a S7D'],
+  ['CS4.5C', '终末炎舞', 63, 'S7R S7D'],
+  ['CS5aC', '勇魅群星 魅', 127, 'S9 S9a S10P'],
+  ['CS5bC', '勇魅群星 勇', 128, 'S10P S10D S9a S9'],
+  ['CS5.5C', '暗影夺辉', 66, 'S10a'],
+  ['CS6bC', '碧海暗影 逐', 131, 'S11 S12'],
+  ['CS6aC', '碧海暗影 啸', 131, 'S12 S11a S11'],
+  ['CS6.5C', '胜象星引', 72, 'S11a S12'],
+  ['CSV1C', '亘古开来', 127, 'SV1V SV1S'],
+  ['CSV2C', '奇迹启程', 128, 'SV1a'],
+  ['CSV3C', '无畏太晶', 130, 'SV2D SV2P'],
+  ['CSV4C', '嘉奖回合', 129, 'SV3'],
+  ['CSV5C', '黑晶炽诚', 129, 'SV3a SV3'],
+  ['CSV6C', '真实玄虚', 128, 'SV4M SV4K'],
+  ['CSV7C', '利刃猛醒', 204, 'SV5M SV5K SV5a'],
+  ['CSV8C', '璀璨诡幻', 207, 'SV6a SV6 SV5a'],
+  ['CSV9C', '星彩晶璃', 208, 'SV8 SV7a SV7'],
+  ['CSV9.5C', '太晶盛聚', 208, 'SV8a'],
+  ['CSV10C', '共逐荣光', 222, 'SV9a SV10 SV9'],
+  ['CSV10.5C', '黑雷奔流', 86, 'SV11B'],
+  ['CSV10.6C', '白焰迸涌', 86, 'SV11W'],
+  ['151C', '收集啦151', 151, 'SV2a'],
+  ['30thC', '30周年庆典', 103, 'M6a']
+].map(([code, n, off, src]) => ({code, n, off, src:src.split(' ')}));
+const cnFold = t => String(t || '').replace(/[\u3400-\u9fff]/g, c => T2S.get(c) || c), coreOf = (t, lang) => lang === 'zh' ? cnFold(cjkNorm(t)) : cjkNorm(t);
+// the printed name of a mainland card (a few Pokémon are called differently there)
+const cnName = c => { const r = c.dex && nameRows ? nameRows[c.dex - 1] : null, a = r && cnFold(String(r[7] || '').split('|')[0]), b = r && String(r[8] || '').split('|')[0], n = cnFold(c.n).replace(/[<>]/g, ''); return a && b && a !== b ? n.replace(a, b) : n; };
+// text of the photo → is it a mainland print, and which number? has(num, total) = a Taiwanese card with that number and this picture exists
+function cnRead(texts, has) {
+  const t = texts.join('\n'), N = parseNums(t), C = new Map(); if (N.some(n => has(n.num, n.total))) return null;
+  const gem = new Map(); for (const m of t.matchAll(/(\d\d)\s?(0[1-9]|1[0-5])\/(05|06|07|09|14|15)(?!\d)/g)) if (+m[2] <= +m[3]) { const k = m[1] + ' ' + m[2] + '/' + m[3]; gem.set(k, (gem.get(k) || 0) + 1); }
+  const most = M => { const a = [...M].sort((x, y) => y[1] - x[1])[0]; return a ? a[0] : null; }, g = most(gem);
+  for (const m of t.matchAll(/(\d{3})\/(\d{3})/g)) if (+m[1] && +m[1] <= +m[2] * 1.5) C.set(m[0], (C.get(m[0]) || 0) + 1);
+  C.forEach((n, k) => { if (!CN_SETS.some(x => x.off === +k.slice(4)) && n < 2) C.delete(k); }); // an unknown total has to be read twice
+  let s = 0, z = 0; for (const c of t) if (S_ONLY.has(c)) s++; else if (T2S.has(c)) z++;
+  const known = most(new Map([...C].filter(([k]) => CN_SETS.some(x => x.off === +k.slice(4))))), simp = s >= 3 && s >= 3 * z; if (!known && !simp && !(g && (gem.get(g) >= 2 || s > z))) return null;
+  const l = known || (g ? null : most(C));
+  if (!l && g) return {l:g, code:'CBB', sn:'宝石包 (Gem Pack)', src:[], n:gem.get(g)};
+  const L = l ? CN_SETS.filter(x => x.off === +l.split('/')[1]) : [], d = l && new RegExp('(\\d{1,2}(?:\\.\\d)?)[a-c]?C0{0,2}' + l.split('/')[0].replace(/^0+/, '') + '/').exec(t), e = d && L.filter(x => x.code.replace(/^\D+/, '').startsWith(d[1]));
+  return {l:l || '', sets:e && e.length ? e : L, n:l ? C.get(l) : 0};
+}
+// the set of a mainland card: sets with that count, the one that reprints the set of the picture first; old cards never come from a Scarlet & Violet set.
+// Sets sold in two or three halves with the same count (CSM1a / 1b / 1c) cannot be told apart by the number, only their common name is shown
+const cnFor = (cn, c) => {
+  if (!cn) return null; if (cn.sn) return {l:cn.l, sn:cn.sn};
+  const L = cn.sets.filter(s => !/^(CSV|151|30)/.test(s.code) || c.s.era >= 5), f = L.filter(s => s.src.includes(c.sid)), P = f.length ? f : L, stem = s => (/^CSM?\d(?=[abc]C)/.exec(s.code) || [s.code])[0], s = P[0];
+  const sn = !s || !P.every(x => stem(x) === stem(s)) ? 'Pevninská Čína' : stem(s) !== s.code && L.some(x => x !== s && stem(x) === stem(s)) ? stem(s) + ' ' + s.n.split(' ')[0] : s.code + ' ' + s.n;
+  return {l:cn.l, sn};
+};
 const aliasCache = {};
 function aliasesFor(lang) {
   if (!nameRows || !NAME_COLS[lang]) return [];
@@ -1754,7 +1827,7 @@ function aliasesFor(lang) {
     const to = kk(r[0]); if (have && !have.has(to)) return;
     cols.forEach(ci => String(r[ci] || '').split('|').forEach(loc => {
       if (!loc) return;
-      if (CJK(lang)) { const c = cjkNorm(loc); if (c.length >= 2) out.push({c, to}); }
+      if (CJK(lang)) { const c = coreOf(loc, lang); if (c.length >= 2) out.push({c, to}); }
       else { const k = kk(loc); if (k && k !== to) out.push({k, w:k.split(' ').length, c:k.replace(/ /g, ''), to}); }
     }));
   });
@@ -1764,7 +1837,7 @@ function aliasesFor(lang) {
 function cjkScores(lines, lang, out) {
   const al = aliasesFor(lang);
   lines.forEach(({t, w}) => {
-    const flat = cjkNorm(t); if (flat.length < 2) return;
+    const flat = coreOf(t, lang); if (flat.length < 2) return;
     const evo = /進化|진화|进化/.test(t) ? 0.45 : 1;
     const suf = /(VMAX|VSTAR|V|GX|ex)\b/i.exec(t.replace(/[^A-Za-z ]/g, ' ')), sfx = suf ? ' ' + suf[1].toLowerCase() : '';
     const hits = [];
@@ -2034,7 +2107,7 @@ function serOpening() {
   R.forEach(({x}) => { const k = x.id + '|' + ((x.loc && x.loc.id) || ''); let h = H.find(y => y._k === k); if (h) { h.qty++; return; } h = JSON.parse(JSON.stringify(x)); ['uid', 'qty', 'override', 'added', 'src', 'ql', 'buy', 'sell', 'tb', 'cgs', 'cg', 'lang', '_t'].forEach(f => delete h[f]); h._k = k; h.qty = 1; H.push(h); });
   H.forEach(h => delete h._k);
   let setId, setName, setLogo = '';
-  if (A) { const k = most(x => { const c = isJaLoc(x.loc) && asiaCard(x.loc.id, lang); return c ? c.sid : null; }), c = k && R.map(r => isJaLoc(r.x.loc) && asiaCard(r.x.loc.id, lang)).find(c => c && c.sid === k); if (!c) { toast('Sadu se nepodařilo poznat, opening zapiš ručně.'); return; } setId = lang + ':' + c.sid; setName = c.s.name; }
+  if (A) { const k = most(x => { const c = isJaLoc(x.loc) && asiaCard(x.loc.id, lang); return c ? c.sid : null; }), c = k && R.map(r => isJaLoc(r.x.loc) && asiaCard(r.x.loc.id, lang)).find(c => c && c.sid === k); if (!c) { toast('Sadu se nepodařilo poznat, opening zapiš ručně.'); return; } setId = lang + ':' + c.sid; setName = most(x => x.loc && x.loc.cn && x.loc.sn) || c.s.name; }
   else { setId = most(x => x.setId); const s0 = sets.find(q => q.id === setId); setName = (s0 && s0.name) || (R.find(r => r.x.setId === setId) || {x:{}}).x.setName || setId; setLogo = (s0 && s0.logo) || ''; }
   const p = $('serP') && $('serP').value !== '' ? Math.max(0, Number($('serP').value)) : null, prev = JSON.parse(JSON.stringify(draft)), d0 = prodDefaults(draft.product, lang, setId);
   draft = Object.assign(blankDraft(), {lang, product:draft.product, packs:d0.p, price:p != null ? p : d0.cz, priceTouched:p != null, setId, setName, setLogo, hits:H, step:2, serUids:R.map(r => r.e.uid)});
@@ -2283,7 +2356,7 @@ const thumbOf = src => { const k = Math.min(1, 300 / src.width), c = mkCv(Math.r
 let scanRun = 0, scanNone = false;
 function scanStop() { scanRun++; scanBusy = false; ocrLog = null; }
 async function scanCanvas(cv, cropped, quad) {
-  scanStop(); scanSure = scanNone = false; const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak, auto = liveAuto; liveWeak = liveAuto = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
+  scanStop(); scanCn = null; scanSure = scanNone = false; const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak, auto = liveAuto; liveWeak = liveAuto = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
   let slow = null;
   // taken without clear edges and neither the picture nor the text says "card": it was only a table, no need for a message
   const table = (N, U) => { if (!weak || U.length || [...N.values()].some(v => v >= 0.75)) return false; scanNone = true; const o = $('scanOut'); if (o) o.innerHTML = ''; return true; };
@@ -2308,6 +2381,11 @@ async function scanCanvas(cv, cropped, quad) {
       const p = await pickCrop(cv, det, detOk ? det._r : null, cropped || !det, vis, on); on();
       if (p && (p.s >= 0.45 || !card)) { card = src = p.c; thumb = thumbOf(src); }
     }
+    // the picture fits nothing: maybe the cut is wrong, try it exactly where the camera saw the edges
+    if (vis && card && quad) {
+      const fit = c => (visTop(vis, artDesc(c), 1)[0] || {s:0}).s, s0 = fit(card);
+      if (s0 < 0.88) { const a = await cardFromPhoto(cv, cropped, quad, true); on(); if (a && fit(a.cv) > s0 + 0.08) { card = src = a.cv; thumb = thumbOf(src); } }
+    }
     stage('Čtu jméno a číslo karty…');
     const lines = [], texts = [], promo = [], lone = []; let quick = null, quickName = '';
     const read = async (c, psm, wt) => {
@@ -2318,18 +2396,26 @@ async function scanCanvas(cv, cropped, quad) {
     };
     if (card && P) {
       // two independent proofs are enough: the picture looks like a card of the index and its number (or its unmistakable name) was read. Then the rest is not read at all
-      const V = vis ? visTop(vis, artDesc(card), 12).map(({id, s}) => ({c:(asian ? AX(lang) : cardIdx).byId.get(id), v:s})).filter(x => x.c && !x.c.x) : [], near = V.filter(x => x.v >= 0.7 && x.v >= V[0].v - 0.15);
+      const V = vis ? visTop(vis, artDesc(card), asian ? 40 : 12).map(({id, s}) => ({c:(asian ? AX(lang) : cardIdx).byId.get(id), v:s})).filter(x => x.c && !x.c.x) : [], near = V.filter(x => x.v >= 0.7 && x.v >= V[0].v - 0.15);
       const offOf = c => String(asian ? c.s && c.s.off : officialOf(c.sid)), win = x => { quick = [x, ...V.filter(y => y !== x)]; return true; };
       const byNum = () => {
         if (!near.length) return false;
         const id = !asian && near.find(x => promo.includes(x.c.id)); if (id) return win(id);
         const N = parseNums(texts.join('\n')), m = near.filter(x => N.some(n => n.num === x.c.num)); // the same picture and number in two sets: not that easy
-        return m.length === 1 && N.some(n => n.num === m[0].c.num && n.total === offOf(m[0].c)) ? win(m[0]) : false;
+        const f = m.filter(x => N.some(n => n.num === x.c.num && n.total === offOf(x.c)));
+        return f.length === 1 && (m.length === 1 || asian) ? win(f[0]) : false; // Asian sets have their own totals, the number with the total is enough
       };
       const byName = t => {
         const a = near[0], k = a && !asian ? a.c.k.replace(/ /g, '') : ''; if (k.length < 5 || a.v < 0.78 || (V[1] && V[1].v > a.v - 0.12)) return false;
         const f = kk(t).replace(/ /g, ''); if (/evolvesfrom/.test(f) || !f.includes(k)) return false;
         quickName = a.c.k; return win(a);
+      };
+      // mainland China print: other number and set, but the picture and the name are the same; which reprint it was doesn't matter
+      const cnHas = (n, tot) => near.some(x => x.c.num === n && offOf(x.c) === tot);
+      const byCn = t => {
+        const a = near[0]; if (lang !== 'zh' || !a || a.v < 0.85) return false;
+        const cn = cnRead(texts, cnHas), k = coreOf(cnName(a.c), 'zh'); if (!cn || k.length < 2 || !coreOf(t, 'zh').includes(k) || V.some(x => x.c.core !== a.c.core && x.v > a.v - 0.08)) return false;
+        scanCn = cn; const same = near.filter(x => x.c.core === a.c.core && x.v > a.v - 0.04); return win(same.find(x => (cn.sets || []).some(s => s.src.includes(x.c.sid))) || a);
       };
       // name: strips across the top of the card (the crop may be a bit off), number: strips at the bottom
       const strips = async (cc, q) => {
@@ -2345,11 +2431,11 @@ async function scanCanvas(cv, cropped, quad) {
           if (asian) { const m = /\d(\d{3})\/(\d{3})/.exec(r.t); if (m) ms.splice(0, ms.length, m[1] + '/' + m[2]); }
           texts.push(...(ms.length ? ms : [t1])); if (asian && ms.length) texts.push(r.t);
           if (!asian) { promo.push(...promoIds(t1)); const m = !ms.length && x0 < 0.1 && /(?:^|\D)(\d{3})\D*$/.exec(t1); if (m) lone.push(m[1]); }
-          if (q && byNum()) return;
+          if (q && byNum()) return; if (q && lang === 'zh') { const cn = cnRead(texts, cnHas); if (cn && cn.l && cn.n >= 2) break; }
         }
         for (let y = exact ? 0.012 : 0; y <= (exact ? 0.075 : 0.15); y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
           const r = await padRead(P, cc, x0, y, ww, 0.055); on();
-          if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); if (q && byName(r.t)) return; }
+          if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); if (q && (byName(r.t) || byCn(r.t))) return; }
         }
       };
       await strips(card, true);
@@ -2413,7 +2499,8 @@ async function scanCanvas(cv, cropped, quad) {
     if (asian) {
       stage(`Hledám ${ASIA_ACC[lang]} kartu…`);
       const X = AX(lang), me = card ? artDesc(card) : null, jn = parseNums(texts.join('\n'));
-      let jb = rankAsia(X, names, jn, texts.join(' '), texts);
+      const cv0 = lang === 'zh' && me && vis ? visTop(vis, me, 12) : []; scanCn = lang === 'zh' ? cnRead(texts, (n, tot) => cv0.some(({id, s}) => { const c = X.byId.get(id); return s >= 0.6 && c && c.num === n && String(c.s.off) === tot; })) : null;
+      let jb = rankAsia(X, names, scanCn ? [] : jn, texts.join(' '), texts); // a mainland number says nothing about our cards
       const have = new Map(jb.map(x => [x.c, x])), vtop = [], vs = me && vis ? visAll(vis, me) : null;
       // the picture alone: closest artworks among all cards of the language (works even when the name is unreadable)
       if (vs) vs.top.forEach(id => { const c = X.byId.get(id); let x = have.get(c); if (!x) { x = {c, s:c.x ? -0.5 : 0, n:false}; have.set(c, x); jb.push(x); } vtop.push(x); });
@@ -2423,13 +2510,14 @@ async function scanCanvas(cv, cropped, quad) {
         jb.forEach(x => add(x, vs.of(x.c.id)));
         jb.sort((a, b) => b.s - a.s);
         // close race: compare the real pictures of the best few in finer detail
-        if (jb[1] && jb[0].s - jb[1].s < 1.2) {
+        if (jb[1] && jb[0].s - jb[1].s < 1.2 && !(scanCn && jb[0].v >= 0.9 && jb[0].c.core === jb[1].c.core)) {
           stage(`Porovnávám obrázek s ${({ja:'japonskými', ko:'korejskými', zh:'čínskými'})[lang]} kartami…`);
           const pool = jb.slice(0, 14).filter(x => x.c.img), ds = await Promise.all(pool.map(x => Promise.race([urlDesc('ja:' + x.c.id + (x.c.img || ''), x.c.img), sleep(2500).then(() => null)]))); on(); // a slow picture server must not hold up the answer
           pool.forEach((x, i) => { if (ds[i]) add(x, corr(me, ds[i])); });
           jb.sort((a, b) => b.s - a.s);
         }
       }
+      if (scanCn && jb[0]) { const a = jb[0], i = jb.findIndex(x => x.c.core === a.c.core && x.v > (a.v || 0) - 0.04 && (scanCn.sets || []).some(s => s.src.includes(x.c.sid))); if (i > 0) jb.unshift(jb.splice(i, 1)[0]); }
       if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, lang, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:jb.slice(0, 5).map(x => [x.c.id, x.c.n, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
       const top = jb[0], oth = top && jb.find(x => x.c.core !== top.c.core);
       // nothing legible supports it: the picture has to stand out (any blurred photo is ~0.8 similar to something)
@@ -2473,22 +2561,22 @@ async function scanCanvas(cv, cropped, quad) {
 }
 if (location.hostname === 'localhost') window.__scanCanvas = (c, k, q) => scanCanvas(c, k, q);
 const tapT = () => picking() ? 'Našel jsem ji, klepni na ni.' : 'Našel jsem ji – klepni pro přidání.';
-let scanCands = [], scanJa = [], scanShot = null, scanArgs = null;
+let scanCn = null, scanCands = [], scanJa = [], scanShot = null, scanArgs = null;
 // same photo, another language
 const langChips = (skip, ask) => `<div class="lchips"><span>${ask}</span>${['ja', 'ko', 'zh', 'en'].filter(l => l !== skip).map(l => `<button type="button" class="chip" data-rescan="${l}">${langOf(l).n}</button>`).join('')}</div>`;
 function scanResultAsia(thumb, best, lang) {
   const o = $('scanOut'); if (!o) return;
-  const top = best[0], sure = (top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2)) || (top.v >= 0.75 && (!best[1] || (best[1].v || 0) < top.v - 0.25)); scanSure = !!sure;
-  scanJa = best.slice(0, 12).map(x => x.c);
-  scanTop = {h:asiaHit(top.c, lang), lang};
-  const tile = (c, i) => asiaAddTile(c, lang, i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : '');
+  const top = best[0], cn = cnFor(scanCn, top.c), oth = cn && best.find(x => x.c.core !== top.c.core), sure = cn ? top.v >= 0.85 && top.s - (top.p || 0) >= 2 && !(oth && (oth.v || 0) > top.v - 0.06) : (top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2)) || (top.v >= 0.75 && (!best[1] || (best[1].v || 0) < top.v - 0.25)); scanSure = !!sure;
+  scanJa = (cn && sure ? best.filter(x => x.c.core === top.c.core) : best).slice(0, 12).map(x => x.c); // the number belongs to this card, not to similar pictures
+  scanTop = {h:asiaHit(top.c, lang, cn), lang};
+  const tile = (c, i) => asiaAddTile(c, lang, i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : '', cnFor(scanCn, c));
   scanRerender = () => { const g = $('scanOut') && $('scanOut').querySelector('.cgrid'); if (g) g.innerHTML = scanJa.map(tile).join(''); };
   const sub = asiaSub(top.c);
-  o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(top.c.n)}</b>${sub ? `<span style="font-size:14px">${esc(sub)}</span>` : ''}<span class="mute" style="font-size:13px">${esc(top.c.s.name)} · #${esc(top.c.l)}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? tapT() : 'Klepni na tu správnou verzi.'}</span></div></div>
+  o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(cn ? cnName(top.c) : top.c.n)}</b>${sub ? `<span style="font-size:14px">${esc(sub)}</span>` : ''}<span class="mute" style="font-size:13px">${esc(cn ? cn.sn : top.c.s.name)}${cn && !cn.l ? '' : ` · #${esc(cn ? cn.l : top.c.l)}`}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? tapT() : 'Klepni na tu správnou verzi.'}</span></div></div>
     <div class="cgrid">${scanJa.map(tile).join('')}</div>
     ${langChips(lang, 'Je karta v jiném jazyce?')}
     <button type="button" class="btn sm ghost" style="margin:12px 0;width:100%" data-cgscan>Změřit centering z téhle fotky</button>
-    <p class="note">${lang === 'ja' ? 'Japonské karty s cenou z Cardmarketu (JP). Kde chybí, je to odhad podle anglické.' : `Cena ${lang === 'ko' ? 'korejské' : 'čínské'} karty je odhad podle japonské (koeficient v Nastavení).`}${scanJa.some(c => c.x) ? ' Co nemám v čínské verzi, ukazuju s japonským obrázkem.' : ''} Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(top.c.n)}">Hledat podle jména</button></p>`;
+    <p class="note">${cn ? `Karta z pevninské Číny (zjednodušené znaky). ${(top.v || 0) >= 0.85 ? 'Ukazuju obrázek z jiného asijského tisku, číslo a sada jsou z tvojí karty.' : 'Přesně tenhle obrázek nemám, nabízím nejpodobnější kartu.'} ` : ''}${lang === 'ja' ? 'Japonské karty s cenou z Cardmarketu (JP). Kde chybí, je to odhad podle anglické.' : `Cena ${lang === 'ko' ? 'korejské' : 'čínské'} karty je odhad podle japonské (koeficient v Nastavení).`}${scanJa.some(c => c.x) ? ' Co nemám v čínské verzi, ukazuju s japonským obrázkem.' : ''} Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(top.c.n)}">Hledat podle jména</button></p>`;
   scanJa.filter(c => !asiaReady(c)).forEach(c => asiaFetch(c).then(() => { if (!$('scanOut') || !scanJa.includes(c)) return; clearTimeout(addT); addT = setTimeout(() => { if (scanRerender) scanRerender(); }, 300); }).catch(() => {}));
 }
 function scanMiss(thumb, lang, names, nums) {
@@ -2793,12 +2881,12 @@ function wAdd(h, lang) {
   const x = {uid:uid(), id:h.id, en:h.en || undefined, name:h.name, localId:h.localId, image:h.image || null, rarity:h.rarity || null, eur:h.eur ?? null, setId:h.setId || setIdOf(h.id), setName:h.setName || '', lang, target:null, added:todayStr()};
   if (h.loc) x.loc = Object.assign({}, h.loc);
   wish.unshift(x); persistWish();
-  if (!hitValue(x, lang)) { const jk = jaKey(x), c = jk && asiaCard(jk, lang); (c ? asiaFetch(c).then(() => { const n = asiaHit(c, lang); x.eur = n.eur; Object.assign(x.loc, n.loc); }) : cardInfo(x.id).then(i => { x.eur = i.e; x.rarity = x.rarity || i.r; x.setName = x.setName || i.s; })).then(() => { persistWish(); if (view === 'wishlist' && !$('dlg').open) renderWish(); }).catch(() => {}); }
+  if (!hitValue(x, lang)) { const jk = jaKey(x), c = jk && asiaCard(jk, lang); (c ? asiaFetch(c).then(() => { const n = asiaHit(c, lang, x.loc && x.loc.cn); x.eur = n.eur; Object.assign(x.loc, n.loc); }) : cardInfo(x.id).then(i => { x.eur = i.e; x.rarity = x.rarity || i.r; x.setName = x.setName || i.s; })).then(() => { persistWish(); if (view === 'wishlist' && !$('dlg').open) renderWish(); }).catch(() => {}); }
   return x;
 }
 function wRemove(u, quiet) { const i = wish.findIndex(x => x.uid === u); if (i < 0) return null; const [x] = wish.splice(i, 1); persistWish(); if (!quiet) toast(`Odebráno z wishlistu: ${(x.loc && x.loc.n) || x.name}`, () => { wish.splice(i, 0, x); persistWish(); render(); }); return {x, i}; }
 async function wGot(u) {
-  const r = wRemove(u, true); if (!r) return; const {x, i} = r, o = jaKey(x) ? (await loadAsia(x.lang).catch(() => null), await addJa(jaKey(x), 'manual', x.lang)) : addOwned(x.id, x.lang, 'manual');
+  const r = wRemove(u, true); if (!r) return; const {x, i} = r, o = jaKey(x) ? (await loadAsia(x.lang).catch(() => null), await addJa(jaKey(x), 'manual', x.lang, x.loc && x.loc.cn)) : addOwned(x.id, x.lang, 'manual');
   if (!o) { wish.splice(i, 0, x); persistWish(); toast('Kartu se nepodařilo přidat do sbírky.'); return; }
   closeSheet(); render(); toast(`Ve sbírce: ${(x.loc && x.loc.n) || x.name}`, () => { undoAdd(o.uid); wish.splice(i, 0, x); persistWish(); render(); });
 }
@@ -3153,8 +3241,8 @@ const CG_LINE = {ol:'Levá hrana karty', or:'Pravá hrana karty', ot:'Horní hra
 const cvData = cv => { const c = cv.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, cv.width, cv.height); return {w:cv.width, h:cv.height, d:c.data}; };
 const dataCv = im => { const c = document.createElement('canvas'); c.width = im.w; c.height = im.h; c.getContext('2d', {willReadFrequently:true}).putImageData(new ImageData(im.d, im.w, im.h), 0, 0); return c; };
 // scanner: the card on a photo, straightened (null when its edges are not clear)
-async function cardFromPhoto(cv, cam, quad) {
-  try { const r = await eyeDo('card', () => ({im:cvData(cv), cam, quad, W:CG_W, H:CG_H}), a => [a.im.d.buffer], a => Vision.card(a.im, a.cam, a.quad, a.W, a.H)); return r && {cv:dataCv(r.im), q:r.q, full:r.full}; } catch { return null; }
+async function cardFromPhoto(cv, cam, quad, own) {
+  try { const r = await eyeDo('card', () => ({im:cvData(cv), cam, quad, W:CG_W, H:CG_H, own}), a => [a.im.d.buffer], a => Vision.card(a.im, a.cam, a.quad, a.W, a.H, a.own)); return r && {cv:dataCv(r.im), q:r.q, full:r.full}; } catch { return null; }
 }
 
 // ---- measuring ----
@@ -3407,7 +3495,7 @@ async function cgSave(ref, at) {
   const C = cg.card, g = cgGrade(); if (!C || !g || !g.rf.worst) return;
   let undoNew = null;
   if (ref === 'new') {
-    const x = jaKey(C.h) ? await addJa(jaKey(C.h), 'scan', C.lang) : addOwned(C.h.id, C.lang, 'scan'); if (!x) { toast('Kartu se nepodařilo přidat do sbírky.'); return; }
+    const x = jaKey(C.h) ? await addJa(jaKey(C.h), 'scan', C.lang, C.h.loc.cn) : addOwned(C.h.id, C.lang, 'scan'); if (!x) { toast('Kartu se nepodařilo přidat do sbírky.'); return; }
     ref = 'own:' + x.uid; undoNew = x.uid;
   }
   const r = cgRec(ref); if (!r) { toast('Tahle karta už ve sbírce není.'); cg.card = Object.assign({}, C, {ref:null}); cg.at = null; $('cgRes').innerHTML = cgResult(); return; }
@@ -3461,7 +3549,7 @@ function cgPicked(h, lang, ref) {
   if (C.eur) return;
   // the price was not downloaded yet
   const jk = jaKey(h), c = jk && asiaCard(jk, lang);
-  (c ? asiaFetch(c).then(() => asiaHit(c, lang)) : cardInfo(h.id).then(i => Object.assign({}, h, {eur:i.e}))).then(n => { if (!cg.card || cg.card.h !== C.h) return; const e = cgCardOf(n, lang, cg.card.ref); if (e.eur) { cg.card = Object.assign({}, cg.card, {eur:e.eur}); if (view === 'centering') renderCentering(); } }).catch(() => {});
+  (c ? asiaFetch(c).then(() => asiaHit(c, lang, h.loc && h.loc.cn)) : cardInfo(h.id).then(i => Object.assign({}, h, {eur:i.e}))).then(n => { if (!cg.card || cg.card.h !== C.h) return; const e = cgCardOf(n, lang, cg.card.ref); if (e.eur) { cg.card = Object.assign({}, cg.card, {eur:e.eur}); if (view === 'centering') renderCentering(); } }).catch(() => {});
 }
 function cgCardOf(h, lang, ref) {
   const J = isJaLoc(h.loc), e = hitEurAdj(Object.assign({}, h, {eur:h.eur != null ? h.eur : (cardCache[h.id] || {}).e}), lang);
@@ -3519,7 +3607,7 @@ document.addEventListener('click', async ev => {
   else if (d.scope) { hitScope = d.scope; if (hitScope === 'all') searchGlobal(hitQuery); renderHitsStep(); }
   else if (d.rar) { rarFilter = d.rar; document.querySelectorAll('#rfil .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.rar === rarFilter)); renderGallery(); }
   else if (d.card) addHit(d.card);
-  else if (isAsiaId(d.cinfo) && asiaCard(d.cinfo, ownLang)) { const w = !$('addRes') && !$('scanOut'), L = w ? draft.lang : ownLang, back = $('addRes') ? 'oaddback' : 'saddback'; if (!w) stopCam(); openCard(asiaHit(asiaCard(d.cinfo, L), L), L, w ? {add:true} : {back}); }
+  else if (isAsiaId(d.cinfo) && asiaCard(d.cinfo, ownLang)) { const w = !$('addRes') && !$('scanOut'), L = w ? draft.lang : ownLang, back = $('addRes') ? 'oaddback' : 'saddback'; if (!w) stopCam(); openCard(asiaHit(asiaCard(d.cinfo, L), L, back === 'saddback' ? cnFor(scanCn, asiaCard(d.cinfo, L)) : null), L, w ? {add:true} : {back}); }
   else if (d.cinfo && ($('addRes') || $('scanOut'))) { const back = $('addRes') ? 'oaddback' : 'saddback'; const c = (cardIdx && cardIdx.byId.get(d.cinfo)) || {id:d.cinfo}; stopCam(); openCard(fromIdx(c), $('addRes') ? ownLang : scanLang, {back}); }
   else if (d.oaddback !== undefined) { const en = addJaOff; if (d.oaddback) { if (isAsiaId(d.oaddback)) await addJa(d.oaddback, 'manual', ownLang); else addOwned(d.oaddback, ownLang, 'manual'); } openAddSheet(); if (en) { addJaOff = true; fillAddSets(); renderAddRes(); } if (d.oaddback) { const x = owned.find(o => o.uid === lastAdd); if (x) addMsg(x); } }
   else if (d.saddback !== undefined) { if (d.saddback) { if (isAsiaId(d.saddback)) await addJa(d.saddback, 'scan', scanLang); else addOwned(d.saddback, scanLang, 'scan'); } openScanner(!!d.saddback); if (d.saddback) { const x = owned.find(o => o.uid === lastAdd); if (x) addMsg(x); } }
@@ -3551,7 +3639,7 @@ document.addEventListener('click', async ev => {
   else if (d.cgdone !== undefined) closeSheet();
   else if (wishing() && (d.oadd || d.jadd)) { const id = d.oadd || d.jadd, c = d.jadd && asiaCard(id, ownLang), h = c ? asiaHit(c, ownLang) : withLoc(fromIdx(cardIdx.byId.get(id) || {id}), ownLang), x = wAdd(h, ownLang), m = $('addMsg'); if (x && $('dlg').classList.contains('watchm')) { const v = hitValue(x, x.lang); if (v > 0) { x.target = Math.round(v * 0.9); x.tb = v; } else x.wpend = true; persistWish(); } if (m) { m.hidden = false; m.innerHTML = `<span>${x ? '♥ ' : ''}<b>${esc((h.loc && h.loc.n) || h.name)}</b> ${x ? ($('dlg').classList.contains('watchm') ? 'je ve wishlistu, hlídám ji' : 'je ve wishlistu') : 'už ve wishlistu je'}</span>`; } }
   else if (picking() && (d.oadd || d.sadd)) { const id = d.oadd || d.sadd, L = d.oadd ? ownLang : scanLang; cgPicked(withLoc(fromIdx(cardIdx.byId.get(id) || {id}), L), L); }
-  else if (picking() && d.jadd) { const L = $('scanOut') ? scanLang : ownLang, c = asiaCard(d.jadd, L); if (c) cgPicked(asiaHit(c, L), L); }
+  else if (picking() && d.jadd) { const L = $('scanOut') ? scanLang : ownLang, c = asiaCard(d.jadd, L); if (c) cgPicked(asiaHit(c, L, $('scanOut') ? cnFor(scanCn, c) : null), L); }
   else if (d.oadd) { addMsg(addOwned(d.oadd, ownLang, 'manual')); renderAddRes(); }
   else if (d.jadd) {
     const src = $('scanOut') ? 'scan' : 'manual';

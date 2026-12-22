@@ -345,9 +345,10 @@ function live(im, s) {
   return {q, miss, tr, I, A};
 }
 // the card on a photo, straightened (null when its edges are not clear)
-function card(im0, cam, quad, W, H) {
+// own: only the camera's edges, no search (a pale border on a pale table: the search ends at the printed frame inside)
+function card(im0, cam, quad, W, H, own) {
   // the live camera already knows the edges: make them exact and be done; searching the whole picture again takes a second or more on a phone
-  const im = expose(im0), rq = quad && refine(im, quad); let q = rq && outline(im, rq).round > 0.3 ? {q:rq, ok:true} : findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:rq, ok:true};
+  const im = expose(im0), rq = quad && refine(im, quad); let q = rq && (own || outline(im, rq).round > 0.3) ? {q:rq, ok:true} : findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:rq, ok:true};
   return q && q.ok ? {im:warp(im, q.q, W, H, 0), q:q.q, full:!!q.full} : null;
 }
 // centering: o = {W, H, M} size of the straightened card and its margin, o.q = corners set by hand

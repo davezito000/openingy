@@ -9,7 +9,7 @@ karty [[id, číslo, jméno, obrázek, číslo v Pokédexu, rarita, id anglické
       (anglické id a u karet s ~ japonskou se stejným obrázkem doplní match_en.py)
 Stejný tisk má ve všech jazycích stejné id ("SV8a-001"); karta, která je v jazyce jiná než japonská se stejným číslem,
 má na konci ~ko / ~zh."""
-import collections, glob, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
+import collections, glob, json, os, re, shutil, subprocess, sys, tempfile, unicodedata, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(__file__))
 from build_data import get, UA
@@ -84,7 +84,7 @@ def read(db, lang):
     for d in glob.glob(f'{db}/data_{lang}/*/'):
         code = os.path.basename(d.rstrip('/')); cs = []
         if code in ('no_set', 'none', 'SM-XY'): continue
-        for f in glob.glob(d + '*.json'):
+        for f in sorted(glob.glob(d + '*.json')):  # a fixed order: with equal keys the same card has to win every day
             c = json.load(open(f)); n = str(c.get('number') or '')
             if not n or 'noimage' in (c.get('img') or ''): continue
             key = int(c.get('jp_id') or 0) or int(re.sub(r'\D', '', c.get('ko_id') or '') or 0) or int(re.sub(r'\D', '', c['url'].rstrip('/').rsplit('/', 1)[1]) or 0)
@@ -145,6 +145,21 @@ def fill_dex(cards, col):
         for k in range(0, len(n) - 1):
             if n[k:] in sp: c[4] = sp[n[k:]]; break
 
+def fix_dex(src, col):
+    """a few local pages have the Pokédex numbers shifted by one card (tw SV6, ko BW9): the printed name decides"""
+    sp, n = {}, 0; nf = lambda s: re.sub(r'\s', '', unicodedata.normalize('NFKC', s))
+    for i, r in enumerate(json.load(open('data/names.json')), 1):
+        for x in (r[col] or '').split('|'):
+            if len(x) >= 2: sp.setdefault(nf(x), i)
+    for cs in src.values():
+        for c in cs:
+            d = dexno(c); nm = c.get('name') or ''
+            if not d or re.search('[&＆]', nm): continue
+            t = nf(TAIL.sub('', re.sub(r'플라스마단$', '', nm.strip()).strip())); t = t if t in sp else nf(nm)
+            hit = next((sp[t[k:]] for k in range(0, len(t) - 1) if t[k:] in sp), None)
+            if hit and hit != d: c['pokedex_number'] = hit; n += 1
+    print('  opravená čísla Pokédexu', n)
+
 def write(path, sets, cards):
     fill_dex(cards, 5 if 'ja' in path else 6 if 'ko' in path else 7)
     json.dump({'sets': sets, 'cards': cards}, open(path, 'w'), separators=(',', ':'), ensure_ascii=False)
@@ -168,6 +183,7 @@ def main():
     try: jp, ko, tc = read(db, 'jp'), read(db, 'ko'), read(db, 'tc')
     finally:
         if tmp: shutil.rmtree(tmp, ignore_errors=True)
+    fix_dex(jp, 5); fix_dex(ko, 6); fix_dex(tc, 7)
     if len(jp) < 100 or len(ko) < 100 or len(tc) < 50:
         print('databáze asijských karet je neúplná, nechávám staré soubory'); return
     jp = {SAME.get(k, k): v for k, v in jp.items()}
