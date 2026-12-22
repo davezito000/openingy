@@ -6,7 +6,10 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { return false; } if (k === LS.open || k === LS.owned || k === LS.set || k === LS.wish || k === LS.boxes || k === LS.trades) try { scheduleSync(); } catch {} return true; };
+// full storage: downloaded prices and pictures can be downloaded again, the person's own data cannot – so those go first
+const MINE = () => [LS.open, LS.owned, LS.set, LS.wish, LS.boxes, LS.trades, LS.draft, LS.sync];
+const store = (k, t) => { try { localStorage.setItem(k, t); return true; } catch { if (!MINE().includes(k) && !k.startsWith('pot.park.')) return false; } for (const c of [LS.img, LS.rar, LS.cache, LS.packs, LS.live]) { try { localStorage.removeItem(c); localStorage.setItem(k, t); return true; } catch {} } return false; };
+const save = (k, v) => { if (!store(k, JSON.stringify(v))) return false; if (k === LS.open || k === LS.owned || k === LS.set || k === LS.wish || k === LS.boxes || k === LS.trades) try { scheduleSync(); } catch {} return true; };
 const fmtK = new Intl.NumberFormat('cs-CZ', {style:'currency', currency:'CZK', maximumFractionDigits:0});
 const kc = n => fmtK.format(Math.round(n || 0));
 const kcs = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtK.format(Math.abs(Math.round(n || 0)));
@@ -64,7 +67,7 @@ let rateInfo = load(LS.rate, {rate:24.5, date:null});
 let cardCache = load(LS.cache, {});
 let live = load(LS.live, null);
 const blankDraft = () => ({id:null, step:0, lang:'en', setId:null, setName:'', setLogo:'', product:'etb', packs:9, price:1400, priceTouched:false, date:todayStr(), place:'', hits:[], extra:0, createdAt:null, boxUid:null, gift:false, worth:null});
-let draft = Object.assign(blankDraft(), load(LS.draft, {}));
+let draft = Object.assign(blankDraft(), load(LS.draft, {})); if (!Array.isArray(draft.hits)) draft.hits = [];
 let sets = [], setsErr = null, seriesOf = {};
 let setQuery = '', eraFilter = 'all';
 const setCards = {};
@@ -117,8 +120,7 @@ function accClear() {
 // who: an account id, or 'host' for what was made here without an account
 function accPark(who) {
   if (!accEmpty()) {
-    try { localStorage.setItem(ACC_PARK + who, JSON.stringify({openings, owned, wish, boxes, trades, settings, draft, wseen, sync:load(LS.sync, null), t:Date.now()})); }
-    catch { if (who === 'host') return false; } // full storage: data made without an account has no other copy, so it stays
+    if (!store(ACC_PARK + who, JSON.stringify({openings, owned, wish, boxes, trades, settings, draft, wseen, sync:load(LS.sync, null), t:Date.now()})) && who === 'host') return false; // full storage: data made without an account has no other copy, so it stays
   } else try { localStorage.removeItem(ACC_PARK + who); } catch {}
   accClear(); return true;
 }
@@ -191,13 +193,19 @@ async function sync(first) {
     const mo = mergeList(openings, R.openings || [], 'id', del), mc = mergeList(owned, R.owned || [], 'uid', del), mw = mergeList(wish, R.wish || [], 'uid', del), mb = mergeList(boxes, R.boxes || [], 'uid', del), mt = mergeList(trades, R.trades || [], 'uid', del);
     let ms = settings;
     if ((R.sT || 0) > sT && R.settings) { ms = Object.assign({}, DEF_SETTINGS, R.settings); sT = R.sT; }
+    // what goes to the cloud, remembered now: cards added while it is being sent must not disappear
+    const rk = (O, U) => { const h = {}; O.forEach(o => h['id:' + o.id] = hashRec(o)); U.forEach(x => h['uid:' + x.uid] = hashRec(x)); return h; };
+    const h = rk(mo, [...mc, ...mw, ...mb, ...mt]), sh = hashOf(ms), h0 = rk(openings, [...owned, ...wish, ...boxes, ...trades]), s0 = hashOf(settings);
     const {error:e2} = await sb.from('user_data').upsert({user_id:uidNow, data:{v:1, openings:mo, owned:mc, wish:mw, boxes:mb, trades:mt, settings:ms, sT, del}, updated_at:new Date().toISOString()});
     if (e2) throw e2;
     if (!accUser || accUser.id !== uidNow) return;
-    openings = mo; owned = mc; wish = mw; boxes = mb; trades = mt; settings = ms;
+    const h1 = rk(openings, [...owned, ...wish, ...boxes, ...trades]), late = Date.now(), gone = {}; let more = false;
+    for (const k in h0) if (!(k in h1)) { gone[k] = late; more = true; }
+    const keep = (L, M, key) => { const ch = L.filter(x => h1[key + ':' + x[key]] !== h0[key + ':' + x[key]]); if (ch.length) more = true; ch.forEach(x => x._t = late); const C = new Map(ch.map(x => [x[key], x])), old = new Set(M.map(x => x[key])); return [...ch.filter(x => !old.has(x[key])), ...M.map(x => C.get(x[key]) || x).filter(x => !gone[key + ':' + x[key]])]; };
+    openings = keep(openings, mo, 'id'); owned = keep(owned, mc, 'uid'); wish = keep(wish, mw, 'uid'); boxes = keep(boxes, mb, 'uid'); trades = keep(trades, mt, 'uid');
+    if (hashOf(settings) === s0) settings = ms; else more = true;
     quietSave = true; save(LS.open, openings); save(LS.owned, owned); save(LS.wish, wish); save(LS.boxes, boxes); save(LS.trades, trades); save(LS.set, settings); quietSave = false;
-    const h = {}; openings.forEach(o => h['id:' + o.id] = hashRec(o)); [...owned, ...wish, ...boxes, ...trades].forEach(x => h['uid:' + x.uid] = hashRec(x));
-    save(LS.sync, {uid:uidNow, email:accUser.email, hv:2, h, sh:hashOf(settings), sT, del, last:Date.now()});
+    save(LS.sync, {uid:uidNow, email:accUser.email, hv:2, h, sh, sT, del, last:Date.now()}); if (more) syncAgain = true;
     ownLang = scanLang = settings.ownLang || ownLang;
     if (hashOf([openings, owned, wish, boxes, trades, settings]) !== before) {
       freshAt = 0; setTimeout(freshPrices, 500);
@@ -311,6 +319,13 @@ async function accLogout(other) {
 }
 document.addEventListener('submit', e => { if (e.target.id === 'accForm' || e.target.id === 'pwForm') { e.preventDefault(); accSubmit(e.target); } });
 addEventListener('online', () => scheduleSync(500));
+// the app is open in two windows: take over what the other one saved, otherwise the older copy would overwrite it
+addEventListener('storage', e => {
+  const g = d => { try { return e.newValue ? JSON.parse(e.newValue) : d; } catch { return d; } };
+  if (e.key === LS.open) openings = g([]); else if (e.key === LS.owned) owned = g([]); else if (e.key === LS.wish) wish = g([]); else if (e.key === LS.boxes) boxes = g([]); else if (e.key === LS.trades) trades = g([]); else if (e.key === LS.set) settings = Object.assign({}, DEF_SETTINGS, g({})); else return;
+  clearTimeout(tabT); tabT = setTimeout(() => { if (!$('dlg').open && view !== 'novy') render(); }, 150);
+});
+let tabT = null;
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') freshPrices(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && accUser && Date.now() - (load(LS.sync, {}).last || 0) > 30000) scheduleSync(200); });
 const setIdOf = cardId => String(cardId).slice(0, String(cardId).lastIndexOf('-'));
@@ -720,17 +735,20 @@ function ringSVG(score, id) {
 }
 function animateIn(root) {
   root = root || document;
+  // redrawn with new prices: go on from the number that was there, do not start from zero again
+  const N = [...root.querySelectorAll('[data-count]')], K = N.map((el, i) => (root.id || 'x') + i + (el.dataset.kind || 'kc'));
+  N.forEach((el, i) => { const v = cntWas[K[i]]; if (v != null && root.id) { el._from = v; el.textContent = cntText(el, v); } cntWas[K[i]] = Number(el.dataset.count); });
   requestAnimationFrame(() => requestAnimationFrame(() => {
     root.querySelectorAll('.arc[data-arc]').forEach(a => { const c = 2 * Math.PI * 42; a.setAttribute('stroke-dasharray', `${a.dataset.arc} ${c.toFixed(1)}`); });
     root.querySelectorAll('[data-count]').forEach(el => countUp(el));
   }));
 }
+const cntWas = {}, cntText = (el, v) => { const kind = el.dataset.kind || 'kc'; return kind === 'kcs' ? kcs(v) : kind === 'score' ? dec(Math.round(v * 2) / 2) : kind === 'int' ? String(Math.round(v)) : kc(v); };
 function countUp(el) {
-  const to = Number(el.dataset.count), kind = el.dataset.kind || 'kc';
-  const f = v => kind === 'kcs' ? kcs(v) : kind === 'score' ? dec(Math.round(v * 2) / 2) : kind === 'int' ? String(Math.round(v)) : kc(v);
-  if (RM.matches || !isFinite(to)) { el.textContent = f(to); return; }
+  const to = Number(el.dataset.count), from = isFinite(el._from) ? el._from : 0, f = v => cntText(el, v);
+  if (RM.matches || !isFinite(to) || from === to) { el.textContent = f(to); return; }
   const dur = 1100, t0 = performance.now();
-  const step = now => { const p = Math.min(1, (now - t0) / dur), e = 1 - (1 - p) ** 3; el.textContent = f(to * e); if (p < 1) requestAnimationFrame(step); };
+  const step = now => { const p = Math.min(1, (now - t0) / dur), e = 1 - (1 - p) ** 3; el.textContent = f(p < 1 ? from + (to - from) * e : to); if (p < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
 const cnt = (v, kind, cls) => `<span class="num${cls ? ' ' + cls : ''}" data-count="${v}" data-kind="${kind || 'kc'}">${kind === 'kcs' ? kcs(0) : kind === 'int' ? '0' : kind === 'score' ? '0' : kc(0)}</span>`;
@@ -1698,7 +1716,7 @@ const camRest = () => { clearTimeout(camIdle); camIdle = setTimeout(() => { if (
 let brT = 0;
 const breathe = async () => { if (performance.now() - brT > 20) { await new Promise(r => setTimeout(r, 0)); brT = performance.now(); } };
 // a step of vision.js in the worker, on the page only when the browser has no workers
-async function eyeDo(fn, mk, move, local) { if (!eye.bad) try { const a = mk(); return await eye.call(fn, a, move(a)); } catch (e) { if (!eye.bad) throw e; } return local(mk()); }
+async function eyeDo(fn, mk, move, local, ms) { if (!eye.bad) try { const a = mk(); return await eye.call(fn, a, move(a), ms); } catch (e) { if (!eye.bad) throw e; } return local(mk()); }
 const loadPaddle = lang => {
   const k = PADDLE[lang]; if (!k) return Promise.reject(new Error('no model'));
   return padP[k] = padP[k] || (async () => {
@@ -1783,7 +1801,7 @@ async function toggleTorch() {
 }
 // switch the light off first – iOS keeps it burning when the track is only stopped
 function stopCam() {
-  if (lvC) { [lvC.work, lvC.spare, lvC.sm, lvC.pt, lvC.w && lvC.w.best && lvC.w.best.cv].forEach(c => { if (c) c.width = c.height = 0; }); lvC = null; } // phones have little memory for canvases
+  if (lvC) { [lvC.work, lvC.spare, lvC.sm, lvC.pt, lvC.pk, lvC.w && lvC.w.best && lvC.w.best.cv].forEach(c => { if (c) c.width = c.height = 0; }); lvC = null; } // phones have little memory for canvases
   camTok++; const st = camStream, v = $('camV'), tr = st && st.getVideoTracks()[0]; camStream = null; torchOn = false;
   if (!st) return;
   const kill = () => { st.getTracks().forEach(t => t.stop()); if (v && v.srcObject === st) v.srcObject = null; };
@@ -1845,10 +1863,11 @@ function grabFrame(cv, R) {
 // Every frame is rated (edges of the card, sharpness, motion, light, reflections, angle). While the card is held still
 // the best full-resolution frame is kept; it is used once it is good and nothing better comes for a moment.
 // scan = card recognition, grade = centering (stricter: waits longer and wants a straight view)
-const LV = {scan:{hold:550, n:4, quiet:280, max:2600, size:0.36}, grade:{hold:1200, n:7, quiet:450, max:4500, size:0.46}};
+// speed = card widths per second: a hand is never still, so only a real sweep stops it; blurred frames are sorted out by their sharpness
+const LV = {scan:{hold:450, n:2, quiet:220, max:1500, size:0.3, speed:0.9}, grade:{hold:900, n:4, quiet:400, max:3200, size:0.46, speed:0.4}};
 const LV_PATCH = [[0.35, 0.05], [0.5, 0.3], [0.3, 0.5], [0.7, 0.62], [0.5, 0.75], [0.25, 0.94]], LV_P = 96;
 const LV_BACK = Float32Array.from(atob('pNX/t94HzewR4Pwf2/ca4Pwd4v0fzO8UrtP3Egng+wAJEg31CQf4GRT9FBIL8wkfpc71DQPjEgjoGhDzCwb4BP3mIw7O4fkYpc304/QYP0JVMhgpHfkNzusSqNQAstoDxegNHCU8QycsBfP4OO7wNOr3zPAZo9UBtNf9KC5DQUJF+f4BP0FBNzI1KS9Dstb8pM30xuQHMjVAGx4fRkhIPD5GKS9DyekNstoCptD6utr/8P4XJyw9QEJR5fEPptH65f4fGgnS9PTnAgH7HRT6EgjsBf3ipNL7+Q4kHxsLJx8ADQn0FxDz/wQKFAnZr9P21Pca8Qss7ggq4/8h4/8jyecNs9f+pNP9'), c => (c.charCodeAt(0) << 24 >> 24) / 40); // fingerprint of the card back
-let lvC = null, liveLast = null, liveWeak = false, scanFound = false;
+let lvC = null, liveLast = null, liveWeak = false, liveAuto = false, scanFound = false;
 const mkCv = (w, h) => { const c = document.createElement('canvas'); if (w) { c.width = w; c.height = h; } return c; };
 // fingerprint of a photo: the card and the whole picture
 function liveSig(cv, q) { const im = cvData(cv), k = [[0, 0], [im.w - 1, 0], [im.w - 1, im.h - 1], [0, im.h - 1]], all = Vision.look(im, k).sig; return {q:q ? Vision.look(im, q).sig : all, all}; }
@@ -1861,7 +1880,9 @@ function liveStart() {
 async function liveTick() {
   const L = lvC, v = $('camV'); if (!L || L.tok !== camTok || !camStream || !v) return;
   const t = performance.now();
-  if (L.state === 'look' && !scanBusy && v.videoWidth && v.currentTime !== L.ct) { L.ct = v.currentTime; try { await liveLook(L, t); } catch (e) { if (lvC === L && location.hostname === 'localhost') console.error(e); } }
+  if (v.currentTime !== L.ct) L.ctT = t; // some browsers do not move the clock of a camera picture: then go by the time
+  if (L.state === 'look' && !scanBusy && v.videoWidth && (v.currentTime !== L.ct || t - (L.ctT || 0) > 600)) { L.ct = v.currentTime; try { await liveLook(L, t); } catch (e) { if (lvC === L && location.hostname === 'localhost') console.error(e); } }
+  else if (L.state === 'busy' && L.guess && scanBusy && v.videoWidth) try { await livePeek(L); } catch {}
   // at least half of the time is left for everything else, the phone does not heat up
   const d = performance.now() - t; if (lvC === L) setTimeout(liveTick, eye.bad ? Math.max(120, d * 1.5) : Math.max(40, 140 - d, Math.min(400, d * 0.5)));
 }
@@ -1881,56 +1902,72 @@ async function liveLook(L, t) {
   const R = camRect(), cv = grabFrame(L.work, R), W = cv.width, H = cv.height, k = Math.min(1, 460 / Math.max(W, H)), M = L.m;
   const sw = Math.round(W * k), sh = Math.round(H * k); if (L.sm.width !== sw || L.sm.height !== sh) { L.sm.width = sw; L.sm.height = sh; }
   const sx = L.sm.getContext('2d', {willReadFrequently:false}); sx.imageSmoothingQuality = 'medium'; sx.drawImage(cv, 0, 0, sw, sh);
-  const st = {q:L.q, miss:L.miss, tr:L.tr}, o = await eyeDo('live', () => ({im:cvData(L.sm), s:st}), a => [a.im.d.buffer], a => Vision.live(a.im, a.s));
+  const st = {q:L.q, miss:L.miss, tr:L.tr}, o = await eyeDo('live', () => ({im:cvData(L.sm), s:st}), a => [a.im.d.buffer], a => Vision.live(a.im, a.s), 5000);
   if (lvC !== L || L.tok !== camTok || L.state !== 'look' || scanBusy) return; // closed or taken by hand meanwhile
   const {q, I, A} = o; L.miss = o.miss; L.tr = o.tr;
   const big = q && q.map(p => [(p[0] + 0.5) * W / sw - 0.5, (p[1] + 0.5) * H / sh - 0.5]);
   liveOutline(R, big);
-  // movement since the last frame, as a share of the card width
-  const cw = q ? Vision.dist(q[0], q[1]) : sw; let mv = 1;
-  if (q && L.q) mv = q.reduce((x, p, i) => x + Vision.dist(p, L.q[i]), 0) / 4 / cw;
-  else if (L.grid) { let d = 0; for (let i = 0; i < A.grid.length; i++) d += Math.abs(A.grid[i] - L.grid[i]); mv = d / A.grid.length / 255; }
+  // movement since the last frame, in card widths per second (a slow phone has longer gaps between the frames)
+  const cw = q ? Vision.dist(q[0], q[1]) : sw, dt = Math.max(80, Math.min(1500, t - (L.ft || t - 100))) / 1000; let sp = 0, dif = 1; L.ft = t;
+  if (q && L.q) sp = q.reduce((x, p, i) => x + Vision.dist(p, L.q[i]), 0) / 4 / cw / dt;
+  if (L.grid) { let d = 0; for (let i = 0; i < A.grid.length; i++) d += Math.abs(A.grid[i] - L.grid[i]); dif = d / A.grid.length / 255; }
   L.q = q; L.grid = A.grid;
-  // the card that was just taken has to go away (or be turned over) first
-  const isBack = q && Vision.same(I.sig, LV_BACK) > 0.55, again = liveLast && !(isBack && L.grade && cgSide === 'back') && (q ? Vision.same(I.sig, liveLast.q) > 0.7 : Vision.same(A.sig, liveLast.all) > 0.85);
-  if (again) { liveDrop(L); L.seen = t; return liveSay(L, L.grade ? 'Otoč kartu na zadní stranu' : 'Ukaž další kartu', ''); }
+  // the card that was just taken has to go away (or be turned over) first. Two different cards can look alike (same frame and colours), so for scanning the match has to be close
+  const isBack = q && Vision.same(I.sig, LV_BACK) > 0.55, again = liveLast && !(isBack && L.grade && cgSide === 'back') && (q ? Vision.same(I.sig, liveLast.q) > (L.grade ? 0.7 : 0.88) : Vision.same(A.sig, liveLast.all) > (L.grade ? 0.85 : 0.93));
+  if (t < (L.pause || 0)) { liveDrop(L); return; } // a moment to turn the card after a miss
+  if (!again && L.retry > 3) L.retry = 0;
+  if (again) { liveDrop(L); L.seen = t; L.still = 0; return liveSay(L, L.grade ? 'Otoč kartu na zadní stranu' : L.none ? 'Namiř na kartu' : L.lost ? 'Tuhle nepoznávám, zkus jinou nebo ji najdi podle jména' : 'Ukaž další kartu', ''); }
   if (isBack && (!L.grade || cgSide === 'front')) { liveDrop(L); L.seen = t; return liveSay(L, 'Tohle je zadní strana, otoč kartu', 'seen'); }
+  const fast = L.grade && (cgSide === 'back' || (cgTry && cgTry.good.length)) ? 0.5 : 1; // the hand is already there / the next frame of the same card
+  // enough frames and a good one among them, or waiting long enough: then the best one so far has to do
+  const ready = w => { const b = w && w.best, age = b ? t - w.t : 0; return !!b && w.n >= M.n * fast && ((b.fine && age > M.hold * fast && t - w.up > M.quiet * fast) || age > M.max * fast * (b.sharp < 0.05 ? 2 : 1)); };
   let hard = '', weak = false;
   if (q) {
     L.seen = t; L.still = 0; const out = q.some(p => p[0] < 1.5 || p[1] < 1.5 || p[0] > sw - 2.5 || p[1] > sh - 2.5);
     if (cw / sw < M.size) hard = 'Přibliž telefon ke kartě';
     else if (out && L.grade) hard = 'Oddal telefon, ať je vidět celá karta';
-    else if (mv > 0.014) hard = 'Drž telefon klidně';
+    else if (sp > M.speed) hard = 'Drž telefon klidněji';
   } else if (L.grade) hard = t - L.seen > 2500 ? (A.lum < 40 ? 'Je tu moc tma, rozsviť nebo přisviť lampou' : 'Nevidím hrany karty, zkus podklad jiné barvy') : 'Namiř na kartu';
   else {
-    // edges not visible (dark card on a dark table, busy background): a still, detailed picture will do after a while
+    // edges not visible (dark card on a dark table, fingers, a sleeve): a detailed picture that does not run away will do after a while
     const gain = Math.min(4, Math.max(1, 110 / Math.max(A.lum, 1))); // the camera picture is brightened before it is searched
-    if (mv > 0.02 || A.std * gain < 14) L.still = 0; else if (!L.still) L.still = t;
-    if (!L.still || t - L.still < 1400 || t - L.seen < 1400) hard = t - L.seen > 4000 ? (A.lum < 40 ? 'Je tu moc tma, zapni blesk' : 'Dej kartu celou do rámečku') : 'Namiř na kartu'; else weak = true;
+    if (dif > 0.07 || A.std * gain < 14) L.still = 0; else if (!L.still) L.still = t;
+    if (!L.still || t - L.still < 1200 || t - L.seen < 1200 || t < (L.weakAt || 0)) hard = t - L.seen > 4000 ? (A.lum < 40 ? 'Je tu moc tma, zapni blesk' : 'Dej kartu celou do rámečku') : 'Namiř na kartu'; else weak = true;
   }
-  if (hard) {
-    if (L.w && (++L.bad > 3 || mv > 0.08)) liveDrop(L);
-    return liveSay(L, hard, q ? 'seen' : '');
+  // a lost edge or a jerk for a moment changes nothing about the good frames already taken
+  const held = L.w && L.w.best && !L.w.weak && t - L.w.last < 1000 ? L.w : null;
+  if (hard || (weak && held)) {
+    if (held) { if (ready(held)) return liveShoot(L, held.best, false); if (hard) return liveSay(L, hard, 'seen'); }
+    if (hard) { if (L.w && !held) liveDrop(L); return liveSay(L, hard, q ? 'seen' : ''); }
+    return;
   }
-  L.bad = 0;
   // sharpness on six patches of the card, read at (nearly) full resolution
   const px = L.pt.getContext('2d', {willReadFrequently:false}), Q = big || [[0, 0], [W, 0], [W, H], [0, H]], r = LV_P * Math.max(1, Vision.dist(Q[0], Q[1]) / 900), at = Vision.homog(Q, 1, 1);
   LV_PATCH.forEach(([u, v], i) => { const p = at(u, v); px.drawImage(cv, p[0] - r / 2, p[1] - r / 2, r, r, i % 3 * LV_P, (i / 3 | 0) * LV_P, LV_P, LV_P); });
   const sharp = Vision.sharp(cvData(L.pt), LV_P), dark = I.lum < 48, hot = I.glare > 0.008, blur = sharp < 0.085, skew = L.grade && I.skew > 0.06;
-  const s = sharp * (1 - Math.min(0.6, mv * 25)) * (1 - Math.min(0.5, I.glare * 12)) * (1 - Math.min(0.5, I.skew * (L.grade ? 4 : 1))) * Math.min(1, 0.3 + I.lum / 80) * (I.lum > 225 ? 0.7 : 1) * (0.75 + 0.25 * Math.min(1, cw / sw / 0.75));
+  const s = sharp * (1 - Math.min(0.5, sp * 0.8)) * (1 - Math.min(0.5, I.glare * 12)) * (1 - Math.min(0.5, I.skew * (L.grade ? 4 : 1))) * Math.min(1, 0.3 + I.lum / 80) * (I.lum > 225 ? 0.7 : 1) * (0.75 + 0.25 * Math.min(1, cw / sw / 0.75));
   if (!L.w || L.w.weak !== weak) liveDrop(L), L.w = {t, n:0, best:null, up:t, weak};
-  const w = L.w, b = w.best; w.n++;
+  const w = L.w, b = w.best; w.n++; w.last = t;
   if (!b || s > b.s) { if (!b || s > b.s * 1.04) w.up = t; L.work = b ? b.cv : L.spare || mkCv(); if (!b) L.spare = null; w.best = {s, cv, q:big, sig:I.sig, all:A.sig, fine:!dark && !hot && !blur && !skew, sharp, glare:I.glare, t}; }
-  const age = t - w.t;
-  const fast = L.grade && (cgSide === 'back' || (cgTry && cgTry.good.length)) ? 0.5 : 1; // the hand is already there / the next frame of the same card
-  if (w.n >= M.n * fast && ((w.best.fine && age > M.hold * fast && t - w.up > M.quiet * fast) || age > M.max * fast)) return liveShoot(L, w.best, weak);
+  if (ready(w)) return liveShoot(L, w.best, weak);
   liveSay(L, blur ? 'Zaostřuji…' : dark ? (L.grade ? 'Málo světla, přisviť si lampou' : 'Málo světla, zapni blesk') : hot ? 'Odlesk, zkus kartu trochu natočit' : skew ? 'Drž telefon rovně nad kartou' : 'Drž, vybírám nejlepší snímek', 'lock');
 }
+// a picture without clear edges is being read (perhaps just the table): when a real card comes meanwhile, it goes first
+async function livePeek(L) {
+  const c = L.pk = L.pk || mkCv(), R = camRect(), k = 300 / Math.max(R.sw, R.sh), w = Math.round(R.sw * k), h = Math.round(R.sh * k); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  c.getContext('2d').drawImage(R.v, R.sx, R.sy, R.sw, R.sh, 0, 0, w, h);
+  const o = await eyeDo('live', () => ({im:cvData(c), s:{}}), a => [a.im.d.buffer], a => Vision.live(a.im, a.s), 5000);
+  if (lvC !== L || L.state !== 'busy' || !L.guess || !scanBusy) return;
+  L.pn = o.q && Vision.dist(o.q[0], o.q[1]) / w > L.m.size && Vision.same(o.I.sig, LV_BACK) <= 0.55 ? (L.pn || 0) + 1 : 0;
+  if (L.pn < 2) return;
+  L.guess = false; L.pn = 0; scanStop(); liveLast = null; const out = $('scanOut'); if (out) out.innerHTML = ''; L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.seen = performance.now();
+}
 function liveShoot(L, b, weak) {
-  L.w = null; L.still = 0; liveLast = {q:b.sig, all:b.all}; if (location.hostname === 'localhost') window.__lastShot = {cv:b.cv, sharp:b.sharp, glare:b.glare, weak, q:b.q, t:b.t};
+  L.w = null; L.guess = weak; L.pn = 0; L.shot = Date.now(); // reading takes a few seconds on a phone: "the same card again" counts from the picture
+  L.still = 0; liveLast = {q:b.sig, all:b.all}; if (location.hostname === 'localhost') window.__lastShot = {cv:b.cv, sharp:b.sharp, glare:b.glare, weak, q:b.q, t:b.t};
   const c = $('cam'); if (c) { c.classList.remove('snap'); void c.offsetWidth; c.classList.add('snap'); }
   try { if (navigator.vibrate) navigator.vibrate(35); } catch {}
-  if (L.grade) { L.state = 'busy'; liveSay(L, 'Mám ji', 'lock', true); cgTake(b.cv, b.q); } else { liveWeak = weak; scanCanvas(b.cv, true, b.q); }
+  if (L.grade) { L.state = 'busy'; liveSay(L, 'Mám ji', 'lock', true); cgTake(b.cv, b.q); } else { liveWeak = weak; liveAuto = true; scanCanvas(b.cv, true, b.q); }
 }
 // the result is on the screen: wait, so it does not change under the finger
 function liveHold() { const L = lvC; if (!L) return; L.state = 'hold'; L.w = null; liveOutline(null, null); liveSay(L, '', '', true); const b = $('lvN'); if (b) b.hidden = false; const c = $('cam'); if (c) c.classList.add('hold'); }
@@ -1938,17 +1975,18 @@ function liveResume(clear) {
   const L = lvC, o = $('scanOut'); if (clear && o) o.innerHTML = '';
   const b = $('lvN'), c = $('cam'); if (b) { b.hidden = true; b.textContent = 'Skenovat další'; } if (c) c.classList.remove('hold');
   if (!L || L.tok !== camTok) return;
-  L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.seen = performance.now(); L.txt = null; liveSay(L, 'Namiř na kartu', '', true);
+  L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.pause = L.weakAt = L.retry = 0; L.lost = L.none = false; L.seen = performance.now(); L.txt = null; liveSay(L, 'Namiř na kartu', '', true);
   const sb = document.querySelector('#dlg .sbd'); if (sb) sb.scrollTo({top:0, behavior:'smooth'});
 }
 function liveAfterScan() {
   const L = lvC; if (!L || L.tok !== camTok || !$('camV')) return;
-  if (scanFound) { L.retry = 0; if (serAuto()) return; liveHold(); const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
-  // not recognised: one more try with another frame, then wait for a tap (trying for ever only heats the phone)
-  if (++L.retry <= 1) { liveLast = null; L.state = 'look'; L.w = null; L.still = 0; return; }
-  // in a series the next card must come by itself: wait for a different picture instead of a tap (the same one is not scanned again)
-  if (ser.on && camMode === 'scan' && !picking() && !wishing() && liveLast) { L.retry = 0; L.state = 'look'; L.w = null; L.still = 0; liveSay(L, 'Tuhle jsem nepoznal, ukaž další', '', true); return; }
-  L.retry = 0; liveLast = null; liveHold(); const b = $('lvN'); if (b) b.textContent = 'Zkusit znovu';
+  if (scanFound) { L.retry = 0; L.lost = false; if (serAuto()) return; liveHold(); const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
+  // the picture held no card at all: go on looking, only not at the same table every second
+  L.none = scanNone; if (scanNone) { scanNone = false; L.state = 'look'; L.w = null; L.still = 0; L.weakAt = performance.now() + 3000; liveSay(L, 'Namiř na kartu', '', true); return; }
+  // not recognised: one more try at once, two after a pause, then wait for a different picture (nobody has to tap; the same view is not scanned for ever, that only heats the phone)
+  const n = ++L.retry; L.state = 'look'; L.w = null; L.still = 0; if (n <= 3) liveLast = null; if (n <= 1) return;
+  L.pause = L.weakAt = performance.now() + 4000; L.lost = true; const b = $('lvN'); if (b) { b.hidden = false; b.textContent = 'Zkusit znovu'; }
+  liveSay(L, 'Tuhle jsem nepoznal, zkus ji natočit', '', true);
 }
 
 // ---- series: scan a whole booster, every card that is surely recognised goes straight into the collection ----
@@ -1965,7 +2003,7 @@ function serAuto() {
   const L = lvC, asia = CJK(scanLang), c = asia ? scanJa && scanJa[0] : scanCands && scanCands[0]; if (!c || !L) return false;
   const id = asia ? c.id : c.id, back = () => setTimeout(() => { if (lvC === L && L.state === 'hold' && $('scanOut')) liveResume(true); }, 900);
   liveHold(); const nb = $('lvN'); if (nb) nb.hidden = true;
-  if (ser.last && ser.last.id === id && Date.now() - ser.last.t < 6000) { // the same card again a moment later: most likely it did not move
+  if (ser.last && ser.last.id === id && (L.shot || Date.now()) - ser.last.t < 6000) { // the same card again a moment later: most likely it did not move
     const m = $('scanMsg'); if (m) { m.hidden = false; m.innerHTML = `<span>Tuhle jsem přidal před chvílí. Ukaž další kartu.</span><button type="button" data-seragain="${esc(id)}">Mám ji 2×</button>`; }
     ser.last.t = Date.now(); back(); return true;
   }
@@ -2241,11 +2279,13 @@ async function pickCrop(cv, det, detRect, cropped, vis, on) {
 }
 const thumbOf = src => { const k = Math.min(1, 300 / src.width), c = mkCv(Math.round(src.width * k), Math.round(src.height * k)); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.75); };
 // a running scan can be stopped any time: closing the window, a new photo
-let scanRun = 0;
+let scanRun = 0, scanNone = false;
 function scanStop() { scanRun++; scanBusy = false; ocrLog = null; }
 async function scanCanvas(cv, cropped, quad) {
-  scanStop(); scanSure = false; const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak; liveWeak = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
+  scanStop(); scanSure = scanNone = false; const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak, auto = liveAuto; liveWeak = liveAuto = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
   let slow = null;
+  // taken without clear edges and neither the picture nor the text says "card": it was only a table, no need for a message
+  const table = (N, U) => { if (!weak || U.length || [...N.values()].some(v => v >= 0.75)) return false; scanNone = true; const o = $('scanOut'); if (o) o.innerHTML = ''; return true; };
   try {
   { const o = $('scanOut'); if (o) o.innerHTML = '<div class="load"><span class="spin"></span>Hledám kartu na fotce…</div>'; }
   await sleep(30); on();
@@ -2370,7 +2410,7 @@ async function scanCanvas(cv, cropped, quad) {
       // nothing legible supports it: the picture has to stand out (any blurred photo is ~0.8 similar to something)
       const sure = top && (top.s - (top.p || 0) >= 0.5 || (top.v || 0) >= 0.9 || (top.v || 0) - (oth && oth.v || 0) >= 0.06);
       scanFound = !!top && !!sure && top.s >= (weak ? 4 : 1.5);
-      if (scanFound) scanResultAsia(thumb, jb, lang); else scanMiss(thumb, lang, names, jn);
+      if (scanFound) scanResultAsia(thumb, jb, lang); else if (!table(names, jn)) scanMiss(thumb, lang, names, jn);
       return;
     }
     // the picture decides between versions with the same name (30 Charizards…)
@@ -2396,7 +2436,10 @@ async function scanCanvas(cv, cropped, quad) {
     }
     if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
     if (weak && best[0] && best[0].s < 4) best = [];
-    scanFound = !!best[0]; scanResult(thumb, best, names, nums);
+    // taken by itself, nothing legible, and several different cards fit equally well: a plain surface, not a card (a wooden table looks like a gold card)
+    if (auto && best[0] && !nums.length && ![...names.values()].some(v => v >= 0.75)) { const x = best.find(y => y.c.k !== best[0].c.k && y.v != null); if (best[0].v == null || (x && best[0].v - x.v < 0.08)) best = []; }
+    scanFound = !!best[0]; if (!scanFound && table(names, nums)) return;
+    scanResult(thumb, best, names, nums);
   } catch (e) {
     if (run !== scanRun) return;
     const o = $('scanOut'); if (o) o.innerHTML = `<div class="err">${navigator.onLine === false ? 'Poprvé je potřeba internet – stáhne se databáze karet a rozpoznávání textu.' : 'Kartu se nepodařilo přečíst. Zkus to znovu.'}</div>`;
@@ -3507,7 +3550,7 @@ document.addEventListener('click', async ev => {
   else if (d.accout !== undefined) accLogout();
   else if (d.accother !== undefined) accLogout(true);
   else if (t.id === 'exportBtn') exportData();
-  else if (t.id === 'installBtn' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; render(); }); }
+  else if (t.id === 'installBtn' && installEvt) { Promise.resolve(installEvt.prompt()).catch(() => {}); installEvt.userChoice.finally(() => { installEvt = null; render(); }); }
   else if (t.id === 'sSave') {
     LANGS.forEach(l => { const i = $('co_' + l.k); if (i) { const v = parseFloat(i.value); if (!isNaN(v)) settings.coef[l.k] = v; } });
     settings.bulk = Math.max(0, parseFloat($('sBulk').value) || 0);
@@ -3580,7 +3623,7 @@ document.addEventListener('change', async ev => {
       if (Array.isArray(d.wish)) { const us = new Set(wish.map(x => x.uid)); d.wish.forEach(x => { if (x && x.uid && x.id && !us.has(x.uid)) wish.push(x); }); persistWish(); }
       for (const [L, list, put] of [[d.boxes, boxes, persistBoxes], [d.trades, trades, persistTrades]]) if (Array.isArray(L)) { const us = new Set(list.map(x => x.uid)); L.forEach(x => { if (x && x.uid && !us.has(x.uid)) list.push(x); }); put(); }
       const ids = new Set(openings.map(o => o.id)); let n = 0;
-      list.forEach(o => { if (o && o.id && o.setName && !ids.has(o.id)) { openings.push(Object.assign({hits:[]}, o)); n++; } });
+      list.forEach(o => { if (o && o.id && o.setName && !ids.has(o.id)) { o = Object.assign({}, o); if (!Array.isArray(o.hits)) o.hits = []; openings.push(o); n++; } });
       if (d.settings && typeof d.settings === 'object') { settings = Object.assign({}, DEF_SETTINGS, settings, d.settings); save(LS.set, settings); }
       persistOpenings(); closeSheet(); render(); toast(`Načteno ${n} ${plural(n, 'opening', 'openingy', 'openingů')}${no ? ` a ${no} ${plural(no, 'karta', 'karty', 'karet')} sbírky` : ''} ze zálohy.`);
     } catch { toast('Soubor není platná záloha.'); }

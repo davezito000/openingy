@@ -1,33 +1,42 @@
 // Offline shell + cache for card data and images.
-const V = 'denik-v28';
+const V = 'denik-v29';
 const OCR = 'denik-ocr-1'; // reading models: big and unchanging, kept across versions
+const KEEP = {'-img':'denik-img-1', '-api':'denik-api-1'}; // pictures and prices stay when the app is updated, so they are not downloaded again
+const MAX = 1500;
+async function put(c, k, r) { try { await c.put(k, r); if (Math.random() < 0.03) { const L = await c.keys(); for (const q of L.slice(0, Math.max(0, L.length - MAX))) await c.delete(q); } } catch {} } // full storage is no reason to fail
 const SHELL = ['./', './index.html', './app.css', './app.js', './vision.js', './scan-worker.js', './manifest.webmanifest', './img-fallback.js', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V + '-shell').then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => !k.startsWith(V) && k !== OCR).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => !k.startsWith(V) && k !== OCR && !Object.values(KEEP).includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
+let slowAt = 0; // the network has just been too slow: do not wait 4 seconds for every file again
 async function networkFirst(req) {
   const c = await caches.open(V + '-shell');
   // revalidate with the server (ETag) so a new version shows right away, not after the 10 min HTTP cache
-  try { const r = await fetch(req, {cache: 'no-cache'}); if (r.ok) c.put(req, r.clone()); return r; }
-  catch { return (await c.match(req, {ignoreSearch: true})) || (await c.match('./index.html')); }
+  const net = fetch(req, {cache: 'no-cache'}).then(r => { if (r.ok) put(c, req, r.clone()); return r; });
+  net.catch(() => {});
+  const old = () => c.match(req, {ignoreSearch: true});
+  // a weak signal: after 4 seconds the saved copy opens the app, the new one is ready for the next time
+  const slow = new Promise(res => setTimeout(async () => { const h = await old().catch(() => null); if (h) { slowAt = Date.now(); res(h); } }, Date.now() - slowAt < 30000 ? 300 : 4000));
+  try { const r = await Promise.race([net, slow]); if (r.status < 500) return r; return (await old()) || r; }
+  catch { return (await old()) || (req.mode === 'navigate' && await c.match('./index.html')) || Response.error(); }
 }
 async function apiNetworkFirst(req, name) {
-  const c = await caches.open(V + name);
-  try { const r = await fetch(req); if (r.ok) c.put(req, r.clone()); return r; }
+  const c = await caches.open(KEEP[name] || V + name);
+  try { const r = await fetch(req); if (r.ok) put(c, req, r.clone()); return r; }
   catch { const hit = await c.match(req); if (hit) return hit; throw new Error('offline'); }
 }
 async function cacheFirst(req, name) {
-  const c = await caches.open(name === OCR ? OCR : V + name);
+  const c = await caches.open(name === OCR ? OCR : KEEP[name] || V + name);
   const hit = await c.match(req.url);
   if (hit) return hit;
   try {
     const r = await fetch(req.url, {mode: 'cors', credentials: 'omit'});
-    if (r.ok) c.put(req.url, r.clone());
+    if (r.ok) name === OCR ? c.put(req.url, r.clone()).catch(() => {}) : put(c, req.url, r.clone());
     return r;
   } catch { return fetch(req); }
 }
