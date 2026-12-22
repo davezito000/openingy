@@ -5,6 +5,7 @@ python scripts/build_prices.py <složka>                 denní běh: přidá dn
 python scripts/build_prices.py <složka> --eu DIR        jednorázově: vývoj zpětně ze starších ceníků Cardmarketu (DIR/*.json.gz z web.archive.org)
 
 Výstup: <složka>/en/<sada>.json a <složka>/ja/<sada>.json = {"d": [dny], "r": první den skutečných cen, "c": {číslo karty: [centy EUR | null]}}
+Verze karty s vlastní cenou mají klíč číslo~produkt (razítko, Poké Ball…) nebo číslo~r (reverse holo).
 Složka je větev `prices` (jediný commit, přepisuje se každý den, aby repozitář nerostl).
 Zpětná část: ceníky Cardmarketu uložené ve web.archive.org; před "r" jich je jen pár."""
 import datetime as dt, gzip, io, json, os, re, subprocess, sys, tarfile, time, urllib.request
@@ -78,6 +79,16 @@ def today_price(lang, ids, G):
         if c in G: return fair(G[c]), G[c], ty, tp
     return None, None, None, None
 
+def rev(g):
+    """price of the reverse holo print: Cardmarket keeps it with the plain card"""
+    return fair({k[:-5]: v for k, v in (g or {}).items() if k.endswith('-holo')})
+
+def versions(ids, gd):
+    """versions of an English card with a price of their own: (key, product, price function)"""
+    b = gd['idProduct']; o = {str(c): (c, fair) for _, c, _ in ids if c and c != b}
+    if ids[0][0] != 'reverse' and any(ty == 'reverse' and c == b for ty, c, _ in ids): o['r'] = (b, rev)
+    return [(k, c, f) for k, (c, f) in o.items()]
+
 def keep(days, today):
     """which days stay: daily for a while, then one a week, then one in four weeks"""
     o, seen = [], set()
@@ -108,8 +119,8 @@ def archive(folder, day):
     L, last = [], None
     for d in sorted(o):
         a = dt.date.fromisoformat(d)
-        if not last or (a - last).days > 30: L.append(((a - dt.timedelta(days=15)).isoformat(), {x['idProduct']: v for x in o[d] for v in [pick(x, ['avg30', 'avg30-holo'])] if v}))
-        L.append((d, {x['idProduct']: v for x in o[d] for v in [fair(x)] if v})); last = a
+        if not last or (a - last).days > 30: L.append(((a - dt.timedelta(days=15)).isoformat(), {**{x['idProduct']: v for x in o[d] for v in [pick(x, ['avg30', 'avg30-holo'])] if v}, **{(x['idProduct'], 'r'): x['avg30-holo'] for x in o[d] if x.get('avg30-holo')}}))
+        L.append((d, {**{x['idProduct']: v for x in o[d] for v in [fair(x)] if v}, **{(x['idProduct'], 'r'): v for x in o[d] for v in [rev(x)] if v}})); last = a
     return L
 
 def dense(L):
@@ -130,13 +141,18 @@ def main():
     now = {}; seed = defaultdict(dict)
     for k, ids in C.items():
         e, gd, ty, tp = today_price(k[0], ids, G)
-        if e: now[k] = (round(e * 100), gd, ty, tp)
+        if not e: continue
+        now[k] = (round(e * 100), gd, ty, tp)
+        for v, c, f in versions(ids, gd) if k[0] == 'en' else []:
+            x = f(G.get(c))
+            if x: now[(k[0], k[1], k[2] + '~' + v)] = (round(x * 100), G[c], 'r' if v == 'r' else '', None)
     if len(now) < 20000: raise SystemExit('podezřele málo cen, nic neměním')
     if back:
         A = archive(back, day); r0 = dense(A); n = 0
         for k, (c, gd, ty, tp) in now.items():
+            i = (gd['idProduct'], 'r') if ty == 'r' and '~' in k[2] else gd['idProduct']
             for d, P in A:
-                if gd['idProduct'] in P: seed[k][d] = round(P[gd['idProduct']] * 100)
+                if i in P: seed[k][d] = round(P[i] * 100)
             n += k in seed
         print(f'zpětně {len(A)} dní, souvisle od {r0}, {n} karet')
     sets = defaultdict(list)

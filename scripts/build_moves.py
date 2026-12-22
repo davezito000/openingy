@@ -47,6 +47,15 @@ def main():
         if p.count('/') == 2:
             m = re.search(r'^\s*[\'"]?id[\'"]?:\s*[\'"]([^\'"]+)', s, re.M)
             if m: sid[p[:-3]] = m.group(1)
+    # cards that also exist with the logo of the set stamped on the picture, and the Cardmarket number of that version
+    ST = collections.defaultdict(dict)
+    for p, s in sorted(files.items()):
+        if p.count('/') != 3 or 'set-logo' not in s: continue
+        f, num = p[:-3].rsplit('/', 1); base = re.search(r'cardmarket:\s*(\d+)', s)
+        for m in re.finditer(r'stamp:\s*\[\s*[\'"]set-logo[\'"]\s*\]', s):
+            c = re.search(r'cardmarket:\s*(\d+)', s[m.end():s.find('type:', m.end()) if 'type:' in s[m.end():] else None])
+            if f in sid and c and c.group(1) != base.group(1): ST[sid[f]].setdefault(num, int(c.group(1)))
+    json.dump(ST, open(os.path.join(OUT, 'stamps.json'), 'w', encoding='utf-8'), separators=(',', ':')); print('razítka', sum(len(x) for x in ST.values()))
     L = {k: collections.defaultdict(dict) for k in LANGS}
     for p, s in sorted(files.items()):
         if p.count('/') != 3: continue

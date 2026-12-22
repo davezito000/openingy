@@ -38,7 +38,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/moves_*.json data/sealed.json data/live.json data/ja.json data/ko.json data/zh.json data/ja_vis.json data/ko_vis.json data/zh_vis.json data/en_vis.json data/packs.json img/p img-fallback.js
+          git add data/moves_*.json data/stamps.json data/sealed.json data/live.json data/ja.json data/ko.json data/zh.json data/ja_vis.json data/ko_vis.json data/zh_vis.json data/en_vis.json data/packs.json img/p img-fallback.js
           if git diff --cached --quiet; then echo "Beze změn"; exit 0; fi
           git commit -m "Data: aktualizace $(date -u +%Y-%m-%d)"
           git push

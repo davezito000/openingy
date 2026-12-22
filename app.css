@@ -986,3 +986,4 @@ dialog.menu::backdrop{background:none}
 .slr .tx{flex:1;min-width:0}.slr .tx b,.slr .tx small{display:block}.slr .tx small{color:var(--mute);font-size:12.5px;margin-top:2px}.slr .tx a{color:inherit;text-decoration:underline;display:inline-block;padding:4px 0}
 .slf{margin-top:10px;background:var(--s2);border-radius:16px;padding:12px}.slf .chips{flex-wrap:wrap;margin-top:8px}.slf .chip{background:var(--s3)}.slf .chip[aria-pressed=true]{background:var(--ink)}.slb{display:flex;gap:8px;align-items:center;margin-top:12px}.slb .sp{flex:1}
 .slf input,.slf select{background-color:var(--s3)}
+.rp.vrb{background:rgb(255 212 0/.18);color:var(--ink);margin-right:4px}
