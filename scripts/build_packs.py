@@ -5,12 +5,12 @@ python scripts/build_packs.py          doplní jen to, co chybí (denní běh, n
 python scripts/build_packs.py --all    udělá všechno znovu
 
 Seznam produktů: tcgcsv.com, fotky: TCGplayer. Bílé pozadí se vyřízne, aby obrázek seděl na tmavý vzhled."""
-import io, json, os, re, sys, urllib.request
+import io, json, os, re, sys
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_boxes import us_kind
+from build_prices import get
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT, LIST = os.path.join(ROOT, 'img', 'p'), os.path.join(ROOT, 'data', 'packs.json')
@@ -20,8 +20,15 @@ IMG = 'https://tcgplayer-cdn.tcgplayer.com/product/%d_in_1000x1000.jpg'
 ALIAS = {'151': 'Scarlet & Violet 151', 'Scarlet & Violet': 'Scarlet & Violet Base Set', 'Sword & Shield': 'Sword & Shield Base Set'}
 SIZE = {'pack': (400, 740)}  # the pack is shown big in the opening game, boxes are smaller
 
-def get(u):
-    return urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=40).read()
+def us_kind(n):
+    """product of TCGplayer -> kind"""
+    if re.search(r'\bempty\b|\bcase\b|display|code card|half|sleeved|blister|set of|costco|sam\'s|jumbo|art bundle|\[set', n, re.I): return None
+    if re.search(r'Elite Trainer Box', n): return 'pcetb' if re.search(r'Pok[eé]mon Center', n) else 'etb'
+    if re.search(r'Ultra[- ]Premium Collection', n, re.I): return 'upc'
+    if re.search(r'(Enhanced )?Booster Box$', n): return None if 'Enhanced' in n else 'box'
+    if re.search(r'Booster Bundle$', n): return 'bundle'
+    if re.search(r'Booster Pack$', n): return 'pack'
+    return None
 
 def hull(pts):
     pts = sorted(set(pts))
@@ -59,6 +66,7 @@ def cut(im, k, light=244):
             def strip(side):
                 o = []
                 for y in range(t, b):
+                    if not any(q[1] == y for q in P): continue
                     r = px[y] if side < 0 else px[y][::-1]; e = min(q[0] for q in P if q[1] == y) if side < 0 else W - max(q[0] for q in P if q[1] == y)
                     n = np.nonzero(r[e:e + lim] < 236)[0]; o.append(e + int(n[0]) if len(n) else e)
                 return int(np.median(o))
@@ -80,7 +88,10 @@ def main():
     for u in live.get('upcoming') or []:
         if u.get('name') and not (u.get('id') and u['id'] in want): want[u.get('id') or u['name']] = (u['name'], {'pack', 'etb'})
     need = {i: (n, k - set(have.get(i, {}))) for i, (n, k) in want.items() if k - set(have.get(i, {}))}
-    if not need: print('packs: nic nechybí'); return
+    # older sets: the product number of the pack is known, the first edition has a photo of its own
+    old = {k: v for i, s in json.load(open(os.path.join(ROOT, 'scripts', 'old_sets.json'), encoding='utf-8')).items() for k, v in ((i, s.get('tp')), (i + '-1st', s.get('tp1'))) if v}
+    more = [(k, 'pack', v) for k, v in old.items() if 'pack' not in have.get(k, {}) and k not in want]
+    if not need and not more: print('packs: nic nechybí'); return
     groups = {re.sub(r'^[A-Z0-9.]+: ', '', g['name']).lower(): g['groupId'] for g in reversed(json.loads(get(CSV + '/groups'))['results'])}
     os.makedirs(OUT, exist_ok=True); jobs = []
     def products(it):
@@ -92,11 +103,11 @@ def main():
             k = us_kind(re.sub(r' \((LGS|Retail)\)$', '', x['name']))
             if k in kinds: R.setdefault(k, x['productId'])
         return [(sid, k, p) for k, p in R.items()]
-    with ThreadPoolExecutor(4) as ex: jobs = [j for L in ex.map(products, need.items()) for j in L]
+    with ThreadPoolExecutor(4) as ex: jobs = [j for L in ex.map(products, need.items()) for j in L] + more
     def make(j):
         sid, k, p = j
         try: im = cut(Image.open(io.BytesIO(get(IMG % p))), k, LIGHT.get(f'{sid}/{k}', 244))
-        except Exception as e: print('packs:', sid, k, p, e); return None
+        except (Exception, SystemExit) as e: print('packs:', sid, k, p, e); return None
         if not im or min(im.size) < 60: return None
         im.save(os.path.join(OUT, f'{slug(sid)}-{k}.webp'), quality=84, method=6); return sid, k, im.size
     with ThreadPoolExecutor(6) as ex: done = [d for d in ex.map(make, jobs) if d]

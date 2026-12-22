@@ -60,6 +60,8 @@ jobs:
         run: python scripts/build_prices.py prices
       - name: Ceny boxů a hodnota balíčku
         run: python scripts/build_boxes.py prices
+      - name: Balíčky starších sad pro otevírání nanečisto
+        run: python scripts/build_old.py prices
       - name: Uložit
         working-directory: prices
         run: |
