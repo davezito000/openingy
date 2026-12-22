@@ -53,8 +53,9 @@ const POCKET = /^(tcgp|A\d|B\d|P-A|P-B)/i;
 const CHASE_RARS = Object.keys(RAR).filter(r => RAR[r][1] >= 4);
 // rarities as printed on Japanese, Korean and Chinese cards
 const ARAR = {C:0, U:0, R:1, P:1, RR:2, TR:2, PR:2, K:2, H:2, A:2, ACE:2, RRR:3, AR:3, CHR:3, S:3, SR:3, CSR:4, SSR:4, HR:4, MA:4, SAR:5, UR:5, BWR:5, MUR:6};
-const rarL = r => (RAR[r] || [r || '?'])[0];
-const rarT = r => (RAR[r] || [0, ARAR[r] ?? 1])[1];
+const OLDR = {'Reverse Holo':['Reverse holo',1], 'Unown':['Unown',2], 'Prism Star':['Prism Star',2], 'BREAK':['BREAK',2], 'Rainbow Rare':['Rainbow Rare',4], 'Gold Star':['Gold Star',5]}; // only in old packs opened for fun
+const rarL = r => (RAR[r] || OLDR[r] || [r || '?'])[0];
+const rarT = r => (RAR[r] || OLDR[r] || [0, ARAR[r] ?? 1])[1];
 const TTL = 12 * 3600e3;
 const VINTAGE_SER = new Set(['base', 'gym', 'neo', 'lc', 'ecard', 'ex', 'pop', 'dp', 'pl', 'hgss', 'col', 'tk', 'np', 'misc']);
 const STEPS = ['Jazyk', 'Kolekce', 'Produkt', 'Hity', 'Výsledek'];
@@ -475,8 +476,10 @@ async function setRarities(sid) {
 }
 // a card with no rarity inside a special subset gets the subset's own label
 const subsetRarity = name => /classic collection/i.test(name) ? 'Classic Collection' : /radiant collection/i.test(name) ? 'Radiant Collection' : null;
-async function ensureSetCards(id) {
-  if (!id || (setCards[id] && !setCards[id].err)) return;
+// the second one who asks waits for the same download
+const setCardsP = {};
+function ensureSetCards(id) { if (!id) return Promise.resolve(); if (setCards[id] && !setCards[id].err) return setCardsP[id] || Promise.resolve(); return setCardsP[id] = loadSetCards(id); }
+async function loadSetCards(id) {
   const e = setCards[id] = {cards:[], rar:{}, subs:[], ready:false, err:null}, ak = asiaKey(id);
   if (ak) {
     try { const X = await loadAsia(ak.lang); e.cards = X.cards.filter(c => c.sid === ak.sid && !c.x).map(asiaBrief); e.cards.forEach(c => { if (c._a.r) e.rar[c.id] = c._a.r; }); e.ready = true; }
@@ -781,10 +784,10 @@ function cardTile(c, o) {
   const t = rarT(c.rarity);
   const eur = c.vr && c.vr.e > 0 ? c.vr.e * coef(lang) : c.loc ? (c.loc.e != null ? c.loc.e : c.eur && c.eur * coef(lang)) : c.eur && c.eur * coef(lang);
   const slabs = slabsOf(c), czk = slabs.length ? hitValue(c, lang) || null : c.override != null && c.override !== '' ? Number(c.override) : eur ? eur * rate() : null;
-  const g = eur ? graded(eur, c.setId || setIdOf(c.id), c) : null, me = cgBest(c), mg = me && cgEff(me), nMe = cgList(c).length;
+  const g = eur && !o.plain ? graded(eur, c.setId || setIdOf(c.id), c) : null, me = cgBest(c), mg = me && cgEff(me), nMe = cgList(c).length;
   return `<div class="ct t${t}${o.picked ? ' on' : ''}" data-tilt>
     ${o.picked ? `<span class="q">${o.picked}</span>` : ''}${o.picked && o.dec ? `<button type="button" class="dec" data-${o.dec}="${esc(c.id)}" aria-label="Ubrat jeden kus ${esc(c.name)}">−</button>` : ''}
-    <button type="button" class="cimg" ${o.act ? `data-${o.act}="${esc(o.key ?? c.id)}"` : ''} aria-label="${esc(c.name)} #${esc(c.localId)}">${imgOf(c) ? `<img src="${esc(imgSrc(imgOf(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" decoding="async">` : `<span class="ph" data-cid-miss="${esc(c.id)}">${esc(c.name)}</span>`}${slabs.length ? slabBadge(c) : me ? `<span class="cgb${me.real ? ' real' : ''}">${me.real ? '' : 'Odhad '}PSA ${mg}${nMe > 1 ? ` <i>+${nMe - 1}</i>` : ''}</span>` : ''}</button>
+    <button type="button" class="cimg" ${o.act ? `data-${o.act}="${esc(o.key ?? c.id)}"` : ''} aria-label="${esc(c.name)} #${esc(c.localId)}">${imgOf(c) ? `<img src="${esc(imgSrc(imgOf(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" decoding="async">` : `<span class="ph" data-cid-miss="${esc(c.id)}">${esc(c.name)}</span>`}${o.over || ''}${slabs.length ? slabBadge(c) : me ? `<span class="cgb${me.real ? ' real' : ''}">${me.real ? '' : 'Odhad '}PSA ${mg}${nMe > 1 ? ` <i>+${nMe - 1}</i>` : ''}</span>` : ''}</button>
     ${o.info ? `<button type="button" class="inf" data-cinfo="${esc(c.id)}" aria-label="Detail karty ${esc(c.name)}">i</button>` : ''}
     <div class="nm">${esc(c.name)}${o.qty > 1 ? ` ×${o.qty}` : ''}</div>${o.sub ? `<div class="enn">${esc(o.sub)}</div>` : ''}
     <div class="mt"><span>#${esc(c.localId || '')}${o.setLabel ? ' · ' + esc(o.setLabel) : ''}</span><span class="pr">${czk != null ? kc(czk) : (o.loading ? '…' : '—')}</span></div>
@@ -1218,6 +1221,7 @@ async function openCard(h, lang, ctx) {
        <div>
          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${h.rarity || !J ? `<span class="rp r${rarT(h.rarity)}">${esc(rarL(h.rarity))}</span>` : ''}<span class="mute" style="font-size:14px">#${esc(h.localId || '')} · ${esc(h.setName || (info && info.s) || '')}${info && info.il ? ' · ilustrace ' + esc(info.il) : ''}</span></div>
          ${verBlock(vx, all, K * R)}
+         ${ctx && ctx.ed1 != null ? `<p class="note"><b>1. edice: ${kc(ctx.ed1)}</b><br>Tahle cena je z USA. Ceny níž patří běžnému vydání stejné karty.</p>` : ''}
          ${eurRaw ? trustBox(info, lang, J, est, K, adj * R) : ''}
          <div class="kv" style="margin-top:14px">
            <div><span>${est ? `Raw (${esc(langOf(lang).c)}) – odhad z anglické` : J ? (lang === 'ja' ? 'Raw (JP) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – odhad z JP`) : lang === 'en' ? 'Raw (EN) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – odhad z anglické`}</span><b>${eurRaw ? kc(adj * R) : '—'}</b></div>
@@ -3998,6 +4002,7 @@ document.addEventListener('input', ev => {
   else if (t.dataset.obuy) { const x = owned.find(o => o.uid === t.dataset.obuy); if (x) { if (t.value === '') delete x.buy; else x.buy = Math.max(0, Number(t.value)); persistOwned(); } }
   else if (t.dataset.trc) { const x = trades.find(o => o.uid === t.dataset.trc); if (x) { x.cost = t.value === '' ? null : Math.max(0, Number(t.value)); persistTrades(); } }
   else if (t.id === 'bxQ') { bxQ = t.value; renderBoxRows(); }
+  else if (t.id === 'ncQ') { ncQ = t.value; renderNcList(); }
   else if (lstInput(t)) {}
   else if (t.id === 'sfP' && sale && sale.kind === 'buy') budUpd(Number(t.value) || 0, ($('sfD') || {}).value);
   else if (t.id === 'bxP') { if (bx.mode === 'have' && !bx.rec) budUpd(Number(t.value) || 0, todayStr()); bx.price = t.value === '' ? null : Math.max(0, Number(t.value)); const x = bx.rec && boxes.find(o => o.uid === bx.rec); if (x) { x.buy = bx.price; persistBoxes(); } boxVerdict(); clearTimeout(bxT); bxT = setTimeout(() => { const b = bx && boxCalc(bx.sid, bx.k); if (b && b.ev != null && $('bxO')) loadPool(bx.sid).then(P => { if ($('bxO')) boxOpenInfo(P, b); }).catch(() => {}); }, 350); }
@@ -4011,6 +4016,7 @@ document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.dataset.wt) { if (view === 'wishlist' && !$('dlg').open) renderWish(); }
   else if (t.id === 'bxS') { bxSort = t.value; renderBoxRows(); }
+  else if (t.id === 'ncO') { ncSort = t.value; renderNcList(); }
   else if (t.id === 'setLangS') { setLang = t.value; setFind = ''; setEra = 'all'; setMax = 60; renderSets(); }
   else if (t.id === 'stS') { st.sort = t.value; stGrid(); }
   else if (t.id === 'verS') verPick(t.value);
@@ -4085,7 +4091,7 @@ const NAV = [
 const VIEWS = NAV.flatMap(g => g.v.map(x => x[0])), grpOf = v => NAV.find(g => g.v.some(x => x[0] === v)) || NAV[0];
 const navLink = ([v, n, d], long) => `<a href="#${v}" data-nav="${v}"><i>${NI[v]}</i><span><b>${n}</b>${long ? `<small>${d}</small>` : ''}</span></a>`;
 // "what do you want to do?": every page and the most used actions, found by any word (no diacritics needed)
-const KW = {domu:'domu home start prehled', sbirka:'karty sbirka hodnota moje graf', sady:'sada sady set kolekce chase co je uvnitr chybi', wishlist:'chci prani wishlist', boxy:'etb box booster bundle vyplati koupit otevrit prodat poradce', mojeboxy:'moje boxy doma zavrene sealed', nanecisto:'simulace zadarmo otevrit nanecisto zkusit', historie:'historie openingy otevrene seznam', statistiky:'statistiky bilance navratnost utraceno utratil vratilo nejlepsi nejhorsi sada graf balicek prumer opening', novy:'novy opening zapsat otevrel', penize:'penize nakup prodej vydelal utratil plus minus rozpocet', trh:'trh ceny roste pada novinky vychazi', hlidani:'hlidat hlidani cena ceny cil upozorneni alert zlevnilo zdrazilo prodat koupit hranice etb box karta', centering:'centering okraje zmerit psa odhad znamka', grading:'psa grading gradovat vyplati poslat bgs cgc znamka poplatek postovne', slaby:'slab slaby krabicka krabicce gradovane karty psa cgc bgs beckett sgc tag ace certifikat stitek znamka'};
+const KW = {domu:'domu home start prehled', sbirka:'karty sbirka hodnota moje graf', sady:'sada sady set kolekce chase co je uvnitr chybi', wishlist:'chci prani wishlist', boxy:'etb box booster bundle vyplati koupit otevrit prodat poradce', mojeboxy:'moje boxy doma zavrene sealed', nanecisto:'simulace zadarmo otevrit nanecisto zkusit balicky stare balicky 1. edice first edition 1st edition charizard base set 1999', historie:'historie openingy otevrene seznam', statistiky:'statistiky bilance navratnost utraceno utratil vratilo nejlepsi nejhorsi sada graf balicek prumer opening', novy:'novy opening zapsat otevrel', penize:'penize nakup prodej vydelal utratil plus minus rozpocet', trh:'trh ceny roste pada novinky vychazi', hlidani:'hlidat hlidani cena ceny cil upozorneni alert zlevnilo zdrazilo prodat koupit hranice etb box karta', centering:'centering okraje zmerit psa odhad znamka', grading:'psa grading gradovat vyplati poslat bgs cgc znamka poplatek postovne', slaby:'slab slaby krabicka krabicce gradovane karty psa cgc bgs beckett sgc tag ace certifikat stitek znamka'};
 const FN_ACT = [['scan', 'Skenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', 'sken skenovat foto kamera vyfotit pridat kartu', 'cam'],
   ['scanser', 'Skenovat víc karet za sebou', 'Série: každou poznanou kartu rovnou přidám', 'serie hromadne vic karet booster otevrel naskenovat vsechny najednou', 'cam'],
   ['slscan', 'Skenovat kartu v krabičce', 'PSA, CGC, BGS: známku i certifikát přečtu ze štítku', 'slab krabicka gradovana karta psa cgc bgs beckett stitek certifikat znamka naskenovat skenovat', 'cam'],
@@ -4475,9 +4481,13 @@ function boxRow(b) {
   return `<button type="button" class="bxr" data-box="${esc(b.sid)}|${b.k}"><span class="lg">${rowPic(b.sid, b.k, b.s.n)}</span><span class="tx"><b>${esc(b.s.n)}</b><small>${kc(b.per)} za balíček${d != null ? ` · otevřením ${kcs(d)}` : ''}</small><em class="pill ${c}">${t}</em></span><span class="pr"><b>${kc(b.S)}</b>${b.m3 != null ? Math.abs(b.m3) < 0.005 ? '<small class="mute">beze změny za 3 měs.</small>' : `<small class="${b.m3 >= 0 ? 'pos' : 'neg'}">${b.m3 >= 0 ? '▲' : '▼'} ${dec(Math.abs(b.m3) * 100, 0)} % za 3 měs.</small>` : ''}</span></button>`;
 }
 // what the cards inside are worth, 4000 boxes opened by the computer
-function packValue(pool) { let v = 0; for (const p of pool) if (Math.random() < p.p) v += p.c[Math.random() * p.c.length | 0][2]; return v / 100; }
+function packValue(pool) {
+  let v = 0, s = 0, u = 0;
+  for (const p of pool) { let n = 0; if (p.s) { if (p.s !== s) { s = p.s; u = Math.random(); } if (u >= 0 && (u -= p.p) < 0) n = 1; } else if (Math.random() < p.p) n = p.q || 1; while (n--) v += p.c[Math.random() * p.c.length | 0][2]; }
+  return v / 100;
+}
 const distC = {};
-function boxDist(pool, b) { const key = `${b.sid}|${b.k}|${rate()}|${settings.bulk}`; if (distC[key]) return distC[key]; const n = 4000, o = new Float64Array(n), R = rate(), bulk = b.q * (Number(settings.bulk) || 0); for (let i = 0; i < n; i++) { let v = 0; for (let j = 0; j < b.q; j++) v += packValue(pool); o[i] = v * R + bulk; } return distC[key] = o.sort(); }
+function boxDist(pool, b) { const key = `${b.sid}|${b.k}|${rate()}|${settings.bulk}`; if (distC[key]) return distC[key]; const n = 4000, o = new Float64Array(n), R = rate(), bulk = b.old ? 0 : b.q * (Number(settings.bulk) || 0); for (let i = 0; i < n; i++) { let v = 0; for (let j = 0; j < b.q; j++) v += packValue(pool); o[i] = v * R + bulk; } return distC[key] = o.sort(); }
 const below = (D, v) => { let a = 0, z = D.length; while (a < z) { const m = (a + z) >> 1; if (D[m] < v) a = m + 1; else z = m; } return a / D.length; };
 function openBox(sid, k, o) {
   const b = boxCalc(sid, k); if (!b) return;
@@ -4544,48 +4554,106 @@ function boxOpened(u) { // really opened: goes to the opening wizard, the box le
 }
 
 // ---------------- OPENING FOR FUN ----------------
-let nc = null, ncSid = null, ncK = 'etb';
-const ncSets = () => boxD.sets.filter(s => s.ev != null);
+// new sets come from boxes.json and open/, older ones (1999 to 2019 and first editions) from nc.json and nc/, both made every day by scripts/build_boxes.py and build_old.py
+let nc = null, ncSid = null, ncK = 'etb', ncQ = '', ncSort = 'new', ncF = '', ncD = null, ncP = null;
+const loadNc = () => ncD ? Promise.resolve(ncD) : ncP = ncP || getJSON(HIST_URL + 'nc.json').then(d => { d.by = new Map(d.sets.map(s => [s.k, s])); return ncD = d; }).catch(() => { ncP = null; return null; });
+const ncSets = () => boxD.sets.filter(s => s.ev != null), ncOld = key => ncD && ncD.by.get(key), ncReal = key => (ncOld(key) || {id:key}).id;
+const oldP = {}, ncPool = key => !ncOld(key) ? loadPool(key) : oldP[key] = oldP[key] || getJSON(`${HIST_URL}nc/${encodeURIComponent(key)}.json`).then(L => L.sort((a, b) => (a.s || 0) - (b.s || 0))).catch(e => { delete oldP[key]; throw e; });
+const NCQ = [['q1', '1 balíček', 1], ['q10', '10 balíčků', 10], ['q36', '36 balíčků', 36]];
+// what is being opened: a product of a new set or some packs of an old one
+function ncBox(key, k) { const o = ncOld(key); if (!o) return boxCalc(key, k); const q = (NCQ.find(x => x[0] === k) || NCQ[0])[2], S = o.p * rate() * q; return {sid:key, k, q, S, per:S / q, ev:o.ev * rate() * q, s:{n:o.n + (o.f ? ' 1. edice' : ''), id:o.id}, old:o}; }
+const ncKN = b => b.old ? `${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')}` : bkN(b.k);
+function ncAll() {
+  const L = ncSets().map(s => ({key:s.id, n:s.n, d:s.d, p:s.k.pack ? s.k.pack.p : Math.min(...Object.values(s.k).map(x => x.p / x.q)), ev:s.ev, t:ncD && ncD.m[s.id] || [], tx:''}));
+  if (ncD) { const has = new Set(L.map(x => x.key)); ncD.sets.forEach(o => { if (!has.has(o.k)) L.push({key:o.k, n:o.n, d:o.d, p:o.p, ev:o.ev, t:o.t, f:o.f, est:o.e, tx:o.f ? '1. edice 1 edice prvni edice 1st edition first edition' : ''}); }); }
+  L.forEach(x => { x.y = x.d.slice(0, 4); x.h = norm(`${x.n} ${x.y} ${x.tx}`); }); return L;
+}
+const NCF = [['', 'Všechny'], ['f', '1. edice'], ['1999', '1999–2002'], ['2003', '2003–2010'], ['2011', '2011–2019'], ['2020', '2020 a novější']];
+const NCS = [['new', 'Nejnovější'], ['old', 'Nejstarší'], ['hi', 'Nejdražší balíček'], ['lo', 'Nejlevnější balíček'], ['ev', 'Nejvíc se vrátí']];
 function renderNc() {
   const el = $('v-nanecisto');
   if (nc) return renderNcStage();
-  el.innerHTML = `<div class="hhead"><h1>Otevřít nanečisto</h1></div><p class="mute" style="margin:-8px 0 16px">Skutečné šance a dnešní ceny, ale bez placení. Vyber si sadu a produkt.</p><div id="ncS"></div>`;
-  if (!boxWait('ncS', renderNc)) return;
-  const L = ncSets(); if (!ncSid || !L.some(s => s.id === ncSid)) ncSid = L[0].id; const s = boxD.by.get(ncSid); if (!s.k[ncK]) ncK = s.k.etb ? 'etb' : Object.keys(s.k)[0];
-  const b = boxCalc(ncSid, ncK);
-  $('ncS').innerHTML = `<div class="ncsets" role="group" aria-label="Sada">${L.map(x => `<button type="button" data-ncset="${esc(x.id)}" aria-pressed="${x.id === ncSid}">${prodImg(x.id, 'pack', {alt:x.n}) || (setLogo(x.id) ? `<img src="${esc(setLogo(x.id))}" alt="${esc(x.n)}" loading="lazy">` : `<b>${esc(x.n)}</b>`)}</button>`).join('')}</div>
-    <div class="ncpick">${prodShow(ncSid, ncK) || drawnPack(ncSid, s.n)}
-    <div><h2>${esc(s.n)}</h2><div class="chips" style="margin:12px 0">${BK.filter(([k]) => s.k[k]).map(([k, n]) => `<button type="button" class="chip" data-nck="${k}" aria-pressed="${k === ncK}">${n}</button>`).join('')}</div><p class="mute">${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')} · ve skutečnosti by stál ${kc(b.S)}</p><button type="button" class="btn fire" data-ncstart>Otevřít</button></div></div>`;
+  if (!boxD || !ncD && ncP !== false) {
+    el.innerHTML = '<div class="hhead"><h1>Otevřít nanečisto</h1></div><div id="ncS"><div class="load"><span class="spin"></span>Načítám balíčky…</div></div>'; const w = $('ncS');
+    Promise.all([loadBoxes(), loadNc()]).then(([, d]) => { if (!d) ncP = false; if (w.isConnected && !nc) renderNc(); }).catch(() => { if (w.isConnected) w.innerHTML = '<div class="err">Balíčky se nepodařilo načíst. Zkontroluj internet a otevři stránku znovu.</div>'; }); return;
+  }
+  const n = ncAll().length, F = ncOld('base1-1st'), ch = F && F.t.find(c => c[0] === 'base1-4'); if (ncP === false) ncP = null;
+  el.innerHTML = `<div class="hhead"><h1>Otevřít nanečisto</h1></div><p class="mute" style="margin:-8px 0 16px">${n} druhů balíčků, obvyklé šance a dnešní ceny. Nic neplatíš.</p>
+    ${F ? `<button type="button" class="nchero" data-ncopen="base1-1st"><canvas aria-hidden="true"></canvas>${prodShow('base1-1st', 'pack')}<span><small>Rok 1999, 1. edice</small><b>Base Set</b><em>Vytáhneš nejslavnějšího Charizarda${ch ? ` za ${kc(ch[2] / 100 * rate())}` : ''}?</em><i class="btn fire sm">Zkusit štěstí</i></span></button>` : '<p class="note">Starší balíčky se teď nepodařilo načíst. Zkontroluj internet a otevři stránku znovu.</p>'}
+    <div class="htools nctl"><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="ncQ" placeholder="Sada nebo karta" aria-label="Hledat balíček" value="${esc(ncQ)}" autocomplete="off" enterkeyhint="search"></div><select id="ncO" aria-label="Řazení">${NCS.map(([k, t]) => `<option value="${k}"${ncSort === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="chips ncf" role="group" aria-label="Období">${NCF.map(([k, t]) => `<button type="button" class="chip" data-ncf="${k}" aria-pressed="${ncF === k}">${t}</button>`).join('')}</div><div id="ncL"></div>`;
+  renderNcList(); const cv = el.querySelector('.nchero canvas'); if (cv) fxRun(cv, {kind:() => 'ember', cx:.3});
+}
+function renderNcList() {
+  const el = $('ncL'); if (!el) return; const R = rate(), Q = norm(ncQ).split(/\s+/).filter(Boolean), per = {1999:['1999', '2003-05-31'], 2003:['2003-06-01', '2011-03-31'], 2011:['2011-04-01', '2019-12-31'], 2020:['2020', '2999']}[ncF];
+  let L = ncAll().filter(x => (ncF !== 'f' || x.f) && (!per || (x.d >= per[0] && x.d <= per[1])));
+  if (Q.length) L = L.filter(x => { x.m = null; if (Q.every(w => x.h.includes(w))) return true; x.m = x.t.find(c => { const n = norm(c[1]); return Q.every(w => n.includes(w) || x.h.includes(w)); }); return !!x.m; });
+  const O = {new:(a, b) => b.d.localeCompare(a.d) || (b.f || 0) - (a.f || 0), old:(a, b) => a.d.localeCompare(b.d) || (b.f || 0) - (a.f || 0), hi:(a, b) => b.p - a.p, lo:(a, b) => a.p - b.p, ev:(a, b) => b.ev / b.p - a.ev / a.p}; L.sort(O[ncSort]);
+  el.innerHTML = `<p class="mute ncn" role="status">${L.length ? `${L.length} ${plural(L.length, 'balíček', 'balíčky', 'balíčků')}` : ''}</p>` + (L.length ? `<div class="ncg">${L.map(x => `<button type="button" data-ncopen="${esc(x.key)}"${x.f ? ' class="f1"' : ''}><span class="pw">${prodImg(x.key, 'pack') || (setLogo(x.key) ? `<img src="${esc(setLogo(x.key))}" alt="" loading="lazy" class="lg">` : '')}${x.f ? '<i class="ed1">1. edice</i>' : ''}</span><b>${esc(x.n)}</b><small>${x.y}${ncSort === 'ev' ? ` · vrátí se ${Math.round(x.ev / x.p * 100)} %` : ''}</small><strong>${x.est ? '~' : ''}${kc(x.p * R)}</strong>${x.m ? `<small class="hitc">${esc(x.m[1])} ${kc(x.m[2] / 100 * R)}</small>` : ''}</button>`).join('')}</div>`
+    : '<div class="empty"><h2>Nic takového tu není</h2><p>Zkus anglický název sady, rok nebo jméno Pokémona.</p></div>');
+}
+const oneIn = p => p >= .95 ? 'v každém balíčku' : p >= .3 ? `${Math.round(p * 100)} % na balíček` : `1 z ${Math.round(1 / p).toLocaleString('cs-CZ')} balíčků`;
+function ncOpen(key, k) { // one pack: price, how many, the best cards and the chance of each
+  const o = ncOld(key), s = o || boxD && boxD.by.get(key); if (!s) return; const K = o ? NCQ : BK.filter(([x]) => s.k[x]); k = K.some(x => x[0] === k) ? k : K.some(x => x[0] === ncK) ? ncK : o ? 'q1' : s.k.pack ? 'pack' : K[0][0]; ncSid = key; ncK = k;
+  const b = ncBox(key, k), R = rate(), T = (o ? o.t : ncD && ncD.m[key] || []).slice(0, 6), img = id => { const c = ((setCards[ncReal(key)] || {}).cards || []).find(x => x.id === id); return imgOf({id, image:c && c.image}); };
+  sheet(`<div class="shd"><span class="grab"></span><h3>${esc(b.s.n)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd nco"><div class="bxhead">${prodShow(key, o ? 'pack' : k) || drawnPack(key, s.n)}<div><small>${esc(ncKN(b))}${o || b.q === 1 ? '' : ` · ${b.q} ${plural(b.q, 'balíček', 'balíčky', 'balíčků')}`} · ${s.d.slice(0, 4)}</small><b>${o && o.e ? '~' : ''}${kc(b.S)}</b><small>tolik by ${b.q === 1 || !o ? 'stál' : 'stálo'} doopravdy${b.ev != null ? `, v kartách se v průměru vrátí ${kc(b.ev)}` : ''}</small></div></div>
+     <div class="chips" style="margin:14px 0">${K.map(([x, n]) => `<button type="button" class="chip" data-nck="${x}" aria-pressed="${x === k}">${n}</button>`).join('')}</div>
+     <button type="button" class="btn fire block" data-ncstart>Otevřít</button>
+     ${T.length ? `<div class="sh" style="margin-top:22px"><h2 style="font-size:18px">Nejdražší karty uvnitř</h2></div><div class="ncc">${T.map(c => `<div><span class="pi" data-nci="${esc(c[0])}">${img(c[0]) ? `<img src="${esc(imgSrc(img(c[0])))}" data-cid="${esc(c[0])}" alt="">` : ''}${o && o.f ? '<i class="ed1">1. edice</i>' : ''}</span><b>${esc(c[1])}</b><strong>${kc(c[2] / 100 * R)}</strong><small data-ncp="${esc(c[0])}">&nbsp;</small></div>`).join('')}</div>` : ''}
+     <p class="note" style="margin-top:16px">${o && o.f ? 'Cardmarket ceny 1. edice neuvádí zvlášť, proto jsou tady výjimečně z USA. ' : ''}${o && o.e ? 'Cena balíčku je odhad, protože se skoro neprodává. ' : ''}${!o || o.m ? 'Šance vycházejí z tisíců otevřených balíčků.' : 'Výrobce šance nezveřejnil, počítám s obvyklým počtem na box.'} Ceny jsou za karty bez známky.</p></div>`);
+  const D = $('dlg').querySelector('.nco'), sid = ncReal(key);
+  ncPool(key).then(P => { if (!D.isConnected) return; D.querySelectorAll('[data-ncp]').forEach(e => { // the chance of the very version whose price is shown (a reverse holo has its own)
+    const L = P.flatMap(p => p.c.filter(c => c[0] === e.dataset.ncp).map(c => ({c, p:p.p * (p.q || 1) / p.c.length, r:p.r}))), m = Math.max(...L.map(x => x.c[2])), B = L.filter(x => x.c[2] === m), v = B.reduce((a, x) => a + x.p, 0); if (v) e.textContent = (B.every(x => x.r === 'Reverse Holo') ? 'Reverse, ' : '') + oneIn(v); }); }).catch(() => {});
+  ensureSetCards(sid).then(() => { if (D.isConnected) D.querySelectorAll('[data-nci]').forEach(e => { const u = !e.querySelector('img') && img(e.dataset.nci); if (u) e.insertAdjacentHTML('afterbegin', `<img src="${esc(imgSrc(u))}" data-cid="${esc(e.dataset.nci)}" alt="">`); }); }).catch(() => {});
 }
 const packStyle = sid => { let h = 0; for (const c of sid) h = (h * 31 + c.charCodeAt(0)) % 360; return `--h:${h}`; };
 async function ncStart(sid, k) {
   ncSid = sid; ncK = k; nc = {sid, k, i:0, hits:[], sum:0, cards:null, phase:'load'}; if (view !== 'nanecisto') location.hash = 'nanecisto'; else renderNc();
   try {
-    await loadBoxes(); const [pool] = await Promise.all([loadPool(sid), ensureSetCards(sid)]); if (!nc || nc.sid !== sid) return;
-    const b = boxCalc(sid, k), S = setCards[sid] || {cards:[], rar:{}}, img = new Map(S.cards.map(c => [c.id, c.image]));
+    await Promise.all([loadBoxes(), loadNc()]); const real = ncReal(sid), [pool] = await Promise.all([ncPool(sid), ensureSetCards(real)]); if (!nc || nc.sid !== sid) return;
+    const b = ncBox(sid, k), S = setCards[real] || {cards:[], rar:{}}, img = new Map(S.cards.map(c => [c.id, c.image]));
     Object.assign(nc, {b, pool, img, low:S.cards.filter(c => /^(Common|Uncommon)$/.test(S.rar[c.id] || '')), mid:S.cards.filter(c => /^(Rare|Holo Rare|Rare Holo)$/.test(S.rar[c.id] || '')), phase:'pack'});
   } catch { nc = null; toast('Sadu se nepodařilo načíst. Zkontroluj internet.'); }
   if (view === 'nanecisto') renderNc();
 }
 const pickOf = L => L[Math.random() * L.length | 0];
+if (location.hostname === 'localhost') { window.__nc = () => nc; window.__img = imgOf; }
+// millions would not fit on a phone
+const kcM = (n, f = kc) => Math.abs(n) >= 1e6 ? `${n < 0 ? '−' : f === kcs ? '+' : ''}${(Math.abs(n) / 1e6).toLocaleString('cs-CZ', {minimumFractionDigits:2, maximumFractionDigits:2})} mil. Kč` : f(n);
+const ncHit = (c, r) => ({id:c[0], name:c[1], localId:c[0].slice(c[0].lastIndexOf('-') + 1), eur:c[2] / 100, rarity:r, image:nc.img.get(c[0]) || null, setId:setIdOf(c[0]), setName:nc.b.s.n, v:c[2] / 100 * rate()});
+// how much a card shines: the holo was the best card in packs of the first years
+const ncT = h => h.low ? 0 : Math.max(rarT(h.rarity), nc.b.old && nc.b.old.d < '2003-06' && h.rarity === 'Holo Rare' ? 3 : 0);
+function ncDrawOld() {
+  const L = [], H = []; let s = 0, u = 0;
+  for (const p of nc.pool) {
+    let n = 0; if (p.s) { if (p.s !== s) { s = p.s; u = Math.random(); } if (u >= 0 && (u -= p.p) < 0) n = 1; } else if (Math.random() < p.p) n = p.q || 1;
+    const G = new Set(); while (G.size < Math.min(n, p.c.length)) G.add(pickOf(p.c)); G.forEach(c => (/^(Common|Uncommon)$/.test(p.r) ? L : H).push(ncHit(c, p.r)));
+  }
+  return {L:L.sort((a, b) => a.v - b.v), H:H.sort((a, b) => ncT(a) - ncT(b) || a.v - b.v), old:true};
+}
 function ncDraw() { // one pack: a few ordinary cards and whatever the odds bring
-  const H = [], R = rate();
-  for (const p of nc.pool) if (Math.random() < p.p) { const c = pickOf(p.c); H.push({id:c[0], name:c[1], localId:c[0].slice(c[0].lastIndexOf('-') + 1), eur:c[2] / 100, rarity:p.r, image:nc.img.get(c[0]) || null, setId:setIdOf(c[0]), setName:nc.b.s.n, v:c[2] / 100 * R}); }
+  if (nc.b.old) return ncDrawOld();
+  const H = [];
+  for (const p of nc.pool) if (Math.random() < p.p) H.push(ncHit(pickOf(p.c), p.r));
   const L = []; while (L.length < 3 && nc.low.length > 3) { const c = pickOf(nc.low); if (!L.includes(c)) L.push(c); }
   if (!H.length && nc.mid.length) { const c = pickOf(nc.mid); H.push({id:c.id, name:c.name, localId:c.localId, image:c.image, rarity:'Rare', low:true, v:0}); }
   return {L, H:H.sort((a, b) => rarT(a.rarity) - rarT(b.rarity) || a.v - b.v)};
 }
-function ncTake(P) { const h = P.H.filter(x => !x.low); nc.hits.push(...h); nc.sum += h.reduce((a, x) => a + x.v, 0) + (Number(settings.bulk) || 0); }
+function ncTake(P) {
+  if (P.old) { const A = P.L.concat(P.H); nc.sum += A.reduce((a, x) => a + x.v, 0); nc.hits.push(...A.filter(x => ncT(x) >= 2 || x.v >= 100)); return; }
+  const h = P.H.filter(x => !x.low); nc.hits.push(...h); nc.sum += h.reduce((a, x) => a + x.v, 0) + (Number(settings.bulk) || 0); }
 function renderNcStage() {
   const el = $('v-nanecisto'), b = nc.b;
   if (nc.phase === 'load') { el.innerHTML = '<div class="load"><span class="spin"></span>Chystám balíčky…</div>'; return; }
   if (nc.phase === 'end') return renderNcEnd();
   el.innerHTML = `<div class="nch"><button type="button" class="btn sm ghost" data-ncquit>← Zpět</button><div><b>Balíček ${Math.min(nc.i + 1, b.q)} z ${b.q}</b><div class="tr"><i style="width:${nc.i / b.q * 100}%"></i></div></div><button type="button" class="btn sm ghost" data-ncrest>Zbytek najednou</button></div>
-    <div class="stage" id="stage" style="${packStyle(nc.sid)}"><div class="rays"></div>${(q => q ? `<button type="button" class="prd isp big" data-nctear aria-label="Roztrhnout balíček" style="--m:url('${esc(q.src)}');aspect-ratio:${q.w}/${q.h}"><img src="${esc(q.src)}" alt="" class="up"><img src="${esc(q.src)}" alt="" class="dw"></button>` : `<button type="button" class="pack big" data-nctear aria-label="Roztrhnout balíček"><i class="crimp"></i>${setLogo(nc.sid) ? `<img src="${esc(setLogo(nc.sid))}" alt="" class="logo">` : `<b>${esc(b.s.n)}</b>`}<i class="crimp b"></i></button>`)(prodOfSet(nc.sid, 'pack'))}<p class="hint" id="ncHint">Klepni a roztrhni balíček</p></div>
-    <div class="nct"><div><span>Vytáhl jsi</span><b id="ncSum">${kc(nc.sum)}</b></div><div><span>Stál by</span><b>${kc(b.S)}</b></div><div><span>Zatím</span><b class="${nc.sum >= b.S ? 'pos' : 'neg'}" id="ncBal">${kcs(nc.sum - b.S)}</b></div></div>
+    <div class="stage" id="stage" style="${packStyle(nc.sid)}"><div class="rays"></div>${(q => q ? `<button type="button" class="prd isp big" data-nctear aria-label="Roztrhnout balíček" style="--m:url('${esc(q.src)}');aspect-ratio:${q.w}/${q.h}"><img src="${esc(q.src)}" alt="" class="up"><img src="${esc(q.src)}" alt="" class="dw"></button>` : `<button type="button" class="pack big" data-nctear aria-label="Roztrhnout balíček"><i class="crimp"></i>${setLogo(ncReal(nc.sid)) ? `<img src="${esc(setLogo(ncReal(nc.sid)))}" alt="" class="logo">` : `<b>${esc(b.s.n)}</b>`}<i class="crimp b"></i></button>`)(prodOfSet(nc.sid, 'pack'))}<p class="hint" id="ncHint">Klepni a roztrhni balíček</p></div>
+    <div class="nct${b.S >= 2e4 ? ' lng' : ''}"><div><span>Vytáhl jsi</span><b id="ncSum">${kcM(nc.sum)}</b></div><div><span>${b.old && b.q > 1 ? 'Stálo by' : 'Stál by'}</span><b>${kcM(b.S)}</b></div><div><span>Zatím</span><b class="${nc.sum >= b.S ? 'pos' : 'neg'}" id="ncBal">${kcM(nc.sum - b.S, kcs)}</b></div></div>
     <div class="ncl" id="ncHits">${ncStrip()}</div>`;
 }
-const ncStrip = () => nc.hits.filter(h => rarT(h.rarity) >= 2).slice().sort((a, b) => b.v - a.v).slice(0, 12).map(h => `<button type="button" data-pcard="${esc(h.id)}" aria-label="${esc(h.name)} ${kc(h.v)}">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">` : '<i></i>'}<small>${kc(h.v)}</small></button>`).join('');
+const ed1 = () => nc && nc.b && nc.b.old && nc.b.old.f ? '<i class="ed1">1. edice</i>' : '';
+const ncStrip = () => nc.hits.filter(h => nc.b.old || rarT(h.rarity) >= 2).slice().sort((a, b) => b.v - a.v).slice(0, 12).map(h => `<button type="button" data-pcard="${esc(h.id)}" aria-label="${esc(h.name)} ${kc(h.v)}">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">` : '<i></i>'}<small>${kc(h.v)}</small></button>`).join('');
 const faceOf = h => imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="${esc(h.name)}">` : `<span class="ph">${esc(h.name)}</span>`;
 function ncTear(btn) {
   if (nc.phase !== 'pack') return; nc.phase = 'tear'; const P = nc.cards = ncDraw(), st = $('stage'), n = P.L.length + P.H.length;
@@ -4594,25 +4662,25 @@ function ncTear(btn) {
   setTimeout(() => {
     if (!nc || nc.cards !== P || !st.isConnected) return; nc.phase = 'flip'; nc.left = P.H.length;
     btn.remove(); $('ncHint').textContent = P.H.length > 1 ? 'Klepni na karty a otoč je' : 'Klepni na kartu a otoč ji';
-    st.insertAdjacentHTML('beforeend', `<div class="spread" style="--n:${n}">${P.L.map((c, i) => `<div class="sc3 up" style="--i:${i}"><div class="f">${faceOf(c)}</div></div>`).join('')}${P.H.map((h, j) => `<button type="button" class="sc3 dn t${rarT(h.rarity)}" style="--i:${P.L.length + j}" data-ncflip="${j}" aria-label="Otočit kartu"><div class="in"><div class="bk"><i></i></div><div class="f">${faceOf(h)}</div></div></button>`).join('')}</div>`);
+    st.insertAdjacentHTML('beforeend', `${P.old && P.L.length ? `<div class="lowr">${P.L.map((h, i) => `<span style="--i:${i}" title="${esc(h.name)}">${faceOf(h)}${ed1()}${h.v >= 100 ? `<em>${kc(h.v)}</em>` : ''}</span>`).join('')}</div>` : ''}<div class="spread" style="--n:${n}">${P.old ? '' : P.L.map((c, i) => `<div class="sc3 up" style="--i:${i}"><div class="f">${faceOf(c)}</div></div>`).join('')}${P.H.map((h, j) => `<button type="button" class="sc3 dn t${ncT(h)}" style="--i:${P.L.length + j}" data-ncflip="${j}" aria-label="Otočit kartu"><div class="in"><div class="bk"><i></i></div><div class="f">${faceOf(h)}${ed1()}</div></div></button>`).join('')}</div>`);
   }, RM.matches ? 0 : 620);
 }
 function ncFlip(btn, j) {
-  if (!nc || nc.phase !== 'flip' || btn.classList.contains('fl')) return; const h = nc.cards.H[j], t = h.low ? 0 : rarT(h.rarity); btn.classList.add('fl'); btn.setAttribute('aria-label', h.name);
+  if (!nc || nc.phase !== 'flip' || btn.classList.contains('fl')) return; const h = nc.cards.H[j], t = ncT(h); btn.classList.add('fl'); btn.setAttribute('aria-label', h.name);
   if (t >= 3) { btn.classList.add('glow'); if (navigator.vibrate) try { navigator.vibrate(t >= 5 ? [30, 50, 30, 50, 80] : 30); } catch {} }
-  if (t >= 5 || h.v >= 1000) { $('stage').classList.add('boom'); confetti(); }
+  if (h.v >= 2000 && h.v > nc.b.S / nc.b.q) { $('stage').classList.add('boom'); hitSeen.delete(h.id + '|'); setTimeout(() => bigHit(h, 'en', h.v), RM.matches ? 0 : 750); } else if (t >= 5 || h.v >= 1000 && (!nc.b.old || h.v > nc.b.S / nc.b.q / 4)) { $('stage').classList.add('boom'); confetti(); }
   btn.insertAdjacentHTML('beforeend', `<span class="tag">${h.low ? 'Běžná karta' : `${esc(rarL(h.rarity))}<b>${kc(h.v)}</b>`}</span>`);
   if (--nc.left) return;
-  ncTake(nc.cards); nc.i++; nc.phase = 'done'; const s = $('ncSum'), z = $('ncBal'); s.textContent = kc(nc.sum); s.parentNode.classList.add('bump'); z.textContent = kcs(nc.sum - nc.b.S); z.className = nc.sum >= nc.b.S ? 'pos' : 'neg'; $('ncHits').innerHTML = ncStrip();
+  ncTake(nc.cards); nc.i++; nc.phase = 'done'; const s = $('ncSum'), z = $('ncBal'); s.textContent = kcM(nc.sum); s.parentNode.classList.add('bump'); z.textContent = kcM(nc.sum - nc.b.S, kcs); z.className = nc.sum >= nc.b.S ? 'pos' : 'neg'; $('ncHits').innerHTML = ncStrip();
   $('ncHint').innerHTML = `<button type="button" class="btn fire" data-ncnext>${nc.i >= nc.b.q ? 'Jak to dopadlo' : 'Další balíček'}</button>`;
 }
 function ncRest() { if (!nc || !nc.pool) return; if (nc.phase === 'tear' || nc.phase === 'flip') { ncTake(nc.cards); nc.i++; } while (nc.i < nc.b.q) { ncTake(ncDraw()); nc.i++; } nc.phase = 'end'; renderNc(); scrollTo(0, 0); }
 function renderNcEnd() {
   const b = nc.b, D = boxDist(nc.pool, b), better = below(D, nc.sum), bal = nc.sum - b.S, H = nc.hits.slice().sort((x, y) => y.v - x.v), win = bal >= 0;
-  $('v-nanecisto').innerHTML = `<div class="hhead"><h1>${win ? 'Jsi v plusu!' : better > 0.7 ? 'Slušný box' : better > 0.35 ? 'Průměrný box' : 'Tentokrát nic moc'}</h1></div>
-    <div class="scard" style="--c1:${win ? '#35d07f' : '#ff2d55'};--c2:${win ? '#33e0ff' : '#ff7a1a'}"><div class="lbl">${esc(b.s.n)} · ${esc(bkN(b.k))}</div><div class="verd" style="font-size:clamp(30px,9vw,48px);margin:8px 0">${cnt(bal, 'kcs')}</div><p>Karty za ${kc(nc.sum)}, box by stál ${kc(b.S)}.</p><p>Líp než ${Math.round(better * 100)} % otevření tohohle produktu.</p></div>
-    <div class="ncbtn"><button type="button" class="btn fire" data-ncagain>Znovu</button><button type="button" class="btn ghost" data-ncquit>Jiná sada</button><button type="button" class="btn ghost" data-box="${esc(b.sid)}|${b.k}">Vyplatí se doopravdy?</button></div>
-    <div class="sh"><h2>Co padlo</h2><span class="mute" style="font-size:13px">${H.length} ${plural(H.length, 'hit', 'hity', 'hitů')}</span></div><div class="cgrid reveal">${H.slice(0, 40).map(h => cardTile(h, {act:'pcard'})).join('')}</div>`;
+  $('v-nanecisto').innerHTML = `<div class="hhead"><h1>${win ? 'Jsi v plusu!' : better > 0.7 ? 'Slušný výsledek' : better > 0.35 ? 'Průměrný výsledek' : 'Tentokrát nic moc'}</h1></div>
+    <div class="scard" style="--c1:${win ? '#35d07f' : '#ff2d55'};--c2:${win ? '#33e0ff' : '#ff7a1a'}"><div class="lbl">${esc(b.s.n)} · ${esc(ncKN(b))}</div><div class="verd" style="font-size:clamp(30px,9vw,48px);margin:8px 0">${cnt(bal, 'kcs')}</div><p>Karty za ${kc(nc.sum)}, ${b.old ? b.q > 1 ? 'balíčky by stály' : 'balíček by stál' : b.k === 'pack' ? 'balíček by stál' : 'box by stál'} ${kc(b.S)}.</p><p>Líp než ${Math.round(better * 100)} % takových otevření.</p></div>
+    <div class="ncbtn"><button type="button" class="btn fire" data-ncagain>Znovu</button><button type="button" class="btn ghost" data-ncquit>Jiný balíček</button>${b.old ? '' : `<button type="button" class="btn ghost" data-box="${esc(b.sid)}|${b.k}">Vyplatí se doopravdy?</button>`}</div>
+    <div class="sh"><h2>Co padlo</h2><span class="mute" style="font-size:13px">${b.old ? H.length ? H.length > 40 ? `40 nejlepších z ${H.length}` : `${H.length} ${plural(H.length, 'karta', 'karty', 'karet')} od ${kc(100)}` : '' : `${H.length} ${plural(H.length, 'hit', 'hity', 'hitů')}`}</span></div>${H.length ? `<div class="cgrid reveal">${H.slice(0, 40).map(h => cardTile(h, {act:'pcard', plain:!!b.old, over:ed1()})).join('')}</div>` : '<p class="mute">Jen obyčejné karty. Příště to vyjde.</p>'}`;
   if (win && !nc.cheered) { nc.cheered = true; confetti(); } animateIn($('v-nanecisto'));
 }
 
@@ -4877,7 +4945,7 @@ function renderHome() {
     ${!accUser && !hasSess() ? `<div class="install acc" id="accBox"><svg viewBox="0 0 24 24" fill="none" stroke="#33e0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12a3.5 3.5 0 0 0 1 6.9z"/><path d="m9 14 2 2 4-4"/></svg><p><b>Ulož si data do účtu</b>Openingy a sbírka pak budou v mobilu i na počítači.</p><button type="button" class="btn sm fire" data-acc>Přihlásit</button></div>` : ''}
     ${!standalone ? `<div class="install" id="installBox"><svg viewBox="0 0 24 24" fill="none" stroke="#ff7a1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><p><b>Měj appku na ploše telefonu</b>${ios ? 'V Safari klepni na Sdílet a pak na Přidat na plochu.' : installEvt ? 'Nainstaluj si ji jedním klepnutím.' : 'V prohlížeči v telefonu zvol Přidat na plochu / Nainstalovat aplikaci.'}</p>${installEvt ? '<button type="button" class="btn sm fire" id="installBtn">Nainstalovat</button>' : ''}</div>` : ''}`;
   renderLiveParts(); heroExtra(val); heroFx($('heroFx')); animateIn($('v-domu'));
-  if (!boxD) loadBoxes().then(() => { if (view !== 'domu') return; if (boxes.length) renderHome(); else renderLiveParts(); }).catch(() => {});
+  if (!boxD || !ncD && ncP !== false) Promise.all([loadBoxes(), loadNc()]).then(([, d]) => { if (!d) ncP = false; if (view !== 'domu') return; if (boxes.length) renderHome(); else renderLiveParts(); }).catch(() => {});
 }
 // the best cards in the hero, the line behind them and how the month went
 async function heroExtra(val) {
@@ -4919,8 +4987,9 @@ function banners() {
   if (boxD) {
     const L = boxAll('etb').filter(b => b.ev != null), o = L.slice().sort((a, b) => b.ev / b.S - a.ev / a.S)[0], w = L.slice().sort((a, b) => a.ev / a.S - b.ev / b.S)[0];
     if (o) B.push({f:'rays', fx:'stars', c:['#7a2cff', '#ff4dc4', '#33e0ff'], tag:'Poradce boxů', h:`${o.s.n} ETB`, p:`Na otevření teď bolí nejmíň. Z ceny ${kc(o.S)} se v průměru vrátí ${num(o.ev)}.`, a:`data-box="${esc(o.sid)}|etb"`, b:'Vyplatí se?', art:`<div class="pk3">${prodShow(o.sid, 'etb') || drawnPack(o.sid, o.s.n)}</div>`});
-    const n = ncSets().find(x => x.id === 'sv08.5') || ncSets()[0];
-    if (n) B.push({f:'grid', fx:'stars', c:['#ff5a1f', '#ffc400', '#ff2d55'], tag:'Zadarmo', h:'Otevři si box nanečisto', p:`${esc(n.n)} a dalších ${ncSets().length - 1} sad se skutečnými šancemi.`, a:`data-ncgo="${esc(n.id)}|${n.k.etb ? 'etb' : 'pack'}"`, b:'Roztrhnout', art:(L => L.length === 3 ? `<div class="fan3">${L.map((x, i) => prodImg(x, 'pack', {i})).join('')}</div>` : `<div class="pk3">${prodShow(n.id, 'pack') || drawnPack(n.id, n.n)}</div>`)([n.id, 'sv03.5', 'sv08', '30th'].filter((x, i, A) => A.indexOf(x) === i && prodOfSet(x, 'pack') && boxD.by.get(x)).slice(0, 3))});
+    const n = ncSets().find(x => x.id === 'sv08.5') || ncSets()[0], F = ncOld('base1-1st'), ch = F && F.t.find(c => c[0] === 'base1-4');
+    if (ch) B.push({f:'grid', fx:'ember', c:['#ff5a1f', '#ffc400', '#ff2d55'], tag:'Zadarmo', h:'Otevři balíček z roku 1999', p:`Base Set 1. edice a v něm Charizard za ${num(ch[2] / 100 * R)}. K tomu dalších ${ncAll().length - 1} balíčků nanečisto.`, a:'data-ncopen="base1-1st"', b:'Roztrhnout', art:`<div class="fan3">${['base1-1st', 'neo1-1st', 'base5-1st'].map((x, i) => prodImg(x, 'pack', {i})).join('')}</div>`});
+    else if (n) B.push({f:'grid', fx:'stars', c:['#ff5a1f', '#ffc400', '#ff2d55'], tag:'Zadarmo', h:'Otevři si box nanečisto', p:`${esc(n.n)} a dalších ${ncSets().length - 1} sad se skutečnými šancemi.`, a:`data-ncgo="${esc(n.id)}|${n.k.etb ? 'etb' : 'pack'}"`, b:'Roztrhnout', art:(L => L.length === 3 ? `<div class="fan3">${L.map((x, i) => prodImg(x, 'pack', {i})).join('')}</div>` : `<div class="pk3">${prodShow(n.id, 'pack') || drawnPack(n.id, n.n)}</div>`)([n.id, 'sv03.5', 'sv08', '30th'].filter((x, i, A) => A.indexOf(x) === i && prodOfSet(x, 'pack') && boxD.by.get(x)).slice(0, 3))});
   }
   if (u) B.push({f:'aurora', fx:[10, 11, 0, 1].includes(new Date().getMonth()) ? 'snow' : 'stars', c:['#2f6bff', '#00e0ff', '#7a1fff'], tag:'Odpočet', h:u.name, p:`<span class="cdn" data-cd="${esc(u.date)}"></span>`, a:'data-goto="trh"', b:'Co se chystá', art:(x => x ? `<div class="pk3">${prodShow(x, 'pack')}</div>` : u.logo ? `<div class="big"><img src="${esc(u.logo)}.webp" alt="" class="logo" loading="lazy"></div>` : '')([u.id, u.name].find(x => x && prodOfSet(x, 'pack')))});
   if (dn) B.push({f:'fall', fx:'rain', bg:art(dn), hist:dn.id, c:['#1d4ed8', '#7c3aed', '#ff3b6b'], tag:'Zlevňuje', h:dn.n, p:`Průměr za týden je o <b>${dec(Math.abs(dn.ch))} %</b> pod měsíčním. Teď stojí ${num(dn.e * R)}.`, a:`data-lcard="${esc(dn.id)}"`, b:'Ukázat kartu', art:one(img(dn, 0), `<em class="chg down">▼ ${dec(Math.abs(dn.ch))} %</em>`)});
@@ -4978,10 +5047,11 @@ function navClick(d, t) {
   else if (d.mbadd !== undefined) boxAdd();
   else if (d.mbrm) { const s = boxTake(d.mbrm, 1); closeSheet(); render(); if (s) toast(`Odebráno: ${s.setName}`, () => boxBack(s)); }
   else if (d.mbopen) boxOpened(d.mbopen);
-  else if (d.pcard) { const id = d.pcard, p = nc && nc.hits && nc.hits.find(h => h.id === id); if (p && view === 'nanecisto') openCard(p, 'en'); else loadIndex().then(() => openCard(fromIdx(cardIdx.byId.get(id) || {id}), 'en')).catch(() => {}); }
-  else if (d.ncset) { ncSid = d.ncset; const k = document.querySelector('.ncsets'), sl = k ? k.scrollLeft : 0; renderNc(); const n = document.querySelector('.ncsets'); if (n) n.scrollLeft = sl; }
-  else if (d.nck) { ncK = d.nck; const k = document.querySelector('.ncsets'), sl = k ? k.scrollLeft : 0; renderNc(); const n = document.querySelector('.ncsets'); if (n) n.scrollLeft = sl; }
-  else if (d.ncstart !== undefined) ncStart(ncSid, ncK);
+  else if (d.pcard) { const id = d.pcard, p = nc && nc.hits && nc.hits.find(h => h.id === id); if (p && view === 'nanecisto') openCard(p, 'en', nc.b.old && nc.b.old.f ? {ed1:p.v} : undefined); else loadIndex().then(() => openCard(fromIdx(cardIdx.byId.get(id) || {id}), 'en')).catch(() => {}); }
+  else if (d.ncopen) { if (boxD) Promise.resolve(ncOld(d.ncopen) || loadNc()).then(() => ncOpen(d.ncopen)); }
+  else if (d.nck) ncOpen(ncSid, d.nck);
+  else if (d.ncf !== undefined) { ncF = d.ncf; document.querySelectorAll('[data-ncf]').forEach(b => b.setAttribute('aria-pressed', b.dataset.ncf === ncF)); renderNcList(); }
+  else if (d.ncstart !== undefined) { closeSheet(); ncStart(ncSid, ncK); }
   else if (d.ncgo) { const i = d.ncgo.lastIndexOf('|'); closeSheet(); ncStart(d.ncgo.slice(0, i), d.ncgo.slice(i + 1)); }
   else if (d.nctear !== undefined) ncTear(t);
   else if (d.ncflip !== undefined) ncFlip(t, +d.ncflip);

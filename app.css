@@ -762,11 +762,6 @@ dialog.menu::backdrop{background:none}
 @media(max-width:560px){.bxh{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin-right:-16px;padding-right:16px}.bxh::-webkit-scrollbar{display:none}.bxc{flex:0 0 84%;scroll-snap-align:start;padding:16px}.bxr{gap:10px;padding:12px 10px}.bxr .lg{width:58px}}
 
 /* ================= opening for fun ================= */
-.ncsets{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:4px 2px 10px}.ncsets::-webkit-scrollbar{display:none}
-.ncsets button{flex:none;width:116px;height:66px;padding:8px;border-radius:16px;background:var(--s1);display:grid;place-items:center;opacity:.7;transition:opacity .2s,transform .3s var(--spring),box-shadow .2s}.ncsets button:hover{opacity:1}.ncsets button[aria-pressed=true]{opacity:1;box-shadow:inset 0 0 0 2px var(--ac);transform:scale(1.04)}
-.ncsets img{max-width:100%;max-height:50px;object-fit:contain}.ncsets b{font-size:12.5px;line-height:1.15}
-.ncpick{display:grid;grid-template-columns:auto minmax(0,1fr);gap:clamp(18px,5vw,60px);align-items:center;justify-content:center;margin-top:20px;padding:clamp(20px,4vw,44px);border-radius:26px;background:var(--s1)}
-.ncpick .pack{width:clamp(112px,20vw,190px);animation:sway 5s ease-in-out infinite}.ncpick h2{font-size:clamp(20px,3.4vw,32px)}.ncpick .btn{margin-top:6px;min-height:54px;padding:0 34px;font-size:17px}
 @keyframes sway{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg) translateY(-6px)}}
 .nch{display:flex;align-items:center;gap:12px;justify-content:space-between}.nch>div{flex:1;text-align:center;font-size:14px;max-width:340px}.nch .tr{height:6px;border-radius:3px;background:var(--s3);overflow:hidden;margin-top:6px}.nch .tr i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),var(--ac2));border-radius:3px}
 .stage{--h:20;position:relative;isolation:isolate;overflow:hidden;margin-top:14px;min-height:clamp(360px,calc(100dvh - 392px),560px);border-radius:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:20px 12px;background:radial-gradient(70% 70% at 50% 45%,hsl(var(--h) 70% 24%),#0d0b14)}
@@ -829,8 +824,6 @@ dialog.menu::backdrop{background:none}
 .bxc .bxp{position:absolute;right:12px;top:50%;width:auto;height:auto;max-width:30%;max-height:calc(100% - 24px);transform:translateY(-50%) rotate(3deg);filter:drop-shadow(0 10px 14px rgb(0 0 0/.45));transition:transform .4s var(--spring)}.bxc:hover .bxp{transform:translateY(-50%) rotate(-2deg) scale(1.06)}.bxc:has(.bxp) b,.bxc:has(.bxp) span{max-width:66%}
 .bxr .lg .pim{max-height:60px;width:auto;filter:drop-shadow(0 5px 7px rgb(0 0 0/.4))}.bxr .lg:has(.pim){height:60px;overflow:visible}
 .bxhead .prd.isb{width:128px}.bxhead .prd.isp{width:74px}
-.ncsets button:has(.pim){width:78px;height:122px;padding:7px}.ncsets .pim{max-height:108px;width:auto}
-.ncpick .prd{animation:sway 5s ease-in-out infinite}.ncpick .prd.isp{width:clamp(112px,18vw,180px)}.ncpick .prd.isb{width:clamp(130px,26vw,290px)}
 .prd.big{width:min(40vw,208px);padding:0;background:none;animation:drop .6s var(--spring) both,sway 4s .6s ease-in-out infinite}
 .prd.big .up{clip-path:inset(0 0 92.5% 0)}.prd.big .dw{clip-path:inset(7.4% 0 0 0)}
 .prd.tear{animation:tearR .62s ease-in both}.prd.tear::after{display:none}.prd.tear .up{animation:tearC .5s ease-out both}.prd.tear .dw{animation:tearB .62s ease-in both}
@@ -1052,3 +1045,20 @@ dialog.menu::backdrop{background:none}
 .hello .btn.go svg{display:none}.hello .btn.go{animation:pop3 .5s var(--spring)}@keyframes pop3{from{transform:scale(.7)}60%{transform:scale(1.12)}}
 @media(prefers-reduced-motion:reduce){.foil{display:none}.c3{opacity:1;transform:translate(-50%,-50%)}}
 .bn p b{white-space:nowrap}@media(max-width:700px){.bsp{padding-right:12px}}
+
+/* opening for fun: all packs since 1999 */
+.nchero{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;gap:clamp(14px,4vw,40px);width:100%;padding:18px clamp(16px,4vw,40px);border-radius:26px;text-align:left;color:#fff;background:radial-gradient(90% 130% at 18% 40%,#ff8a1f,#c5281c 45%,#3a0d26);transition:transform .3s var(--spring)}.nchero:active{transform:scale(.98)}
+.nchero canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1}.nchero .prd.isp{flex:none;width:clamp(92px,15vw,140px);animation:sway 5s ease-in-out infinite}
+.nchero span:last-child{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}.nchero small{font-weight:700;font-size:13px}.nchero b{font:800 clamp(24px,6vw,40px)/1.1 Unbounded,sans-serif}.nchero em{font-style:normal;font-weight:600;font-size:15px;line-height:1.35}.nchero .btn{margin-top:6px}
+.ncf{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(var(--pad,16px)*-1);padding:0 var(--pad,16px)}.ncf::-webkit-scrollbar{display:none}.ncf .chip{flex:none}
+.ncn{margin:12px 0 10px;font-size:14px;min-height:20px}
+.ncg{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:18px 10px}
+.ncg button{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;min-width:0;padding:10px 4px 12px;border-radius:18px;background:var(--s1);transition:transform .3s var(--spring),background .2s}.ncg button:hover{background:var(--s2)}.ncg button:active{transform:scale(.96)}
+.ncg .f1{box-shadow:inset 0 0 0 2px #ffc400}
+.ncg .pw{position:relative;height:142px;display:grid;place-items:center;margin-bottom:6px}.ncg .pw .pim{height:142px;width:auto;max-width:96px;object-fit:contain;filter:drop-shadow(0 8px 12px rgb(0 0 0/.45))}.ncg .lg{max-width:88px;max-height:70px;object-fit:contain}
+.ncg b{font-size:13.5px;line-height:1.2;overflow-wrap:anywhere}.ncg small{font-size:12px;color:var(--mute);font-weight:600}.ncg strong{font-size:14.5px;margin-top:auto;padding-top:2px;white-space:nowrap}.ncg .hitc{color:#ffc400}
+.ed1{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);z-index:1;padding:3px 7px;border-radius:7px;background:#111;color:#ffd84d;font:800 10.5px/1.2 Inter,system-ui,sans-serif;white-space:nowrap;box-shadow:0 0 0 1.5px #ffd84d}
+.nco .bxhead .pack{width:84px}.ncc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 10px}.ncc>div{display:flex;flex-direction:column;align-items:center;text-align:center;gap:1px;min-width:0}.ncc .pi{position:relative;width:100%;aspect-ratio:63/88;border-radius:8px;overflow:hidden;background:var(--s3);margin-bottom:5px}.ncc img{width:100%;height:100%;object-fit:cover;display:block}.ncc b{font-size:13px;line-height:1.2}.ncc strong{font-size:14px}.ncc small{font-size:12px;color:var(--mute)}
+.lowr{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:560px}.lowr span{position:relative;width:clamp(48px,14.5vw,66px);animation:fan .5s var(--spring) both;animation-delay:calc(var(--i)*45ms)}.lowr img,.lowr .ph{display:block;width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:5px}.lowr .ph{font-size:10px;background:var(--s3);padding:4px;width:auto}.lowr .ed1{display:none}.lowr em{position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);font:700 10.5px/1 Inter,system-ui,sans-serif;padding:3px 5px;border-radius:6px;background:rgb(11 10 16/.92);white-space:nowrap}
+.nchero i.btn{font-style:normal}.nctl{margin-top:16px;flex-wrap:nowrap}.nctl .srch{flex:1 1 0;min-width:0}.nctl select{flex:none;width:auto;max-width:47%}
+.nct.lng div{padding-inline:10px}.nct.lng b{font-size:clamp(11.5px,3.3vw,20px)}

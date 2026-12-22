@@ -60,8 +60,14 @@ def main():
         both = [fair(G[c]) / (m * fx) for n, c, t, *_ in s['cards'].values() if c in G and fair(G[c]) for m in [market(UP.get(t))[0]] if m and m > 3]
         k = min(1.2, max(.4, st.median(both))) if len(both) > 5 else .8  # Europe is usually cheaper than the USA
         def val(i, reverse=None):
-            n, c, t, *_ = s['cards'][i]; e = (reverse and rev(G.get(c))) or fair(G.get(c)); m = market(UP.get(t))[0]
-            return e or (m * fx * k if m else 0)
+            """Europe first; the USA when Europe has none or when its price is nonsense (one sale for 1 €, swapped products)"""
+            n, c, t, *_ = s['cards'][i]; q = G.get(c) or {}; e = (reverse and rev(q)) or fair(q); L = [x for x in UP.get(t) or [] if 'Reverse' in x['subTypeName']] if reverse else None
+            m, lo = market([dict(x, subTypeName='x') for x in L]) if L else market(UP.get(t)); u = (m or 0) * fx * k
+            if not e or not u: return e or u
+            if u / 3 <= e <= u * 3 or max(e, u) < 5: return e
+            el = q.get('low-holo' if reverse else 'low') or 0
+            if lo and lo * .4 <= m <= lo * 4: return u
+            return e if el * .4 <= e <= el * 5 else (e * u) ** .5
         p, est = pack_eur(s)
         if not p: print('  ! bez ceny', sid); continue
         write(sid, sid, s, None, p, est, 0, val)

@@ -141,6 +141,7 @@ def main():
                 elif e in ('dp', 'pl') and c['r'] == 'Rare Holo LV.X': k = 'lvx'
                 elif e in ('dp', 'pl'): k = 'secret'
                 elif e == 'hgss': k = {'LEGEND': 'legend', 'Rare PRIME': 'prime'}.get(c['r'], 'secret')
+                elif i == 'sm3.5-78': k = 'gold'  # the golden Mewtwo, not one of the shining ones
                 elif e == 'col' or r == 'Shiny Holo Rare': k = 'shiny'
                 elif e == 'ex': k = 'star' if '☆' in n else 'secret' if r == 'Secret Rare' else 'ex'
                 elif r in ('Secret Rare', 'Rainbow Rare') or over:
