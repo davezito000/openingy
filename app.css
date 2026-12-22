@@ -987,3 +987,14 @@ dialog.menu::backdrop{background:none}
 .slf{margin-top:10px;background:var(--s2);border-radius:16px;padding:12px}.slf .chips{flex-wrap:wrap;margin-top:8px}.slf .chip{background:var(--s3)}.slf .chip[aria-pressed=true]{background:var(--ink)}.slb{display:flex;gap:8px;align-items:center;margin-top:12px}.slb .sp{flex:1}
 .slf input,.slf select{background-color:var(--s3)}
 .rp.vrb{background:rgb(255 212 0/.18);color:var(--ink);margin-right:4px}
+/* graded cards in a slab: camera frame with the place for the label, the form, the page */
+.cam.slabc .frame i{aspect-ratio:83/136;height:93%;border-radius:12px;position:relative}
+.cam.slabc .frame i::after{content:"Štítek";position:absolute;left:5%;right:5%;top:5%;height:18%;border:2px dashed rgb(255 255 255/.75);border-radius:8px;display:grid;place-items:start center;padding-top:4px;font-size:12px;font-weight:700;line-height:1;font-style:normal;color:#fff;text-shadow:0 0 3px #000,0 1px 6px #000}
+.cam.slabc.seen .frame i::after,.cam.slabc.lock .frame i::after{content:"";border-color:var(--yel)}.cam.slabc.lock .frame i::after{border-color:var(--good)}
+.slk{display:block;margin:16px auto 0;min-height:44px}
+.gsh{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px}.gsh select{width:auto;min-height:40px;padding:6px 12px;font-size:14px}
+.gscs{display:flex;gap:10px;overflow-x:auto;padding:10px 2px 8px;scroll-snap-type:x proximity}.gsc{flex:none;width:104px;text-align:left;border-radius:12px;padding:6px;background:var(--s2);scroll-snap-align:start;opacity:.72}.gsc img,.gsc i{display:block;width:100%;aspect-ratio:63/88;border-radius:5px;background:var(--s3)}.gsc b{display:block;font-size:13px;line-height:1.25;margin-top:6px;overflow-wrap:anywhere}.gsc small{display:block;font-size:11.5px;line-height:1.3;color:var(--mute);margin-top:2px}.gsc[aria-pressed=true]{opacity:1;box-shadow:inset 0 0 0 2px var(--yel)}
+.gsf .lab{margin-top:8px}.gsf>.field{margin-top:12px}.gsf>.lab{margin-top:14px}.gsf .chips{flex-wrap:wrap;margin-top:8px}.gsf>input[type=search]{margin-top:4px;width:100%}.gsf .lnk{min-height:40px}
+.slt{display:inline-block;border-radius:7px;padding:5px 7px;font-size:12px;font-weight:700;line-height:1;color:#fff;background:#2b2f3a;white-space:nowrap}
+.slt.sPSA{background:#c8141c}.slt.sCGC{background:#1c5fc4}.slt.sBGS{background:#d9a300;color:#1a1200}.slt.sSGC{background:#111;box-shadow:inset 0 0 0 1px rgb(255 255 255/.35)}.slt.sTAG{background:#0f766e}.slt.sACE{background:#6d28d9}
+#v-slaby .hhead{flex-wrap:wrap;gap:12px}#v-slaby .ga{display:flex;flex-direction:column;align-items:flex-end;gap:6px}

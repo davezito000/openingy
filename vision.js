@@ -411,5 +411,53 @@ function shapes(im, refs, {from = 1, to = 0.42} = {}) {
     for (let dy = -5; dy <= 5; dy += 2) for (let dx = -5; dx <= 5; dx += 2) { const k = [l + dl, cx + dx, cy + dy].join(); if (seen.has(k)) continue; seen.add(k); at(l + dl, cx + dx, cy + dy); } } });
   return best.map(b => b.s < 0 ? {s:0} : {s:b.s, r:[b.x, b.y, SW, SH].map(v => v / L[b.l].k)});
 }
-root.Vision = {shapes, noise, live, card, measure, dict, ctc, outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
+// ---- lines of text in a picture (the label of a graded card): boxes to read, whatever the layout ----
+// sk = only measure how much the text leans (degrees)
+function text(im, sk) {
+  const {w, h, d} = im, n = w * h, g = new Uint8Array(n), E = new Uint8Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+  { // grain of a dark photo would glue the columns together
+    const s = new Uint16Array(n); for (let y = 0; y < h; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) s[i] = g[i - 1] + g[i] + g[i + 1];
+    for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) g[i] = (s[i - w] + s[i] + s[i + w]) / 9;
+  }
+  const H = new Uint32Array(512);
+  for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) H[Math.abs(g[i + 1] - g[i - 1]) + Math.abs(g[i + w] - g[i - w])]++;
+  let hi = 511, a = 0; for (; hi > 0 && (a += H[hi]) < n * 0.02; hi--); const T = Math.max(20, hi * 0.33);
+  if (sk) {
+    // rows of letters are sharpest when the picture is turned straight
+    const P = []; for (let y = 1; y < h - 1; y += 1) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) if (Math.abs(g[i + w] - g[i - w]) > T) P.push(x, y);
+    const st = Math.max(1, Math.floor(P.length / 40000)) * 2, F = new Float32Array(h * 2 + w); let best = 0, bs = -1;
+    const at = A => { const t = Math.tan(A * Math.PI / 180), o = Math.ceil(w * 0.2); F.fill(0); for (let i = 0; i < P.length; i += st) F[Math.round(P[i + 1] - P[i] * t) + o]++; let s = 0; for (let i = 1; i < F.length; i++) s += (F[i] - F[i - 1]) ** 2; return s; };
+    for (let A = -8; A <= 8; A += 0.5) { const s = at(A) * (1 - Math.abs(A) * 0.004); if (s > bs) { bs = s; best = A; } }
+    for (const A of [best - 0.25, best + 0.25]) { const s = at(A); if (s > bs) { bs = s; best = A; } }
+    return {a:best};
+  }
+  for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) if (Math.abs(g[i + 1] - g[i - 1]) + Math.abs(g[i + w] - g[i - w]) > T) E[i] = 1;
+  const M = E.slice(), gap = Math.max(3, Math.round(w * 0.005));
+  for (let y = 0; y < h; y++) { let l = -99; for (let x = 0, i = y * w; x < w; x++, i++) if (E[i]) { if (x - l <= gap) for (let k = i - (x - l) + 1; k < i; k++) M[k] = 1; l = x; } }
+  // connected pieces
+  const S = new Int32Array(n), B = [], hmax = w * 0.115, hmin = w * 0.008; // bigger than the biggest grade = a frame, not a letter
+  for (let i0 = 0; i0 < n; i0++) if (M[i0] === 1) {
+    let p = 0, q = 0, x0 = w, x1 = 0, y0 = h, y1 = 0; S[q++] = i0; M[i0] = 2;
+    while (p < q) { const i = S[p++], x = i % w, y = (i - x) / w; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const j = Y * w + X; if (M[j] === 1) { M[j] = 2; S[q++] = j; } } }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1; if (bh > hmax || bh < 3 || (bh < hmin && bw > bh * 4) || (bw > w * 0.6 && bh < w * 0.012) || (bh > bw * 9)) continue;
+    B.push({x:x0, y:y0, w:bw, h:bh, n:q});
+  }
+  // letters -> words -> lines
+  let L = B; for (let go = true, k = 0; go && k < 12; k++) {
+    go = false; L.sort((p, q) => p.x - q.x); const O = [];
+    for (const b of L) {
+      let hit = null; for (let i = O.length - 1; i >= 0 && !hit; i--) { const o = O[i], mh = Math.max(o.h, b.h), mn = Math.min(o.h, b.h), ov = Math.min(o.y + o.h, b.y + b.h) - Math.max(o.y, b.y), dx = b.x - (o.x + o.w); if (ov > mn * 0.6 && dx < mh * 0.75 && Math.max(o.y + o.h, b.y + b.h) - Math.min(o.y, b.y) < Math.max(mh * 1.5, 12) && (mn > mh * 0.42 || (mn < mh * 0.42 && Math.min(o.w, b.w) < mh * 0.6 && dx < mh * 0.35))) hit = o; }
+      if (hit) { const x = Math.max(hit.x + hit.w, b.x + b.w), y = Math.max(hit.y + hit.h, b.y + b.h); hit.x = Math.min(hit.x, b.x); hit.y = Math.min(hit.y, b.y); hit.w = x - hit.x; hit.h = y - hit.y; hit.n += b.n; go = true; } else O.push(b);
+    }
+    L = O;
+  }
+  // a bar code: the same pattern in every row
+  const bar = b => { if (b.w < b.h * 3) return false; const r = f => { const o = Math.round(b.y + b.h * f) * w + b.x; let p = 0, c = 0; for (let i = 1; i < b.w; i++) if (Math.abs(g[o + i] - g[o + i - 1]) > T * 0.5) c++; return [o, c]; }, [p, c] = r(0.35), [q] = r(0.65); if (c < b.w * 0.18) return false; let sa = 0, sb = 0, aa = 0, bb = 0, ab = 0; for (let i = 0; i < b.w; i++) { const u = g[p + i], v = g[q + i]; sa += u; sb += v; aa += u * u; bb += v * v; ab += u * v; } const N = b.w, D = Math.sqrt((aa - sa * sa / N) * (bb - sb * sb / N)) || 1; return (ab - sa * sb / N) / D > 0.85; };
+  L = L.filter(b => b.h >= hmin && b.w >= b.h * 0.3 && b.n > b.w * b.h * 0.12);
+  return {boxes:L.map(b => ({x:b.x, y:b.y, w:b.w, h:b.h, bar:bar(b)}))};
+}
+
+root.Vision = {text, shapes, noise, live, card, measure, dict, ctc, outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
 })(typeof window !== 'undefined' ? window : globalThis);

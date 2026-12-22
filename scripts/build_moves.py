@@ -37,10 +37,13 @@ def names(b):
 
 def main():
     blob = open(sys.argv[1], 'rb').read() if len(sys.argv) > 1 else urllib.request.urlopen(urllib.request.Request(DB, headers={'User-Agent': 'opening-tracker'}), timeout=180).read()
-    files = {}
+    files = {}; Y = {}  # Y: rok vydání sady (na štítku gradované karty je rok); japonské sady mají předponu ja:
     with tarfile.open(fileobj=io.BytesIO(blob), mode='r:gz') as t:
         for m in t:
             p = m.name.split('/')[1:]
+            if m.isfile() and len(p) == 3 and p[0] in ('data', 'data-asia') and 'Pocket' not in p[1] and p[2].endswith('.ts'):
+                s = t.extractfile(m).read().decode('utf-8', 'replace'); i = re.search(r'^\s*[\'"]?id[\'"]?:\s*[\'"]([^\'"]+)', s, re.M); r = re.search(r'releaseDate[\'"]?:\s*(?:\{[^}]*?ja[\'"]?:\s*)?[\'"](\d{4})', s)
+                if i and r: Y[('ja:' if p[0] == 'data-asia' else '') + i.group(1)] = int(r.group(1))
             if m.isfile() and len(p) in (3, 4) and p[0] == 'data' and 'Pocket' not in p[1] and p[-1].endswith('.ts'): files['/'.join(p)] = t.extractfile(m).read().decode('utf-8', 'replace')
     sid = {}
     for p, s in files.items():
@@ -56,6 +59,7 @@ def main():
             c = re.search(r'cardmarket:\s*(\d+)', s[m.end():s.find('type:', m.end()) if 'type:' in s[m.end():] else None])
             if f in sid and c and c.group(1) != base.group(1): ST[sid[f]].setdefault(num, int(c.group(1)))
     json.dump(ST, open(os.path.join(OUT, 'stamps.json'), 'w', encoding='utf-8'), separators=(',', ':')); print('razítka', sum(len(x) for x in ST.values()))
+    json.dump(Y, open(os.path.join(OUT, 'years.json'), 'w', encoding='utf-8'), separators=(',', ':'), sort_keys=True); print('roky', len(Y))
     L = {k: collections.defaultdict(dict) for k in LANGS}
     for p, s in sorted(files.items()):
         if p.count('/') != 3: continue

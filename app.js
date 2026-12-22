@@ -691,19 +691,20 @@ const slabVal = (s, h, lang) => Number(s.v) > 0 ? Number(s.v) : slabEst(s, h, la
 const slabBadge = h => { const S = slabsOf(h); return S.length ? `<span class="slab s${esc(S[0].c)}">${esc(slabCo(S[0]))} <b>${esc(gradeN(S[0].g))}</b>${S.length > 1 ? ` <i>+${S.length - 1}</i>` : ''}</span>` : ''; };
 let slEd = null; // the form: {ref, id edited slab or null, c, n, g, cert, v}
 const SLCERT = {PSA:n => 'https://www.psacard.com/cert/' + n, CGC:n => 'https://www.cgccards.com/certlookup/' + n + '/'};
-function slabBlock(ref) {
-  const r = ref && cgRec(ref), x = r && r.x; if (!x || (r.own ? x.qty : left(x)) <= 0) return ''; const S = slabsOf(x), q = r.own ? x.qty : left(x), E = slEd && slEd.ref === ref ? slEd : null;
-  const row = s => { const u = s.cert && SLCERT[s.c]; return `<div class="slr s${esc(s.c)}"><span class="slg"><small>${esc(slabCo(s))}</small><b>${esc(gradeN(s.g).split(' ')[0])}</b>${/ /.test(gradeN(s.g)) ? `<small>${esc(gradeN(s.g).replace(/^\S+ /, ''))}</small>` : ''}</span><span class="tx"><b>${Number(s.v) > 0 ? '' : '~'}${slabVal(s, x, r.lang) ? kc(slabVal(s, x, r.lang)) : 'cenu neznám'}</b><small>${Number(s.v) > 0 ? 'tvoje cena' : 'odhad'}${s.cert ? ` · č. ${u ? `<a href="${esc(u(encodeURIComponent(s.cert)))}" target="_blank" rel="noopener">${esc(s.cert)}</a>` : esc(s.cert)}` : ''}</small></span><button type="button" class="btn sm ghost" data-sledit="${esc(s.id)}" data-ref="${esc(ref)}">Upravit</button></div>`; };
-  const form = () => { const C = gcoOf(E.c); return `<div class="slf"><div class="lab">Grading firma</div><div class="chips">${GCO.map(c => `<button type="button" class="chip" data-slco="${c[0]}" aria-pressed="${E.c === c[0]}">${c[1]}</button>`).join('')}</div>
+function slFields(E, est) { const C = gcoOf(E.c); return `<div class="lab">Grading firma</div><div class="chips">${GCO.map(c => `<button type="button" class="chip" data-slco="${c[0]}" aria-pressed="${E.c === c[0]}">${c[1]}</button>`).join('')}</div>
     <div class="frow">${E.c === 'X' ? `<div class="field"><label for="slN">Jméno firmy</label><input type="text" id="slN" maxlength="16" placeholder="Třeba AOG" value="${esc(E.n || '')}"></div>` : ''}
     <div class="field"><label for="slG">Známka</label><select id="slG">${C[2].map(g => `<option value="${g}"${g === E.g ? ' selected' : ''}>${gradeN(g)}</option>`).join('')}</select></div>
     <div class="field"><label for="slC">Číslo certifikátu (nemusíš)</label><input type="text" id="slC" maxlength="20" autocomplete="off" value="${esc(E.cert || '')}"></div>
-    <div class="field money"><label for="slV">Cena, když ji znáš</label><input type="number" id="slV" min="0" step="1" inputmode="numeric" placeholder="${Math.round(slabEst(E, x, r.lang)) || ''}" value="${E.v || ''}"></div></div>
-    <div class="slb">${E.id ? '<button type="button" class="btn sm ghost" data-sldel style="color:var(--bad)">Smazat</button>' : ''}<span class="sp"></span><button type="button" class="btn sm ghost" data-slno>Zrušit</button><button type="button" class="btn sm fire" data-slsave>Uložit</button></div></div>`; };
+    <div class="field money"><label for="slV">Cena, když ji znáš</label><input type="number" id="slV" min="0" step="1" inputmode="numeric" placeholder="${Math.round(est) || ''}" value="${E.v || ''}"></div></div>`; }
+function slabBlock(ref) {
+  const r = ref && cgRec(ref), x = r && r.x; if (!x || (r.own ? x.qty : left(x)) <= 0) return ''; const S = slabsOf(x), q = r.own ? x.qty : left(x), E = slEd && slEd.ref === ref ? slEd : null;
+  const row = s => { const u = s.cert && SLCERT[s.c]; return `<div class="slr s${esc(s.c)}"><span class="slg"><small>${esc(slabCo(s))}</small><b>${esc(gradeN(s.g).split(' ')[0])}</b>${/ /.test(gradeN(s.g)) ? `<small>${esc(gradeN(s.g).replace(/^\S+ /, ''))}</small>` : ''}</span><span class="tx"><b>${Number(s.v) > 0 ? '' : '~'}${slabVal(s, x, r.lang) ? kc(slabVal(s, x, r.lang)) : 'cenu neznám'}</b><small>${Number(s.v) > 0 ? 'tvoje cena' : 'odhad'}${s.cert ? ` · č. ${u ? `<a href="${esc(u(encodeURIComponent(s.cert)))}" target="_blank" rel="noopener">${esc(s.cert)}</a>` : esc(s.cert)}` : ''}</small></span><button type="button" class="btn sm ghost" data-sledit="${esc(s.id)}" data-ref="${esc(ref)}">Upravit</button></div>`; };
+  const form = () => `<div class="slf">${slFields(E, slabEst(E, x, r.lang))}
+    <div class="slb">${E.id ? '<button type="button" class="btn sm ghost" data-sldel style="color:var(--bad)">Smazat</button>' : ''}<span class="sp"></span><button type="button" class="btn sm ghost" data-slno>Zrušit</button><button type="button" class="btn sm fire" data-slsave>Uložit</button></div></div>`;
   return `<div id="slB"><h3 style="font-size:16px;margin:18px 0 0">Gradovaná karta</h3>${S.filter(s => !E || E.id !== s.id).map(row).join('')}${E ? form() : S.length < q ? `<button type="button" class="btn sm ghost" style="margin-top:10px;width:100%" data-sladd="${esc(ref)}">${S.length ? '+ Přidat další gradovaný kus' : 'Mám ji gradovanou (PSA, CGC, BGS…)'}</button>` : ''}</div>`;
 }
 const slRead = () => { if (!slEd) return; const v = i => $(i) && $(i).value.trim(); if ($('slG')) slEd.g = v('slG'); if ($('slN')) slEd.n = v('slN'); slEd.cert = v('slC') || ''; slEd.v = v('slV') || ''; };
-function slDraw() { const b = $('slB'); if (!b) return; const t = document.createElement('div'); t.innerHTML = slabBlock((slEd && slEd.ref) || b.dataset.ref || (cgLastRef || '')); if (t.firstElementChild) b.replaceWith(t.firstElementChild); }
+function slDraw() { if (gs && slEd && slEd.scan) return gsDraw(); const b = $('slB'); if (!b) return; const t = document.createElement('div'); t.innerHTML = slabBlock((slEd && slEd.ref) || b.dataset.ref || (cgLastRef || '')); if (t.firstElementChild) b.replaceWith(t.firstElementChild); }
 let cgLastRef = '';
 function slDo(d) {
   if (d.versplit) { verSplit(d.versplit); return true; }
@@ -1973,7 +1974,7 @@ function stopCam() {
 }
 const torchBtn = () => '<button type="button" class="torch" id="torchB" aria-label="Blesk" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg></button>';
 // leaving the app (home screen, another tab) must not leave the camera and the light on
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { camPaused = !!camStream; const b = $('torchB'), c = $('cam'); stopCam(); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); } if (c) c.classList.remove('on'); } else if (camPaused && $('camV')) { camPaused = false; if (camMode === 'grade') startCam(3840, 2160); else startCam(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { camPaused = !!camStream; const b = $('torchB'), c = $('cam'); stopCam(); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); } if (c) c.classList.remove('on'); } else if (camPaused && $('camV')) { camPaused = false; if (camMode === 'grade') startCam(3840, 2160); else if (camMode === 'slab') startCam(2560, 1920); else startCam(); } });
 addEventListener('pagehide', () => stopCam());
 function openScanner(keep, serKeep) {
   camMode = 'scan'; if (!keep) liveLast = null; liveWeak = false; if (!serKeep && !keep) { ser.L = []; ser.last = null; }
@@ -1990,6 +1991,7 @@ function openScanner(keep, serKeep) {
      <div class="serrow"><button type="button" class="sertg" data-ser aria-pressed="${ser.on}"><i aria-hidden="true"></i><span><b>Série</b><small>Každou poznanou kartu rovnou přidám</small></span></button><div id="serBar" class="serbar"${ser.L.length ? '' : ' hidden'}>${serBarHTML()}</div></div>
      <div id="scanMsg" class="amsg" hidden></div>
      <div id="scanOut"></div>
+     <button type="button" class="lnk slk" data-slscan>Mám kartu v krabičce (PSA, CGC…)</button>
    </div>`);
   // the camera first, the models when it already runs
   startCam().then(() => sleep(500)).then(async () => { if (!$('cam')) return; loadPaddle(scanLang).catch(() => {}); await loadIndex(); await sleep(50); if ($('cam')) (CJK(scanLang) ? loadVisA(scanLang) : loadVis('en')).catch(() => {}); }).catch(() => {});
@@ -2035,6 +2037,7 @@ const mkCv = (w, h) => { const c = document.createElement('canvas'); if (w) { c.
 // fingerprint of a photo: the card and the whole picture
 function liveSig(cv, q) { const im = cvData(cv), k = [[0, 0], [im.w - 1, 0], [im.w - 1, im.h - 1], [0, im.h - 1]], all = Vision.look(im, k).sig; return {q:q ? Vision.look(im, q).sig : all, all}; }
 function liveStart() {
+  if (camMode === 'slab') { slabLive(); return; }
   const o = $('scanOut'), shown = camMode === 'scan' && o && o.innerHTML.trim();
   lvC = {tok:camTok, m:LV[camMode], grade:camMode === 'grade', state:'look', work:mkCv(), sm:mkCv(), pt:mkCv(LV_P * 3, LV_P * 2), w:null, retry:0, t0:performance.now(), seen:performance.now()};
   if (shown) liveHold(); else liveSay(lvC, 'Namiř na kartu', '');
@@ -2138,7 +2141,7 @@ function liveResume(clear) {
   const L = lvC, o = $('scanOut'); if (clear && o) o.innerHTML = '';
   const b = $('lvN'), c = $('cam'); if (b) { b.hidden = true; b.textContent = 'Skenovat další'; } if (c) c.classList.remove('hold');
   if (!L || L.tok !== camTok) return;
-  L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.pause = L.weakAt = L.retry = 0; L.lost = L.none = false; L.seen = performance.now(); L.txt = null; liveSay(L, 'Namiř na kartu', '', true);
+  L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.pause = L.weakAt = L.retry = 0; L.lost = L.none = false; L.seen = performance.now(); L.txt = null; if (L.slab) { L.V = []; gs = slEd = null; scanStop(); const t = $('slTips'); if (t) t.hidden = false; } liveSay(L, L.slab ? 'Zarovnej krabičku do rámečku' : 'Namiř na kartu', '', true);
   const sb = document.querySelector('#dlg .sbd'); if (sb) sb.scrollTo({top:0, behavior:'smooth'});
 }
 function liveAfterScan() {
@@ -3406,7 +3409,7 @@ async function exportData() {
 
 // ---------------- sheet, toast, confetti, tilt ----------------
 const camMode2 = on => document.documentElement.classList.toggle('cams', on); // nothing is drawn behind the camera
-function sheet(html) { const d = $('dlg'); stopCam(); scanStop(); camMode2(html.includes('id="cam"')); if (html.includes('id="cam"')) clearTimeout(camIdle); d.classList.remove('pick', 'wishm'); d.innerHTML = html; if (!d.open) d.showModal(); }
+function sheet(html) { const d = $('dlg'); if (gs) gs = slEd = null; stopCam(); scanStop(); camMode2(html.includes('id="cam"')); if (html.includes('id="cam"')) clearTimeout(camIdle); d.classList.remove('pick', 'wishm'); d.innerHTML = html; if (!d.open) d.showModal(); }
 function closeSheet() { const d = $('dlg'); stopCam(); if (d.open) d.close(); }
 function toast(t, undo, label) {
   $('toastT').textContent = t; undoFn = undo || null; $('toastU').hidden = !undo; $('toastU').textContent = label || 'Zpět';
@@ -3813,7 +3816,7 @@ const findHit = key => { const [oid, hid] = String(key).split('|'); const o = op
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
-  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d) || budDo(d) || lstDo(d) || czDo(d) || slDo(d)) return;
+  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d) || budDo(d) || lstDo(d) || czDo(d) || gsDo(d) || slDo(d)) return;
   if (d.cgown != null) { const r = cgRec(d.cgown), x = r ? {h:r.x, lang:r.lang} : cgLast; if (x) openCentering(cgCardOf(x.h, x.lang, r && r.ref)); return; }
   if (d.cgscan != null) { const top = scanTop; openCentering(top && cgCardOf(top.h, top.lang), scanShot); return; }
   if (d.lang) {
@@ -3885,7 +3888,7 @@ document.addEventListener('click', async ev => {
   else if (d.odec) { const x = owned.find(o => o.uid === d.odec); if (x && x.qty > 1) { setQty(x, x.qty - 1); persistOwned(); $('oq').textContent = x.qty; } }
   else if (d.orm) { const i = owned.findIndex(o => o.uid === d.orm); if (i < 0) return; const [x] = owned.splice(i, 1); persistOwned(); closeSheet(); renderCollection(); toast(`Odebráno ze sbírky: ${x.name}`, () => { owned.splice(i, 0, x); persistOwned(); renderCollection(); }); }
   else if (t.closest && t.closest('#torchB')) toggleTorch();
-  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) { if (camMode === 'grade') { if (lvC) lvC.state = 'busy'; liveLast = null; cgTake(grabFrame()); } else { const cv = grabFrame(); scanStop(); liveResume(true); liveLast = liveSig(cv); scanCanvas(cv, true); } } }
+  else if (t.id === 'shot') { if ($('camV') && $('camV').videoWidth) { if (camMode === 'grade') { if (lvC) lvC.state = 'busy'; liveLast = null; cgTake(grabFrame()); } else if (camMode === 'slab') slabScan(grabFrame()); else { const cv = grabFrame(); scanStop(); liveResume(true); liveLast = liveSig(cv); scanCanvas(cv, true); } } }
   else if (d.dot != null) slideTo($('slides'), +d.dot);
   else if (t.id === 'setBtn') openSettings();
   else if (t.id === 'accBtn' || d.acc !== undefined) openAccount();
@@ -3906,11 +3909,12 @@ document.addEventListener('click', async ev => {
   else if (t.id === 'toastU') { if (undoFn) undoFn(); undoFn = null; $('toast').hidden = true; }
 });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } } });
-$('dlg').addEventListener('close', () => { slEd = null; stopCam(); scanStop(); camMode2(false); camRest(); if (['sbirka', 'sady', 'wishlist', 'grading', 'mojeboxy', 'penize'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
+$('dlg').addEventListener('close', () => { slEd = gs = null; stopCam(); scanStop(); camMode2(false); camRest(); if (['sbirka', 'sady', 'wishlist', 'grading', 'slaby', 'mojeboxy', 'penize'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
 $('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.classList.contains('fnin')) return fnShow(t);
+  if (t.id === 'gsQ' && gs) return gsSearch(t.value);
   if (t.id === 'setFindQ') { setFind = t.value; setMax = 60; renderSetAll(); }
   else if (t.id === 'stQ') { st.q = t.value; st.max = 60; stGrid(); }
   else if (t.dataset.wt) { const x = wish.find(o => o.uid === t.dataset.wt); if (x) { x.target = t.value === '' ? null : Math.max(0, Number(t.value)); persistWish(); } }
@@ -3959,6 +3963,10 @@ document.addEventListener('change', async ev => {
     if (c) { x.loc = asiaLoc(c, L); asiaFetch(c).then(() => { if (x.loc) { x.loc.e = asiaLoc(c, L).e; persistOwned(); } }); } else if (!isAsiaId(x.id)) delete x.loc;
     locBackfill(); persistOwned(); openCard(x, x.lang, {own:x.uid});
   } }
+  else if (t.id === 'slF') { const f = t.files[0]; t.value = ''; if (f) try { slabScan(await fileCanvas(f, 3000)); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
+  else if (gs && t.id === 'gsLang') gsLang(t.value);
+  else if (gs && t.id === 'gsVr') { const v = (gs.vs || []).find(q => q.k === t.value); slRead(); gs.vr = v ? {k:v.k, n:v.n, e:v.e} : null; gsDraw(); }
+  else if (gs && (t.id === 'slG' || t.id === 'slC')) { slRead(); gsDraw(); }
   else if (t.id === 'cgF') { const f = t.files[0]; t.value = ''; if (f) try { stopCam(); cgTake(await fileCanvas(f, 3200)); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
   else if (t.id === 'scanF') { const f = t.files[0]; t.value = ''; if (!f) return; try { const cv = await fileCanvas(f); scanCanvas(cv, false); } catch { const o = $('scanOut'); if (o) o.innerHTML = '<div class="err">Tuhle fotku neumím otevřít.</div>'; } }
   else if (t.id === 'importF') {
@@ -3993,6 +4001,7 @@ const NI = {
   nanecisto:I('<path d="M6 3h12v18H6zM6 7h12"/><path d="m12 10 1.200 2.500 2.800.4-2 1.900.5 2.700-2.500-1.300-2.500 1.300.5-2.700-2-1.900 2.800-.4z"/>'),
   centering:I('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 7v10M8.500 12h7"/>'),
   grading:I('<path d="M12 3l2.600 2 3.300-.1.900 3.200 2.700 1.900-1.200 3.100 1.200 3.100-2.700 1.900-.9 3.200-3.300-.1L12 23l-2.600-1.800-3.300.1-.9-3.200-2.700-1.900 1.200-3.100L2.500 10l2.700-1.900.9-3.200 3.300.1z" transform="scale(.92) translate(1 -.6)"/><path d="m9 12 2 2 4-4"/>'),
+  slaby:I('<rect x="5" y="2.500" width="14" height="19" rx="2"/><path d="M5 8h14M8 5.250h5M15.500 5.250h.5"/><rect x="8" y="10.500" width="8" height="8.500" rx="1"/>'),
   penize:I('<path d="M3 7h18v12H3zM3 7l3-3h12l3 3"/><circle cx="12" cy="13" r="2.500"/>'),
   trh:I('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
   hlidani:I('<path d="M6 9a6 6 0 0 1 12 0c0 6 2.500 7 2.500 7h-17S6 15 6 9M10 20h4"/><path d="M19 3l2 2M5 3 3 5"/>'),
@@ -4005,14 +4014,15 @@ const NAV = [
   {k:'boxy', n:'Boxy a ETB', c:'#a06bff', c2:'#ff6bcb', v:[['boxy', 'Poradce', 'Koupit, otevřít, prodat?'], ['mojeboxy', 'Moje boxy', 'Co máš doma zavřené'], ['nanecisto', 'Nanečisto', 'Otevři si box zadarmo']]},
   {k:'openingy', n:'Openingy', c:'#ff4d6d', c2:'#ff9d3c', v:[['historie', 'Historie', 'Všechno, co jsi otevřel'], ['statistiky', 'Statistiky', 'Bilance a nejlepší sady'], ['novy', 'Nový opening', 'Zapsat otevření']]},
   {k:'penize', n:'Peníze a trh', c:'#35d07f', c2:'#b6ff5c', v:[['penize', 'Nákupy a prodeje', 'Kolik jsi opravdu vydělal'], ['hlidani', 'Hlídání cen', 'Co zlevnilo a zdražilo'], ['trh', 'Trh', 'Co roste, padá a vychází']]},
-  {k:'grading', n:'Grading', c:'#ffc400', c2:'#ff7a1a', v:[['centering', 'Centering', 'Změř okraje a odhadni PSA'], ['grading', 'Vyplatí se PSA?', 'Které karty poslat na grading']]},
+  {k:'grading', n:'Grading', c:'#ffc400', c2:'#ff7a1a', v:[['centering', 'Centering', 'Změř okraje a odhadni PSA'], ['grading', 'Vyplatí se PSA?', 'Které karty poslat na grading'], ['slaby', 'V krabičce', 'Naskenuj kartu od PSA, CGC nebo BGS']]},
 ];
 const VIEWS = NAV.flatMap(g => g.v.map(x => x[0])), grpOf = v => NAV.find(g => g.v.some(x => x[0] === v)) || NAV[0];
 const navLink = ([v, n, d], long) => `<a href="#${v}" data-nav="${v}"><i>${NI[v]}</i><span><b>${n}</b>${long ? `<small>${d}</small>` : ''}</span></a>`;
 // "what do you want to do?": every page and the most used actions, found by any word (no diacritics needed)
-const KW = {domu:'domu home start prehled', sbirka:'karty sbirka hodnota moje graf', sady:'sada sady set kolekce chase co je uvnitr chybi', wishlist:'chci prani wishlist', boxy:'etb box booster bundle vyplati koupit otevrit prodat poradce', mojeboxy:'moje boxy doma zavrene sealed', nanecisto:'simulace zadarmo otevrit nanecisto zkusit', historie:'historie openingy otevrene seznam', statistiky:'statistiky bilance navratnost utraceno utratil vratilo nejlepsi nejhorsi sada graf balicek prumer opening', novy:'novy opening zapsat otevrel', penize:'penize nakup prodej vydelal utratil plus minus rozpocet', trh:'trh ceny roste pada novinky vychazi', hlidani:'hlidat hlidani cena ceny cil upozorneni alert zlevnilo zdrazilo prodat koupit hranice etb box karta', centering:'centering okraje zmerit psa odhad znamka', grading:'psa grading gradovat vyplati poslat bgs cgc znamka poplatek postovne'};
+const KW = {domu:'domu home start prehled', sbirka:'karty sbirka hodnota moje graf', sady:'sada sady set kolekce chase co je uvnitr chybi', wishlist:'chci prani wishlist', boxy:'etb box booster bundle vyplati koupit otevrit prodat poradce', mojeboxy:'moje boxy doma zavrene sealed', nanecisto:'simulace zadarmo otevrit nanecisto zkusit', historie:'historie openingy otevrene seznam', statistiky:'statistiky bilance navratnost utraceno utratil vratilo nejlepsi nejhorsi sada graf balicek prumer opening', novy:'novy opening zapsat otevrel', penize:'penize nakup prodej vydelal utratil plus minus rozpocet', trh:'trh ceny roste pada novinky vychazi', hlidani:'hlidat hlidani cena ceny cil upozorneni alert zlevnilo zdrazilo prodat koupit hranice etb box karta', centering:'centering okraje zmerit psa odhad znamka', grading:'psa grading gradovat vyplati poslat bgs cgc znamka poplatek postovne', slaby:'slab slaby krabicka krabicce gradovane karty psa cgc bgs beckett sgc tag ace certifikat stitek znamka'};
 const FN_ACT = [['scan', 'Skenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', 'sken skenovat foto kamera vyfotit pridat kartu', 'cam'],
   ['scanser', 'Skenovat víc karet za sebou', 'Série: každou poznanou kartu rovnou přidám', 'serie hromadne vic karet booster otevrel naskenovat vsechny najednou', 'cam'],
+  ['slscan', 'Skenovat kartu v krabičce', 'PSA, CGC, BGS: známku i certifikát přečtu ze štítku', 'slab krabicka gradovana karta psa cgc bgs beckett stitek certifikat znamka naskenovat skenovat', 'cam'],
   ['addopen', 'Najít kartu podle jména', 'A přidat ji do sbírky', 'najit hledat pridat jmeno rucne karta', 'search'],
   ['buyopen', 'Koupil jsem', 'Kartu, box nebo něco dalšího', 'koupil nakup zaplatil', 'novy'],
   ['sellopen', 'Prodal jsem', 'Kartu nebo box', 'prodal prodej', 'penize'],
@@ -4057,7 +4067,266 @@ function drawTabs() {
 function openPlus() {
   const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
   sheet(`<div class="shd"><span class="grab"></span><h3>Co chceš přidat?</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd qas">
-    ${row('data-goto="novy"', NI.boxy, 'Nový opening', 'Otevřel jsem balíček, ETB nebo box', '#ff4d6d')}${row('data-scan', ICON.cam, 'Naskenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', '#3d8bff')}${row('data-scanser', ICON.cam, 'Naskenovat víc karet', 'Třeba celý booster: každou kartu rovnou přidám', '#33e0ff')}${row('data-buyopen', NI.novy, 'Koupil jsem', 'Kartu, box nebo něco dalšího', '#a06bff')}${row('data-lstpick', NI.penize, 'Chci prodat', 'Cena a hotový inzerát na Vinted nebo Bazoš', '#33e0ff')}${row('data-sellopen', NI.penize, 'Prodal jsem', 'Kartu nebo box', '#35d07f')}${row('data-goto="centering"', NI.centering, 'Změřit centering', 'A odhadnout známku PSA', '#ffc400')}</div>`);
+    ${row('data-goto="novy"', NI.boxy, 'Nový opening', 'Otevřel jsem balíček, ETB nebo box', '#ff4d6d')}${row('data-scan', ICON.cam, 'Naskenovat kartu', 'Vyfoť kartu a přidej ji do sbírky', '#3d8bff')}${row('data-scanser', ICON.cam, 'Naskenovat víc karet', 'Třeba celý booster: každou kartu rovnou přidám', '#33e0ff')}${row('data-slscan', NI.slaby, 'Karta v krabičce', 'PSA, CGC, BGS: známku přečtu ze štítku', '#ffc400')}${row('data-buyopen', NI.novy, 'Koupil jsem', 'Kartu, box nebo něco dalšího', '#a06bff')}${row('data-lstpick', NI.penize, 'Chci prodat', 'Cena a hotový inzerát na Vinted nebo Bazoš', '#33e0ff')}${row('data-sellopen', NI.penize, 'Prodal jsem', 'Kartu nebo box', '#35d07f')}${row('data-goto="centering"', NI.centering, 'Změřit centering', 'A odhadnout známku PSA', '#ffc400')}</div>`);
+}
+
+// ---------------- GRADED CARDS: reading the label of a slab ----------------
+// own camera and own page: the label is read (company, grade, certificate, card), the picture of the card only decides when the label is not enough
+if (location.hostname === 'localhost') window.__slab = {slabText, slabFind, slabLook, slabScan, get idx() { return cardIdx; }, get sets() { return sets; }, setNm, officialOf, loadPaddle, loadYears:() => loadYears(), AX, sure:l => slabSure(l), imgSrc, get gs() { return gs; }};
+let gs = null; // what was read and what will be saved: {thumb, lang, L found cards, i chosen, vr, to, lab label, chk, find}
+const SLAB_X = /^\W*(AOG|GMA|HGA|ISA|RCG|MNT|EGS|CCC|ARS|BRG|GRAAD)\W*$/;
+const SLAB_W = [[/PRISTINE/, '10P'], [/BLACK\s*LABEL/, '10B'], [/G[EF]M\W*M(IN)?T/, 'gem'], [/N(EA)?[MR]\W*M(IN)?T\W*M(IN)?T\s*\+|\bNM\W*M(IN)?T\s*\+/, '8.5'], [/NEAR\s*MINT\W*MINT|\bNM\W*M(IN)?T\b/, '8'], [/NEAR\s*MINT\s*\+|\bNM\s*\+/, '7.5'], [/\bEX\W?NM\s*\+/, '6.5'], [/\bEX\W?(MT|NM|MINT)\b/, '6'], [/NEAR\s*MINT|^\W*NM\b/, '7'], [/\bMINT\s*\+/, '9.5'], [/\bMINT\b/, '9'],
+  [/^\W*VG\W?EX\s*\+/, '4.5'], [/^\W*VG\W?EX\b/, '4'], [/^\W*(EX|EXCELLENT)\s*\+/, '5.5'], [/^\W*(EX|EXCELLENT)\W*\d?\W*$/, '5'], [/^\W*(VG|VERY GOOD)\s*\+/, '3.5'], [/^\W*(VG|VERY GOOD)\W*\d?\W*$/, '3'], [/^\W*GOOD\s*\+/, '2.5'], [/^\W*GOOD\W*\d?\W*$/, '2'], [/^\W*(FR|FAIR)\W*[\d.]*\W*$/, '1.5'], [/^\W*(PR|POOR)\W*\d?\W*$/, '1']];
+const SLAB_LANG = [['ja', /JAPA|PANESE|\bANESE|\bJPN\b/], ['ko', /KOREA/], ['zh', /CHINESE|\bCHN\b/], ['de', /GERMAN|DEUTSCH/], ['fr', /FRENCH|FRAN[CÇ]AIS/], ['it', /ITALIAN/], ['es', /SPANISH|ESPA[NÑ]OL/], ['pt', /PORTUGUESE/]];
+const SLAB_VR = {'Poké Ball':/POK[EÉ]\W*BALL/, 'Master Ball':/MASTER\W*BALL/, '1. edice':/1ST\W*ED|FIRST\W*ED/, Shadowless:/SHADOWLESS/, Staff:/\bSTAFF\b/, Prerelease:/PRE\W?RELEASE/, 'Cosmos Holo':/COSMOS/, GameStop:/GAME\s*STOP/, 'EB Games':/EB\s*GAMES/, 'Pokémon Center':/POK[EÉ]MON\s*CENTER/, 'Cracked Ice':/CRACKED/, League:/\bLEAGUE\b/, 'Razítko sady':/STAMP/};
+// lines of text of one part of the picture, straightened and read: [{t, c sureness, x, y, w, h}] in pixels of the picture
+async function slabText(P, src, R, on, max = 24, min = 0) {
+  const W = 1000, k = W / R[2], H = Math.max(60, Math.min(1500, Math.round(R[3] * k))), c = mkCv(W, H), x = c.getContext('2d', {willReadFrequently:true}); x.imageSmoothingQuality = 'high';
+  const draw = a => { x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#777'; x.fillRect(0, 0, W, H); x.translate(W / 2, H / 2); x.rotate(-a * Math.PI / 180); x.translate(-W / 2, -H / 2); x.drawImage(src, R[0], R[1], R[2], R[3], 0, 0, W, H); x.setTransform(1, 0, 0, 1, 0, 0); };
+  const pix = () => { const d = x.getImageData(0, 0, W, H); return {w:W, h:H, d:d.data}; }, run = sk => eyeDo('text', () => ({im:pix(), sk}), a => [a.im.d.buffer], a => Vision.text(a.im, a.sk));
+  draw(0); const {a} = await run(true); on(); if (a) draw(a); const {boxes} = await run(false); on();
+  let red = 0; { const d = pix().d; for (let i = 0; i < d.length; i += 64) if (d[i] > 130 && d[i + 1] < d[i] * 0.45 && d[i + 2] < d[i] * 0.5) red++; red /= d.length / 64; }
+  const mid = l => l.map(b => b.h).sort((p, q) => p - q)[l.length >> 1], B0 = boxes.filter(b => !b.bar && b.h > 9), med = mid(B0.filter(b => b.w > b.h * 2.5)) || mid(B0) || 1, B = B0.filter(b => b.w > b.h * 0.8 || b.h > med * 0.85), out = []; out.red = red; out.n = B.length; out.a = a;
+  if (B.length < min) { c.width = c.height = 0; return out; }
+  B.sort((p, q) => (q.w * Math.min(q.h, med * 2)) - (p.w * Math.min(p.h, med * 2))); // the longest lines first, little specks last
+  for (const b of B.slice(0, max)) {
+    const px = b.h * 0.35, py = b.h * 0.16, X = Math.max(0, b.x - px), Y = Math.max(0, b.y - py), w = Math.min(W - X, b.w + 2 * px), h = Math.min(H - Y, b.h + 2 * py), r = await padRead(P, c, X / W, Y / H, w / W, h / H); on();
+    if (r.t && r.c > 0.45) out.push({t:r.t, c:r.c, x:R[0] + b.x / k, y:R[1] + b.y / k, w:b.w / k, h:b.h / k});
+  }
+  c.width = c.height = 0;
+  return out.sort((p, q) => p.y - q.y || p.x - q.x), out;
+}
+const slabDig = t => t.replace(/[OQD]/gi, '0').replace(/[Il|!]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
+// what the label says; every company prints the same things in a different place, so the words decide, not the position
+function slabParse(L) {
+  const U = L.map(l => Object.assign({u:l.t.toUpperCase().replace(/\s+/g, ' ').trim()}, l)), hs = (U.some(l => l.u.length > 5) ? U.filter(l => l.u.length > 5) : U).map(l => l.h).sort((a, b) => a - b), med = hs[hs.length >> 1] || 1, sc = {}, up = (k, v) => sc[k] = (sc[k] || 0) + v, r = {c:null, g:null, cert:'', year:0, nums:[], info:[], all:U.map(l => l.u).join(' | ')};
+  // certificate: the longest number
+  const cs = [];
+  U.forEach(l => { const s = l.u.replace(/[\s.\-]/g, ''), d = s.replace(/[^0-9]/g, '').length; if (d < 5 || l.u.includes('/')) return; const m = d >= s.length * 0.7 && s.length <= 16 ? [slabDig(s).replace(/[^0-9]/g, '')] : /\d{7,13}/.exec(s); if (m && m[0].length >= 6 && !(m[0].length < 7 && /#/.test(l.u))) { cs.push({v:m[0], c:l.c, l, tag:/^[A-Z]\d{7}$/.test(s) ? s : ''}); } });
+  cs.sort((a, b) => (b.v.length >= 7) - (a.v.length >= 7) || b.c - a.c); if (cs[0]) { r.cert = cs[0].v; r.certC = cs[0].c; }
+  const N = r.cert.length;
+  let sub = [];
+  U.forEach(l => {
+    const u = l.u;
+    if (/\bC[GC6]C\b|CGC/.test(u)) { up('CGC', 3); l.co = 1; } if (hasName(u, 'certifiedguaranty') || hasName(u, 'guarantycompany')) { up('CGC', 3); l.co = 1; }
+    if (hasName(u, 'beckett') || /\bB[GV]S\b/.test(u)) { up('BGS', 3); l.co = 1; } if (/\bSGC\b/.test(u)) { up('SGC', 3); l.co = 1; } if (/\bPSA\b/.test(u)) { up('PSA', 2.5); l.co = 1; }
+    if (/^\W*TAG\W*$/.test(u) || hasName(u, 'taggrading')) { up('TAG', 2); l.co = 1; } if (/^\W*ACE\W*$/.test(u) || hasName(u, 'acegrading')) { up('ACE', 2); l.co = 1; } if (/^\W*PCA\W*$/.test(u) || hasName(u, 'professionalcardauth')) { up('PCA', 2); l.co = 1; }
+    const o = SLAB_X.exec(u); if (o) { up('X', 1.6); r.n = o[1]; l.co = 1; }
+    if (/GEM\W*MT\b|\bNM\W?MT\b(?!\s*\+)|\bEX\W?MT\b/.test(u)) up('PSA', 1.5);
+    if (/CENTERING|CORNERS|EDGES|SURFACE/.test(u)) { l.sub = 1; up('BGS', 0.5); const m = /(10|\d(?:[.,]5)?)\b/.exec(u); if (m) sub.push(m[1]); }
+  });
+  if (L.red > 0.03) up('PSA', 1.5); if (N === 8 || N === 9) up('PSA', 0.4); if (N === 10) up('CGC', 0.4); if (N === 13) up('CGC', 1.5); if (cs[0] && cs[0].tag) up('TAG', 0.5);
+  const top = Object.entries(sc).sort((a, b) => b[1] - a[1])[0]; if (top && top[1] >= 1.5) { r.c = top[0]; r.cS = top[1]; } else r.n = '';
+  if (r.c === 'TAG' && cs[0] && cs[0].tag) r.cert = cs[0].tag;
+  // grade: the biggest number and the words next to it have to agree
+  let w = null; const nm = [];
+  for (const l of U) {
+    if (cs[0] && l.t === cs[0].l.t && l.y === cs[0].l.y) { l.cert = 1; continue; } if (l.sub) continue;
+    if (!/#|\d\s*\/|POK[EÉ]MON/.test(l.u)) { const a = SLAB_W.find(x => x[0].test(l.u)); if (a) { l.gw = 1; w = !w || SLAB_W.indexOf(a) < SLAB_W.findIndex(x => x[1] === w) ? a[1] : w; const m = /(?:^|\s)(10|1O|IO|[1-9](?:[.,]\s?5)?)\W*$|^\W*(10|[1-9](?:[.,]\s?5)?)\s/.exec(l.u); if (m) nm.push({v:(m[1] || m[2]).replace(/[OI]/g, c => c === 'O' ? '0' : '1').replace(/,\s?|\.\s/, '.'), s:l.h / med + 1, l}); } }
+    const s = l.u.replace(/^[^0-9A-Z]+|[^0-9A-Z]+$/g, '').replace(/^[IL|1][O0Q]$/, '10'), m = /^(10|[1-9])$/.exec(s) || /^([1-9])\s?[.,·]?\s?5$/.exec(s); if (m && (l.h > med * 1.25 || !/#/.test(l.u))) { l.num = 1; nm.push({v:m[0] === s && /5$/.test(s) && s.length > 1 ? m[1] + '.5' : m[1], s:l.h / med, l}); }
+  }
+  const K = gcoOf(r.c || 'X')[2], gem = r.c === 'BGS' ? '9.5' : '10', wv = w === 'gem' ? gem : w, fits = v => !!wv && (parseFloat(wv) === parseFloat(v) || (w === 'gem' && parseFloat(v) >= 9.5));
+  nm.sort((a, b) => fits(b.v) - fits(a.v) || b.s - a.s); const big = nm[0];
+  if (big && (big.s >= 1.15 || fits(big.v))) { r.g = big.v; r.gs = fits(big.v) || (!wv && big.s >= 1.8 && r.c === 'BGS'); if (big.v === '10' && (w === '10P' || w === '10B')) r.g = w; }
+  else if (wv) { r.g = wv; r.gs = false; }
+  if (r.g && parseFloat(r.g) === 10 && r.c === 'BGS') r.g = r.g === '10B' || (sub.length === 4 && sub.every(x => x === '10')) ? '10B' : '10P';
+  if (r.g && !K.includes(r.g)) { const b = r.g.startsWith('10') ? K.find(g => g.startsWith('10')) : K.includes(String(Math.floor(parseFloat(r.g)))) ? String(Math.floor(parseFloat(r.g))) : null; r.g = b; r.gs = r.gs && !!b && b.startsWith('10'); }
+  r.auth = !r.g && /AUTHENTIC|\bAUTH\b|ALTERED/.test(r.all);
+  // the rest is about the card
+  U.forEach(l => {
+    if (l.co || l.cert || l.sub) return; const u = l.u; let y = /(?:^|\D)(19[89]\d|20[0-4]\d)(?!\d)/.exec(u); if (y && !/\/\s*20[0-4]\d/.test(u)) r.year = r.year || +y[1];
+    let m, k = 0; const pn = parseNums(u); pn.forEach(n => { r.nums.push(Object.assign({w:1}, n)); k = 1; });
+    if (!pn.length && (m = /[#№]\s*([A-Z]{0,5}[\s-]?\d{1,3})(?![\d])/.exec(u))) { r.nums.push({num:numKey(m[1].replace(/[\s-]/g, '')), total:null, w:1}); k = 1; }
+    else if (!pn.length && !l.num && !l.gw && (m = /(?:^|[-–:]\s*|\bNO\.?\s*|\s)([A-Z]{0,5}\d{1,3})\W*$/.exec(u)) && !/^(SV|SM|XY|BW|DP)\d{1,2}$/.test(m[1])) r.nums.push({num:numKey(m[1]), total:null, w:0.6});
+    if (!l.num && !(l.gw && u.length < 16)) r.info.push({t:l.t, w:/POK[EÉ]MON|PROMO/.test(u) || y || k ? 0.7 : 1});
+  });
+  r.lang = (SLAB_LANG.find(x => x[1].test(r.all)) || ['en'])[0];
+  r.q = (r.c ? 1 : 0) + (r.g ? 1 : 0) + (r.gs ? 0.5 : 0) + (N >= 7 ? 1 : 0) + Math.min(1, r.nums.length * 0.4 + r.info.length * 0.15);
+  return r;
+}
+let yearsP = null; const loadYears = () => yearsP = yearsP || getJSON('data/years.json').catch(() => { yearsP = null; return {}; });
+// cards that fit the text of the label: [{c, s}] from the best
+async function slabFind(r, lang, on) {
+  const ja = CJK(lang), Y = await loadYears(); await (ja ? loadAsia(lang) : loadIndex()); on();
+  const names = await nameScores(r.info, 'en', on); on();
+  const flat = r.info.map(l => l.t), all = r.all, code = new Set((all.match(/[A-Z]{1,4}\d{0,2}[A-Z]?/g) || [])), S = new Map(), base = /POK[EÉ]MON\s+GAME|BASE\s+SET/.test(all), promo = /PROMO/.test(all);
+  const list = ja ? AX(lang).setList.concat() : sets; let long = 0;
+  for (const s of list) {
+    await breathe(); on(); const nm = ja ? s.en : s.name, n = flatName(nm); let v = 0;
+    if (n.length >= 7 ? flat.some(t => hasName(t, n)) : n.length >= 2 && new RegExp('(^|[^A-Z])' + n.toUpperCase() + '([^A-Z]|$)').test(all)) v = n.length;
+    if (/^\d+$/.test(String(nm)) && new RegExp('(^|[^\\d/#])' + nm + '([^\\d/]|$)').test(all)) v = 9;
+    if (!ja && s.id === 'base1' && base) v = 12; if (ja && code.has(s.id.toUpperCase())) v = 30;
+    if (!ja && promo && ((s.id === 'svp' && /\bSVP|\bSV\b|SCARLET/.test(all)) || (s.id === 'swshp' && /SWSH|SWORD/.test(all)) || (s.id === 'smp' && /\bSMP?\b|\bSUN\b/.test(all)) || (s.id === 'xyp' && /\bXYP?\b/.test(all)) || (s.id === 'mep' && /\bMEP?\b|MEGA EVOL/.test(all)) || (s.id === 'basep' && /BLACK STAR/.test(all) && r.year < 2004))) v = 25;
+    if (v) { S.set(s.id, v); long = Math.max(long, v); }
+  }
+  const out = [], P = ja ? AX(lang).cards : cardIdx.cards;
+  for (const c of P) {
+    if (c.x) continue; const n = Math.max(names.get(ja ? c.enk : c.k) || 0, ja ? names.get(c.ek) || 0 : 0, ja ? (names.get(c.sp) || 0) * 0.96 : 0), sv = S.get(c.sid) || (!ja && S.get(PARENT[c.sid])) || 0; if (n < 0.7 && !(sv && sv >= long)) continue;
+    let q = 0; const bare = c.num.replace(/^[A-Z]+/, ''), off = ja ? c.s.off : officialOf(c.sid);
+    for (const x of r.nums) { const same = x.num === c.num, dg = !same && x.num.replace(/^[A-Z]+/, '') === bare && (!/^[A-Z]/.test(x.num) || !/^[A-Z]/.test(c.num)); if (!same && !dg) continue; const v = same ? (x.total && off != null && String(off) === x.total ? 3 : 2.3 * x.w) : 1.7 * x.w; if (v > q) q = v; }
+    if (n < 0.7 && !q) continue;
+    const y = Y[(ja ? 'ja:' : '') + c.sid], yd = r.year && y ? Math.abs(y - r.year) : null, s = (n < 0.7 ? 0 : n * 3) + q + (sv ? (sv >= long * 0.98 ? 2.4 : 0.8) : 0) + (yd == null ? 0 : yd === 0 ? 1 : yd === 1 ? 0.3 : -1.5);
+    if (s > 2) out.push({c, s, n, q});
+  }
+  const R = setRank(); return out.sort((a, b) => b.s - a.s || (R[a.c.sid] ?? 999) - (R[b.c.sid] ?? 999)).slice(0, 40);
+}
+const slabSure = L => !!L[0] && L[0].s >= 6 && L[0].q > 0 && L[0].n >= 0.7 && (!L[1] || L[1].s < L[0].s - 0.9);
+// the label alone was not enough: compare the picture of the card under it
+async function slabLook(cv, R, L, lang, on) {
+  const vis = await (CJK(lang) ? loadVisA(lang) : loadVis('en')).catch(() => null); on(); if (!vis) return L;
+  const [x, y, w, h] = R.map(Math.round), c = mkCv(Math.max(20, w), Math.max(20, h)); c.getContext('2d').drawImage(cv, x, y, w, h, 0, 0, c.width, c.height);
+  const p = await pickCrop(c, null, null, true, vis, on); on(); c.width = 0; if (!p) return L;
+  const me = artDesc(p.c), all = visAll(vis, me), by = (CJK(lang) ? AX(lang) : cardIdx).byId, out = L.map(o => { const v = all.of(o.c.id); return Object.assign({}, o, {v, s:o.s + (v == null ? 0 : Math.max(-0.6, (v - 0.4) * 6))}); });
+  visTop(vis, me, 6).forEach(t => { const k = by.get(t.id); if (k && t.s >= 0.72 && !out.some(o => o.c === k)) out.push({c:k, s:(t.s - 0.4) * 6 + (L.length ? 0 : 3), n:0, q:0, v:t.s}); });
+  return out.sort((a, b) => b.s - a.s).slice(0, 40);
+}
+
+// ---- the camera for slabs: reads the label again and again until two frames say the same ----
+const SLAB_R = cv => [cv.width * 0.05, cv.height * 0.03, cv.width * 0.9, cv.height * 0.38];
+function openSlabCam() {
+  camMode = 'slab'; liveLast = null; gs = slEd = null;
+  sheet(`<div class="shd"><span class="grab"></span><h3>Karta v krabičce</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+   <div class="sbd"><div class="cam slabc" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>${torchBtn()}${liveUi()}
+       <label class="camfb" for="slF"><b>${ICON.cam}</b><span>Vyfotit krabičku</span><small>Celá krabička i se štítkem nahoře</small></label></div>
+     <div class="scanbar"><span></span><button type="button" class="shutter" id="shot" aria-label="Vyfotit ručně" disabled></button><label class="btn sm ghost" for="slF">Fotka</label><input type="file" id="slF" accept="image/*" hidden></div>
+     <div id="scanMsg" class="amsg" hidden></div>
+     <div id="scanOut"></div>
+     <ul class="cgtips" id="slTips"><li>Štítek patří nahoru, do vyznačeného pruhu.</li><li>Přečtu firmu, známku, číslo certifikátu i kartu.</li><li>Když se štítek leskne, krabičku trochu nakloň.</li></ul></div>`);
+  startCam(2560, 1920).then(() => sleep(300)).then(() => { if (!$('cam')) return; loadPaddle('en').catch(() => {}); return loadIndex(); }).then(() => loadYears()).catch(() => {});
+}
+async function slabLive() {
+  const L = lvC = {tok:camTok, state:'look', slab:1, V:[], seen:performance.now()}, o = $('scanOut'), live = () => lvC === L && L.tok === camTok && camStream && $('camV');
+  if (o && o.innerHTML.trim()) liveHold(); else liveSay(L, 'Připravuji čtení…', '', true);
+  let P = null; while (live() && !P) { P = await loadPaddle('en').catch(() => null); if (!P && live()) { camMsg('Nejde stáhnout čtení textu. Zkontroluj internet.'); await sleep(4000); } } if (!live()) return; camMsg('');
+  if (L.state === 'look') liveSay(L, 'Zarovnej krabičku do rámečku', '', true);
+  while (live()) {
+    if (L.state !== 'look' || !$('camV').videoWidth) { await sleep(250); continue; }
+    const run = scanRun, V = L.V, on = () => { if (!live() || L.state !== 'look' || run !== scanRun || L.V !== V) throw new Error('stop'); };
+    try {
+      const cv = grabFrame(), T = await slabText(P, cv, SLAB_R(cv), on, 24, 5), r = T.length ? slabParse(T) : null; on();
+      if (!r || !(r.c && r.g) || (!r.nums.length && !r.cert)) { liveSay(L, r && (r.c || r.g || r.cert) ? 'Čtu štítek, podrž ho v klidu' : 'Zarovnej krabičku do rámečku', r && (r.c || r.g) ? 'seen' : ''); if (!r) await sleep(200); continue; }
+      V.push(r); liveSay(L, 'Čtu štítek, podrž ho v klidu', 'seen'); const key = q => [q.c, q.g, q.cert].join('|'), same = V.filter(q => key(q) === key(r)).length;
+      if (!(r.cert && same >= 2) && V.length < 5) continue;
+      if (navigator.vibrate) try { navigator.vibrate(35); } catch {}
+      const R = same >= 2 ? r : slabVote(V, r); R.two = same >= 2; await slabScan(cv, R);
+    } catch (e) { if (e.message !== 'stop') { await sleep(400); if (live() && !padP.latin) P = await loadPaddle('en').catch(() => P); } else await sleep(60); }
+  }
+}
+// several frames that do not agree: the most frequent reading of every part
+function slabVote(V, r) {
+  const most = f => { const m = new Map(); V.forEach(q => { const v = f(q); if (v) m.set(v, (m.get(v) || 0) + 1 + (q.certC || 0) * 0.1); }); return [...m].sort((a, b) => b[1] - a[1])[0]; };
+  const c = most(q => q.c), g = most(q => q.g), n = most(q => q.cert), out = Object.assign({}, r, {nums:V.flatMap(q => q.nums), info:V.flatMap(q => q.info), all:V.map(q => q.all).join(' | ')});
+  if (c) out.c = c[0]; if (g) { out.g = g[0]; out.gs = g[1] >= 2 && V.some(q => q.g === g[0] && q.gs); } if (n) out.cert = n[0]; return out;
+}
+// a photo: the label can be anywhere, so look at the likely place first, then wider, then closer to what was found
+async function slabFromPhoto(P, cv, framed, on) {
+  const W = cv.width, H = cv.height, w = Math.min(W, H * 0.61), h = w / 0.61, X = (W - w) / 2, Y = (H - h) / 2, Z = framed ? [SLAB_R(cv)] : [];
+  Z.push([X, Math.max(0, Y), w, h * 0.42], [0, 0, W, Math.min(H, W * 1.2)]); if (H > W * 1.1) Z.push([0, H * 0.3, W, Math.min(H * 0.7, W)]);
+  let best = null; const good = r => r.c && r.gs && r.cert.length >= 7;
+  const look = async R => { const T = await slabText(P, cv, R, on, 26); if (!T.length) return null; const r = slabParse(T); r.T = T; r.R = R; if (!best || r.q > best.q) best = r; return r; };
+  for (const R of Z) {
+    const r = await look(R); if (r && good(r)) break;
+    if (r && r.q >= 1.5) { const K = r.T.filter(l => l.t.length > 2), x0 = Math.min(...K.map(l => l.x)), x1 = Math.max(...K.map(l => l.x + l.w)), y0 = Math.min(...K.map(l => l.y)), cw = x1 - x0; if (cw > 40 && cw < R[2] * 0.75) { const a = Math.max(0, x0 - cw * 0.15), b = Math.max(0, y0 - cw * 0.12), q = await look([a, b, Math.min(W - a, cw * 1.3), Math.min(H - b, cw * 0.62)]); if (q && good(q)) break; } }
+  }
+  return best;
+}
+async function slabScan(cv, r) {
+  scanStop(); const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }, live = !!r, L = lvC, framed = live || !!(L && L.slab); scanBusy = true; camRest(); gs = slEd = null;
+  if (L) { L.state = 'busy'; liveSay(L, r ? 'Přečteno, hledám kartu…' : 'Čtu štítek…', 'lock', true); }
+  const say = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="load"><span class="spin"></span>${t}</div>`; }; say(r ? 'Hledám kartu…' : 'Čtu štítek…');
+  try {
+    await sleep(30); const P = await loadPaddle('en').catch(e => { if (e.message === 'stop') throw e; return null; }); on();
+    if (!P) { $('scanOut').innerHTML = '<div class="err">Čtení textu se nepodařilo stáhnout. Zkontroluj internet a zkus to znovu.</div>'; return; }
+    if (!r) r = await slabFromPhoto(P, cv, framed, on);
+    if (!r || r.q < 1.2) { $('scanOut').innerHTML = `<div class="scanst"><img src="${thumbOf(cv)}" alt=""><div><b>Štítek jsem nepřečetl</b><p class="mute" style="margin:4px 0 0;font-size:14px">Zkus víc světla, bez odlesku a štítek přes celou šířku fotky.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-gsman>Vyplnit ručně</button></div></div>`; $('scanOut').scrollIntoView({block:'nearest'}); return; }
+    // the number is read twice from slightly different cuts; no check digit on it, so a difference is shown to the person
+    if (!r.two && r.T && r.cert) { const c = r.T.find(l => l.t.replace(/\D/g, '').length >= 6 && slabDig(l.t.toUpperCase().replace(/[\s.\-]/g, '')).replace(/\D/g, '').includes(r.cert.replace(/\D/g, ''))); if (c) { const q = await padRead(P, cv, Math.max(0, c.x - c.h * 0.6) / cv.width, Math.max(0, c.y - c.h * 0.3) / cv.height, (c.w + c.h * 1.2) / cv.width, c.h * 1.6 / cv.height); on(); r.two = slabDig(q.t.toUpperCase()).replace(/\D/g, '').includes(r.cert.replace(/\D/g, '')); } }
+    say('Hledám kartu…'); const lang = r.lang; let F = await slabFind(r, lang, on), sure = slabSure(F);
+    if (!sure) {
+      const K = !framed && r.T ? r.T.filter(l => l.t.length > 2) : [], x0 = Math.min(...K.map(l => l.x)), cw = Math.max(...K.map(l => l.x + l.w)) - x0, yb = Math.min(...K.map(l => l.y)) + cw * 0.3;
+      const R = K.length ? [Math.max(0, x0 - cw * 0.12), Math.min(cv.height * 0.7, yb), 0, 0] : [cv.width * 0.07, cv.height * 0.3, cv.width * 0.86, cv.height * 0.66]; if (K.length) { R[2] = Math.min(cv.width - R[0], cw * 1.24); R[3] = Math.min(cv.height - R[1], cw * 1.6); }
+      F = await slabLook(cv, R, F, lang, on); sure = !!F[0] && (F[0].v || 0) >= 0.7 && F[0].s >= 6 && (!F[1] || F[1].s < F[0].s - 1);
+    }
+    const chk = [!r.c && 'firmu', !(r.g && r.gs) && 'známku', r.cert && !r.two && 'číslo certifikátu', F.length && !sure && 'kartu'].filter(Boolean);
+    gsOpen({thumb:thumbOf(cv), lang, L:F.slice(0, 12), i:F.length ? 0 : -1, r, chk, auth:r.auth}, {c:r.c || settings.slabCo || 'PSA', n:r.n || '', g:r.g || '10', cert:r.cert});
+  } catch (e) { if (e.message !== 'stop' && run === scanRun && $('scanOut')) $('scanOut').innerHTML = '<div class="err">Čtení se nepovedlo. Zkus to prosím znovu.</div>'; }
+  finally { if (run === scanRun) { scanBusy = false; if (lvC && lvC === L) { if (gs) { liveHold(); const o = $('scanOut'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); } else liveHold(); } } }
+}
+// ---- the form with what was read ----
+function gsOpen(g, e) { gs = Object.assign({to:null, vr:null, vs:null, find:!g.L.length}, g); slEd = Object.assign({scan:1, ref:'', id:null, v:''}, e); const t = $('slTips'); if (t) t.hidden = true; gsPick(gs.i); }
+const gsCard = () => gs && gs.L[gs.i] && gs.L[gs.i].c;
+const gsName = x => isJaLoc(x.loc) ? x.name : (x.loc && x.loc.n) || x.name; // the English name of Asian cards: that is what the label says too
+function gsHit() { const c = gsCard(); if (!c) return null; const h = CJK(gs.lang) ? asiaHit(c, gs.lang) : Object.assign({}, withLoc(fromIdx(c), gs.lang)); if (gs.vr) h.vr = gs.vr; return h; }
+// pieces of this card the person already has and that are not graded yet
+function gsFree() { const c = gsCard(); return c ? allRecs().filter(r => r.lang === gs.lang && r.q > slabsOf(r.x).length && (CJK(gs.lang) ? r.x.loc && r.x.loc.id === c.id : r.x.id === c.id)) : []; }
+function gsPick(i) {
+  gs.i = i; gs.vr = gs.vs = null; const c = gsCard(), me = gs; if (i >= 0) { const f = gsFree(); gs.to = f[0] ? f[0].ref : 'new'; } gsDraw(); if (!c) return;
+  (CJK(gs.lang) ? asiaFetch(c) : cardInfo(c.id)).then(d => { if (gs !== me || gsCard() !== c) return; if (!CJK(gs.lang) && d && d.vs) { gs.vs = d.vs; const t = gs.r ? gs.r.all : '', v = d.vs.find(q => q.k !== 'r' && Object.keys(SLAB_VR).some(k => q.n.includes(k) && SLAB_VR[k].test(t))) || (/REVERSE|\bREV\b/.test(t) && d.vs.find(q => q.k === 'r' || /Reverse/.test(q.n))); if (v) gs.vr = {k:v.k, n:v.n, e:v.e}; } slRead(); gsDraw(); }).catch(() => {});
+}
+function gsStrip() {
+  const ja = CJK(gs.lang); if (!gs.L.length) return `<p class="mute" style="margin:8px 0 0;font-size:14px">${gs.q ? 'Nic takového jsem nenašel.' : 'Kartu jsem nepoznal, najdi ji podle jména.'}</p>`;
+  return `<div class="gscs">${gs.L.map((o, i) => { const c = o.c, h = ja ? {id:'ja:' + c.id, image:c.img} : fromIdx(c); return `<button type="button" class="gsc" data-gsi="${i}" aria-pressed="${i === gs.i}">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="" loading="lazy">` : '<i></i>'}<b>${esc(ja ? c.enn || c.n : c.name)}</b><small>#${esc(ja ? c.l : c.localId)} · ${esc(ja ? c.s.name : setNm(c.sid))}</small></button>`; }).join('')}</div>`;
+}
+function gsDraw() {
+  const o = $('scanOut'); if (!o || !gs || !slEd) return; const E = slEd, h = gsHit(), est = h ? slabEst(E, h, gs.lang) : 0, F = gsFree(), st = o.querySelector('.gscs'), sx = st ? st.scrollLeft : 0;
+  const dup = E.cert && allRecs().find(r => slabsOf(r.x).some(s => s.cert === E.cert && s.c === E.c)), dq = document.activeElement && document.activeElement.id, lab = `${E.c === 'X' ? E.n || 'Slab' : E.c} ${gradeN(E.g)}`;
+  o.innerHTML = `<div class="gsf"><div class="scanhd">${gs.thumb ? `<img src="${gs.thumb}" alt="">` : ''}<div><small>${gs.r ? 'Přečetl jsem' : 'Vyplň ručně'}</small><b>${gs.r ? esc(lab) : 'Karta v krabičce'}</b>${h ? `<span style="font-size:14px">${esc(gsName(h))}</span>` : ''}${gs.r ? `<span class="${gs.chk.length ? 'mute' : 'pos'}">${gs.chk.length ? `Zkontroluj ${esc(gs.chk.join(' a '))}.` : 'Všechno sedí, stačí uložit.'}</span>` : ''}</div></div>
+    ${gs.auth ? '<p class="note">Na štítku je jen „Authentic“, bez známky. Vyber ji ručně, nebo ulož kartu jako obyčejnou.</p>' : ''}
+    <div class="gsh"><div class="lab">Karta</div><select id="gsLang" aria-label="Jazyk karty">${LANGS.map(l => `<option value="${l.k}"${l.k === gs.lang ? ' selected' : ''}>${l.c}</option>`).join('')}</select></div>
+    <div id="gsCs">${gsStrip()}</div>
+    ${gs.find ? `<input type="search" id="gsQ" placeholder="Jméno nebo číslo, třeba charizard 4/102" autocomplete="off" aria-label="Najít kartu" value="${esc(gs.q || '')}">` : '<button type="button" class="lnk" data-gsfind>Je to jiná karta</button>'}
+    ${gs.vs && gs.vs.length ? `<div class="field"><label for="gsVr">Verze karty</label><select id="gsVr"><option value="">Obyčejná</option>${gs.vs.map(v => `<option value="${esc(v.k)}"${gs.vr && gs.vr.k === v.k ? ' selected' : ''}>${esc(v.n)}</option>`).join('')}</select></div>` : ''}
+    ${slFields(E, est)}
+    ${F.length ? `<div class="lab" style="margin-top:14px">Který kus to je?</div><div class="chips" style="flex-wrap:wrap;margin-top:8px">${F.slice(0, 3).map(r => `<button type="button" class="chip" data-gsto="${esc(r.ref)}" aria-pressed="${gs.to === r.ref}">${r.own ? 'Už ho mám ve sbírce' : `Z openingu ${fmtDate(r.from)}`}</button>`).join('')}<button type="button" class="chip" data-gsto="new" aria-pressed="${gs.to === 'new'}">Nový kus</button></div>` : ''}
+    ${dup ? '<p class="note" style="color:var(--yel)">Kartu s tímhle číslem certifikátu už ve sbírce máš.</p>' : ''}
+    <button type="button" class="btn fire" style="width:100%;margin-top:14px" data-gssave${h ? '' : ' disabled'}>${h ? 'Uložit do sbírky' : 'Nejdřív vyber kartu'}</button>
+    ${lvC ? '<button type="button" class="btn sm ghost" style="width:100%;margin-top:10px" data-lvnext>Naskenovat znovu</button>' : ''}</div>`;
+  const s2 = o.querySelector('.gscs'); if (s2) s2.scrollLeft = sx; if (dq && $(dq) && dq !== 'gsLang' && dq !== 'gsVr') $(dq).focus({preventScroll:true});
+}
+let gsT = null;
+function gsSearch(q) {
+  gs.q = q; clearTimeout(gsT); const me = gs; gsT = setTimeout(async () => {
+    try { await (CJK(me.lang) ? loadAsia(me.lang) : loadIndex()); } catch { return; } if (gs !== me || me.q !== q) return;
+    const l = kk(q).length < 2 && cjkNorm(q).length < 2 && !parseQ(q).num ? [] : CJK(me.lang) ? searchAsia(q, me.lang) : searchIdx(q);
+    gs.L = l.filter(c => !c.x).slice(0, 24).map(c => ({c, s:0})); slRead(); gs.i = -1; gsDraw(); const i = $('gsQ'); if (i) { i.focus({preventScroll:true}); i.setSelectionRange(q.length, q.length); }
+  }, 250);
+}
+async function gsLang(l) {
+  const me = gs; slRead(); gs.lang = l; if (gs.q) return gsSearch(gs.q); if (!gs.r) return gsDraw(); const run = scanRun;
+  try { const F = await slabFind(gs.r, l, () => { if (gs !== me || run !== scanRun) throw new Error('stop'); }); gs.L = F.slice(0, 12); gs.find = !F.length; gsPick(F.length ? 0 : -1); } catch {}
+}
+async function gsSave() {
+  slRead(); const E = slEd, c = gsCard(), G = gs, h = gsHit(); if (!E || !c) return;
+  const s = {id:uid(), c:E.c, g:E.g, d:todayStr()}; if (E.c === 'X' && E.n) s.n = E.n.slice(0, 16); if (E.cert) s.cert = E.cert.slice(0, 20); if (Number(E.v) > 0) s.v = Math.round(Number(E.v));
+  let ref = G.to, undo; const r = ref && ref !== 'new' ? cgRec(ref) : null; gs = slEd = null;
+  if (r) { const was = slabsOf(r.x), v0 = r.x.vr; r.x.slabs = was.concat(s); if (G.vr && !v0 && (r.own ? r.x.qty : left(r.x)) === 1) r.x.vr = G.vr; r.save(); undo = () => { const q = cgRec(ref); if (!q) return; const l = slabsOf(q.x).filter(y => y.id !== s.id); if (l.length) q.x.slabs = l; else delete q.x.slabs; if (!v0) delete q.x.vr; q.save(); render(); }; }
+  else { const x = CJK(G.lang) ? await addJa(c.id, 'slab', G.lang) : addOwned(c.id, G.lang, 'slab', null, G.vr); if (!x) return; ref = 'own:' + x.uid; x.slabs = slabsOf(x).concat(s); persistOwned(); undo = () => { const q = owned.find(y => y.uid === x.uid); if (!q) return; q.slabs = slabsOf(q).filter(y => y.id !== s.id); if (!q.slabs.length) delete q.slabs; undoAdd(x.uid); render(); }; }
+  settings.slabCo = E.c; if (E.c === 'X') settings.slabN = E.n; save(LS.set, settings);
+  const v = slabVal(s, h, G.lang), nm = gsName(h), o = $('scanOut');
+  if (o) o.innerHTML = `<div class="scanhd">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" alt="">` : ''}<div><small>Uloženo do sbírky</small><b>${esc(slabN(s))}</b><span style="font-size:14px">${esc(nm)}</span>${v ? `<span class="pos">${Number(s.v) > 0 ? '' : '~'}${kc(v)}</span>` : ''}</div></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn fire" style="flex:1" ${lvC ? 'data-lvnext' : 'data-slscan'}>Skenovat další</button><button type="button" class="btn ghost" data-close>Hotovo</button></div>`;
+  toast(`Uloženo: ${slabN(s)} ${nm}`, undo); if (view === 'slaby') renderSlabs();
+}
+function gsDo(d) {
+  if (d.slscan !== undefined) { openSlabCam(); return true; }
+  if (d.slman !== undefined) { camMode = 'slab'; sheet('<div class="shd"><span class="grab"></span><h3>Karta v krabičce</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd"><div id="scanOut"></div></div>'); d = {gsman:''}; }
+  if (d.gsman !== undefined) { scanStop(); gsOpen({thumb:'', lang:'en', L:[], i:-1, r:null, chk:[]}, {c:settings.slabCo || 'PSA', n:settings.slabN || '', g:'10', cert:''}); return true; }
+  if (!gs) return false;
+  if (d.gsi != null) { slRead(); gsPick(+d.gsi); return true; }
+  if (d.gsfind !== undefined) { slRead(); gs.find = true; gsDraw(); const i = $('gsQ'); if (i) i.focus(); return true; }
+  if (d.gsto) { slRead(); gs.to = d.gsto; gsDraw(); return true; }
+  if (d.gssave !== undefined) { gsSave(); return true; }
+  return false;
+}
+// ---- the page: everything in slabs ----
+function renderSlabs() {
+  const A = allRecs().flatMap(r => slabsOf(r.x).slice(0, Math.max(0, r.q)).map(s => ({r, s, v:slabVal(s, r.x, r.lang)}))).sort((a, b) => b.v - a.v), n = A.length, sum = A.reduce((t, a) => t + a.v, 0), by = {}; A.forEach(a => by[slabCo(a.s)] = (by[slabCo(a.s)] || 0) + 1);
+  const raw = A.reduce((t, a) => t + (rawValue(a.r.x, a.r.lang) || 0), 0), btn = `<button type="button" class="btn fire" data-slscan>${ICON.cam} Naskenovat krabičku</button>`;
+  $('v-slaby').innerHTML = `<div class="hhead"><h1>Gradované karty</h1>${n ? btn : ''}</div>
+    ${n ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Hodnota</span><b>~${kc(sum)}</b></div><div class="kpi"><span>Bez krabiček by stály</span><b>${kc(raw)}</b></div></div>
+      ${`<p class="mute" style="margin:0 0 12px;font-size:14px">${n} ${plural(n, 'karta', 'karty', 'karet')} v krabičce: ${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${esc(k)} ${c}`).join(' · ')}</p>`}
+      <div class="grl">${A.map(({r, s, v}) => { const x = r.x; return `<div class="grw"><button type="button" class="gcard" data-cgshow="${esc(r.ref)}">${imgOf(x) ? `<img src="${esc(imgSrc(imgOf(x)))}" data-cid="${esc(x.id)}" alt="" loading="lazy">` : '<i></i>'}<span><b>${esc(gsName(x))}</b><small>${esc(r.sn)} · #${esc((x.loc && x.loc.l) || x.localId || '')}${r.lang !== 'en' ? ' · ' + esc(langOf(r.lang).c) : ''}</small><small>${Number(s.v) > 0 ? 'tvoje cena' : 'odhad'}${s.cert ? ` · č. ${esc(s.cert)}` : ''}</small></span></button><div class="ga"><span class="slt s${esc(s.c)}">${esc(slabCo(s))} <b>${esc(gradeN(s.g))}</b></span><b>${v ? (Number(s.v) > 0 ? '' : '~') + kc(v) : '–'}</b></div></div>`; }).join('')}</div>
+      <p class="note">Ceny s vlnovkou jsou odhad z ceny karty bez krabičky. Přesnou cenu si zapíšeš v detailu karty.</p>`
+    : `<div class="emptyb"><h3>Zatím žádná karta v krabičce</h3><p>Vyfoť kartu od PSA, CGC, Beckettu nebo jiné firmy. Ze štítku přečtu známku, číslo certifikátu i to, která karta to je.</p>${btn}<p style="margin:14px 0 0"><button type="button" class="lnk" data-slman>Vyplnit ručně</button></p></div>`}`;
 }
 
 // ---------------- BOXES: buy, open, keep or sell ----------------
@@ -4668,6 +4937,7 @@ function render() {
   else if (view === 'sady') renderSets();
   else if (view === 'wishlist') renderWish();
   else if (view === 'grading') renderGrading();
+  else if (view === 'slaby') renderSlabs();
   else if (view === 'statistiky') renderStats();
   else if (view === 'boxy') renderBoxy();
   else if (view === 'mojeboxy') renderMyBoxes();

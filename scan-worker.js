@@ -6,6 +6,7 @@ const F = {
   live:({im, s}) => [V.live(im, s)],
   card:({im, cam, quad, W, H, own}) => { const r = V.card(im, cam, quad, W, H, own); return r ? [r, [r.im.d.buffer]] : [null]; },
   measure:({im, quad, cam, o}) => { const r = V.measure(im, quad, cam, o); return [r, [r.c.d.buffer]]; },
+  text:({im, sk}) => [V.text(im, sk)],
   shapes:({im, refs, o}) => [V.shapes(im, refs, o)],
   load:async ({k, ort:url}) => {
     if (!self.ort) importScripts(url + 'ort.wasm.min.js');
