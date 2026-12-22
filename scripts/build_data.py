@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Denní data pro Deník openingů: ceny sealed produktů (TCGplayer přes tcgcsv.com),
+"""Denní data pro Deník openingů: ceny zavřených produktů (Cardmarket, veřejný ceník),
 nejdražší karty a pohyby cen (TCGdex / Cardmarket), novinky (PokeBeach, Google News).
 Výstup: data/sealed.json a data/live.json. Spouští GitHub Action jednou denně."""
-import json, re, subprocess, sys, time, unicodedata, html, datetime as dt
+import io, json, re, subprocess, sys, tarfile, time, unicodedata, html, datetime as dt
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree as ET
 import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_prices import fair
+from build_prices import DB, GUIDE, fair
+from build_boxes import NONS
 
 UA = 'denik-openingu/1.0 (+https://github.com/davezito000/openingy)'
 TCGDEX = 'https://api.tcgdex.net/v2/en'
@@ -22,11 +23,11 @@ def get(url, tries=4, raw=False):
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': '*/*'})
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=90) as r:
                 b = r.read()
         except Exception:
             try:
-                b = subprocess.run(['curl', '-s', '-L', '-m', '40', '-A', UA, url], capture_output=True, check=True).stdout
+                b = subprocess.run(['curl', '-s', '-L', '-m', '90', '-A', UA, url], capture_output=True, check=True).stdout
             except Exception:
                 b = b''
         if b:
@@ -46,97 +47,61 @@ def toks(s):
 
 # ---------- rates ----------
 def rates():
-    d = get('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=CZK,USD') or {}
-    eur_czk = d.get('rates', {}).get('CZK', 25.0); eur_usd = d.get('rates', {}).get('USD', 1.08)
-    return eur_czk, eur_czk / eur_usd
+    d = get('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=CZK') or {}
+    return d.get('rates', {}).get('CZK', 25.0)
 
 # ---------- sealed products ----------
-ALIAS = {'base1': 'Base Set', 'sm1': 'SM Base Set', 'xy1': 'XY Base Set', 'sv01': 'SV01: Scarlet & Violet Base Set', 'swsh1': 'SWSH01: Sword & Shield Base Set',
-         'bw1': 'Black and White', 'dp1': 'Diamond and Pearl', 'me01': 'ME01: Mega Evolution', 'hgss1': 'HeartGold SoulSilver', 'pl1': 'Platinum'}
-SERIES_WORDS = {'scarlet', 'violet', 'sword', 'shield', 'sun', 'moon', 'xy', 'black', 'white', 'mega', 'evolution', 'sv', 'swsh', 'sm', 'bw', 'me', 'diamond', 'pearl', 'platinum', 'heartgold', 'soulsilver', 'ex', 'set', 'unlimited'}
-
-def classify(name):
-    n = name.lower()
-    if re.search(r'carton|\bcase\b|\bdisplay\b', n): return None
-    if re.search(r'code card|\bcase\b|set of|\[set|bundle of|display(?! box)|sam\'s club|costco|walmart|target|half booster box|\bjumbo\b|sticker|binder|poster|figure|stacking|deck|tech sticker|art bundle|build & battle|prerelease|blister exclusives|international version\)\s*$', n):
-        # keep normal tins (international version) – only drop when explicitly multi/retail variants
-        if 'tin' in n and 'case' not in n and 'set of' not in n and 'display' not in n and 'code card' not in n and 'mini tin 4-pack' not in n: pass
-        else: return None
-    if 'pokemon center' in n and 'elite trainer box' in n: return 'pcetb'
-    if 'elite trainer box' in n: return 'etb'
-    if re.search(r'(enhanced )?booster box', n) and 'collection' not in n: return 'box'
-    if 'booster bundle' in n: return 'bundle'
-    if 'sleeved booster' in n: return 'sleeved'
-    if re.search(r'3[- ]pack blister|three booster|3 booster blister', n): return 'blister3'
-    if re.search(r'checklane|1[- ]pack blister|single pack blister', n): return 'checklane'
-    if 'mini tin' in n: return 'minitin'
-    if re.search(r'ultra[- ]premium collection', n): return 'upc'
-    if 'premium collection' in n: return 'premium'
-    if re.search(r'\btin\b', n): return 'tin'
-    if re.search(r'booster pack\b', n) and 'collection' not in n and 'art' not in n: return 'pack'
-    if re.search(r'collection|\bex box\b|\bv box\b|box\b', n): return 'collection'
+def classify(x):
+    """product of one set in the Cardmarket catalogue -> kind used in the app; None = not something with packs of this set"""
+    n, c = x['name'], x['categoryName']
+    if re.search(r"\bempty\b|\bcase\b|\bdisplay$|combo|\bset of\b|us version|pokémon center version|\((3|5|6|10|18) |fun pack|sampling|dollar tree|sam's club|costco|\d-pack mini tin|mini tin bundle|build & battle|jumbo|\bcoin\b", n, re.I): return None
+    n = re.sub(r'\s*[\[(][^\])]*[\])]$', '', n)
+    if re.search(r'Elite Trainer Box( Plus)?$', n): return 'pcetb' if 'Pokémon Center' in n else 'etb'
+    if c == 'Pokémon Display': return 'box' if n.endswith('Booster Box') else 'bundle' if n.endswith('Booster Bundle') else None
+    if c == 'Pokémon Booster': return None if 'Classic Collection' in n else 'sleeved' if n.endswith('Sleeved Booster') else 'pack' if n.endswith(' Booster') else None
+    if c == 'Pokémon Blisters': return 'blister3' if re.search(r'3-Pack', n) else 'checklane' if re.search(r'Checklane|1-Pack', n) else 'collection' if n.endswith('Collection') else None
+    if c == 'Pokémon Tins': return 'minitin' if n.endswith('Mini Tin') else 'tin' if n.endswith('Tin') else None
+    if c == 'Pokémon Box Set':
+        if re.search(r'Ultra[- ]Premium Collection$', n): return 'upc'
+        if re.search(r'Premium (\w+ ){0,2}Collection$', n): return 'premium'
+        return 'collection' if re.search(r'(Collection|\b(ex|EX|GX|V|VMAX|VSTAR|Surprise) Box)$', n) else None
     return None
 
 def median(v):
     v = sorted(v); n = len(v)
     return None if not n else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2)
 
-def build_sealed(tsets, usd_czk):
-    groups = (get('https://tcgcsv.com/tcgplayer/3/groups') or {}).get('results', [])
-    by_name = []
-    for g in groups:
-        base = re.sub(r'^[A-Z]{1,4}\d*[a-z]?(\.\d)?\s*[:\-–]\s*', '', g['name'])
-        by_name.append((g, toks(base), g['name']))
-    out, used = {}, {}
-    gname = {g['name']: g for g in groups}
+def expansions():
+    """set id -> number of its expansion on Cardmarket"""
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(get(DB, raw=True)), mode='r:gz') as t:
+        for m in t:
+            p = m.name.split('/')[1:]
+            if not (m.isfile() and len(p) == 3 and p[0] == 'data' and p[2].endswith('.ts')): continue
+            s = t.extractfile(m).read().decode('utf-8', 'replace')
+            i = re.search(r'^\s*[\'"]?id[\'"]?:\s*[\'"]([^\'"]+)', s, re.M); c = re.search(r'cardmarket:\s*(\d+)', s)
+            if i and c: out[i.group(1)] = int(c.group(1))
+    return out
+
+def build_sealed(tsets, eur_czk):
+    X = expansions(); N = (get(NONS) or {}).get('products', []); G = {g['idProduct']: g for g in (get(GUIDE) or {}).get('priceGuides', [])}
+    if len(N) < 4000 or len(G) < 30000: raise SystemExit('ceník Cardmarketu je podezřele malý, nic neměním')
+    by, name = {}, {}
+    for x in N: by.setdefault(x['idExpansion'], []).append(x); name[norm(x['name'])] = x['idExpansion']
+    out = {}
     for s in tsets:
         if s['id'] in CHILD: continue
-        if s['id'] in ALIAS:
-            g = gname.get(ALIAS[s['id']])
-            if g: used.setdefault(g['groupId'], []).append(s['id'])
-            continue
-        a = toks(s['name'])
-        if not a: continue
-        best, bs = None, (9, 99)
-        allow = toks(s.get('serie') or '') | {'base', 'set', 'expansion', 'unlimited'}
-        for g, b, full in by_name:
-            if re.search(r'classic collection|trainer gallery|galarian gallery|shiny vault|radiant collection|promo|code card|deck|jumbo|league', full, re.I) and not re.search(r'classic collection|trainer gallery|galarian gallery|shiny vault|radiant collection|promo', s['name'], re.I):
-                continue
-            if not a <= b: continue
-            key = (len(b - a - allow), 0 if b == a else 1, len(b))
-            if key < bs: bs, best = key, g
-        if best is not None and bs[0] == 0:
-            used.setdefault(best['groupId'], []).append(s['id'])
-    if '-v' in sys.argv:
-        gn = {g['groupId']: g['name'] for g in groups}
-        for gid, l in used.items(): print(f"  {', '.join(l):18} <- {gn[gid]}", file=sys.stderr)
-    print('sealed: matched', sum(len(v) for v in used.values()), 'of', sum(1 for s in tsets if s['id'] not in CHILD), file=sys.stderr)
-    def fetch(gid):
-        p = get(f'https://tcgcsv.com/tcgplayer/3/{gid}/products'); r = get(f'https://tcgcsv.com/tcgplayer/3/{gid}/prices')
-        return gid, (p or {}).get('results', []), (r or {}).get('results', [])
-    with ThreadPoolExecutor(8) as ex:
-        res = list(ex.map(fetch, list(used)))
-    cards_us = {}
-    for gid, prods, prices in res:
-        pm = {}
-        for x in prices:
-            if x.get('marketPrice') or x.get('midPrice'):
-                pm.setdefault(x['productId'], x.get('marketPrice') or x.get('midPrice'))
-        buckets = {}
-        for p in prods:
-            if any(e.get('name') == 'Number' for e in p.get('extendedData', [])): continue
-            k = classify(p['name'])
-            if not k or p['productId'] not in pm: continue
-            buckets.setdefault(k, []).append((pm[p['productId']], p['name']))
-        if not buckets: continue
+        e = X.get(s['id']) or name.get(norm(s['name'] + ' Booster')) or name.get(norm(s['name'] + ' Booster Box')); buckets = {}
+        for x in by.get(e, []):
+            k = classify(x); v = k and fair(G.get(x['idProduct']))
+            if v: buckets.setdefault(k, []).append(v)
         entry = {}
         for k, l in buckets.items():
-            vals = sorted(x[0] for x in l); vals = [v for v in vals if v <= vals[0] * 3]  # drop cases/cartons that slipped through
-            usd = median(vals)
-            if usd and usd > 0.5:
-                entry[k] = {'usd': round(usd, 2), 'czk': int(round(usd * usd_czk / 10.0) * 10), 'n': len(l)}
-        for sid in used[gid]:
-            out[sid] = entry
+            l = sorted(l); v = median([y for y in l if y <= l[0] * 3])
+            if v > 0.5: entry[k] = {'eur': round(v, 2), 'czk': int(round(v * eur_czk / 10.0) * 10), 'n': len(l)}
+        if 'sleeved' in entry and 'pack' in entry and not 0.7 <= entry['sleeved']['eur'] / entry['pack']['eur'] <= 2: del entry['sleeved']  # one odd sale
+        if entry: out[s['id']] = entry
+    print('sealed:', len(out), 'of', sum(1 for s in tsets if s['id'] not in CHILD), file=sys.stderr)
     return out
 
 # ---------- cards ----------
@@ -144,14 +109,9 @@ def card(cid):
     d = get(f'{TCGDEX}/cards/{cid}')
     if not d: return None
     cm = (d.get('pricing') or {}).get('cardmarket') or {}
-    tp = (d.get('pricing') or {}).get('tcgplayer') or {}
-    usd = None
-    for k, v in tp.items():
-        if isinstance(v, dict) and v.get('marketPrice'):
-            usd = max(usd or 0, v['marketPrice'])
     e = fair(cm)
     return {'id': cid, 'n': d.get('name'), 'img': d.get('image'), 'r': d.get('rarity'), 'l': d.get('localId'),
-            'e': e, 'e7': cm.get('avg7') or cm.get('avg7-holo'), 'e30': cm.get('avg30') or cm.get('avg30-holo'), 'usd': usd}
+            'e': e, 'e7': cm.get('avg7') or cm.get('avg7-holo'), 'e30': cm.get('avg30') or cm.get('avg30-holo')}
 
 def set_cards(sid):
     ids = set()
@@ -196,7 +156,7 @@ def news():
     return out[:24]
 
 def main():
-    eur_czk, usd_czk = rates()
+    eur_czk = rates()
     sets = get(f'{TCGDEX}/sets?sort:field=releaseDate&sort:order=DESC') or []
     sets = [s for s in sets if not POCKET.match(s['id'])]
     info = {}
@@ -207,7 +167,7 @@ def main():
         for sid, rd, ser in ex.map(det, sets): info[sid] = (rd, ser)
     for s in sets: s['releaseDate'], s['serie'] = info.get(s['id'], (None, None))
     sets.sort(key=lambda s: s.get('releaseDate') or '', reverse=True)
-    sealed = build_sealed(sets, usd_czk)
+    sealed = build_sealed(sets, eur_czk)
     today = dt.date.today().isoformat()
     main_sets = [s for s in sets if s['id'] not in CHILD and not SKIP_SET.search(s['name']) and (s.get('releaseDate') or '') <= today][:12]
     upcoming = [{'id': s['id'], 'name': s['name'], 'date': s['releaseDate'], 'logo': s.get('logo')} for s in sets if (s.get('releaseDate') or '') > today]
@@ -235,10 +195,6 @@ def main():
     for c in pool: c['ch'] = round((c['e7'] - c['e30']) / c['e30'] * 100, 1)
     up = sorted([c for c in pool if c['ch'] > 3], key=lambda c: -c['ch'])[:8]
     down = sorted([c for c in pool if c['ch'] < -3], key=lambda c: c['ch'])[:8]
-    both = [c for c in cards.values() if c['e'] and c['usd'] and c['e'] >= 10]
-    for c in both: c['eu_czk'] = round(c['e'] * eur_czk); c['us_czk'] = round(c['usd'] * usd_czk); c['diff'] = round((c['eu_czk'] - c['us_czk']) / c['us_czk'] * 100)
-    cheaper_eu = sorted([c for c in both if c['diff'] < -10], key=lambda c: c['diff'])[:8]
-    cheaper_us = sorted([c for c in both if c['diff'] > 10], key=lambda c: -c['diff'])[:8]
     top_all = sorted([c for c in cards.values() if c['e']], key=lambda c: -c['e'])[:12]
     setname = {s['id']: s['name'] for s in sets}
     for c in cards.values(): c['s'] = setname.get(c['id'].rsplit('-', 1)[0], '')
@@ -248,9 +204,9 @@ def main():
         for k in ('box', 'bundle', 'etb', 'pack'):
             if k in s['sealed']:
                 ppp.append({'id': s['id'], 'name': s['name'], 'via': k, 'czk': round(s['sealed'][k] / packs[k])}); break
-    live = {'t': int(time.time()), 'eurCzk': eur_czk, 'usdCzk': usd_czk, 'sets': live_sets, 'top': top_all, 'up': up, 'down': down,
-            'cheaperEU': cheaper_eu, 'cheaperUS': cheaper_us, 'perPack': sorted(ppp, key=lambda x: x['czk']), 'upcoming': upcoming[:8], 'news': news()}
-    json.dump({'t': int(time.time()), 'usdCzk': usd_czk, 'sets': sealed}, open('data/sealed.json', 'w'), separators=(',', ':'), ensure_ascii=False)
+    live = {'t': int(time.time()), 'eurCzk': eur_czk, 'sets': live_sets, 'top': top_all, 'up': up, 'down': down,
+            'perPack': sorted(ppp, key=lambda x: x['czk']), 'upcoming': upcoming[:8], 'news': news()}
+    json.dump({'t': int(time.time()), 'sets': sealed}, open('data/sealed.json', 'w'), separators=(',', ':'), ensure_ascii=False)
     json.dump(live, open('data/live.json', 'w'), separators=(',', ':'), ensure_ascii=False)
     print('sealed sets', len(sealed), 'live sets', len(live_sets), 'cards', len(cards), 'news', len(live['news']), 'upcoming', len(live['upcoming']))
 

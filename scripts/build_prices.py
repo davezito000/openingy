@@ -2,12 +2,12 @@
 """Vývoj cen karet pro grafy v Deníku openingů.
 
 python scripts/build_prices.py <složka>                 denní běh: přidá dnešní ceny (Cardmarket, veřejný ceník)
-python scripts/build_prices.py <složka> --backfill DIR  jednorázově: rok zpětně z archivu tcgcsv.com (rozbalené dny v DIR)
+python scripts/build_prices.py <složka> --eu DIR        jednorázově: vývoj zpětně ze starších ceníků Cardmarketu (DIR/*.json.gz z web.archive.org)
 
 Výstup: <složka>/en/<sada>.json a <složka>/ja/<sada>.json = {"d": [dny], "r": první den skutečných cen, "c": {číslo karty: [centy EUR | null]}}
 Složka je větev `prices` (jediný commit, přepisuje se každý den, aby repozitář nerostl).
-Zpětná část: tvar křivky z USA (TCGplayer), výška srovnaná podle 30denního průměru na Cardmarketu."""
-import datetime as dt, io, json, os, re, subprocess, sys, tarfile, time, urllib.request
+Zpětná část: ceníky Cardmarketu uložené ve web.archive.org; před "r" jich je jen pár."""
+import datetime as dt, gzip, io, json, os, re, subprocess, sys, tarfile, time, urllib.request
 from collections import defaultdict
 
 UA = 'denik-openingu/1.0 (+https://github.com/davezito000/openingy)'
@@ -98,27 +98,30 @@ def dump(path, h):
         f.write('{"d":' + json.dumps(h['d'], separators=(',', ':')) + ',"r":' + json.dumps(h['r']) + ',"c":{\n')
         f.write(',\n'.join(json.dumps(k, ensure_ascii=False) + ':' + json.dumps(v, separators=(',', ':')) for k, v in sorted(h['c'].items())) + '\n}}\n')
 
-def tcg_day(folder):
-    """product -> market price; the plain / holo print has priority over reverse and first edition"""
-    P = {}
-    for cat in ('3', '85'):
-        base = os.path.join(folder, cat)
-        for g in os.listdir(base) if os.path.isdir(base) else []:
-            try: rows = json.load(open(os.path.join(base, g, 'prices'), encoding='utf-8'))['results']
-            except Exception: continue
-            for r in rows:
-                v = r.get('marketPrice') or r.get('midPrice')
-                if v: P.setdefault(r['productId'], {})[r['subTypeName']] = v
-    return P
+def archive(folder, day):
+    """older price lists: [(day, {product: price})]; the first list after a long gap also gives the month before it (its 30 day average)"""
+    o = {}
+    for f in sorted(os.listdir(folder)):
+        if not f.endswith('.json.gz'): continue
+        g = json.loads(gzip.open(os.path.join(folder, f)).read()); d = g['createdAt'][:10]
+        if d < day and len(g['priceGuides']) > 20000: o[d] = g['priceGuides']
+    L, last = [], None
+    for d in sorted(o):
+        a = dt.date.fromisoformat(d)
+        if not last or (a - last).days > 30: L.append(((a - dt.timedelta(days=15)).isoformat(), {x['idProduct']: v for x in o[d] for v in [pick(x, ['avg30', 'avg30-holo'])] if v}))
+        L.append((d, {x['idProduct']: v for x in o[d] for v in [fair(x)] if v})); last = a
+    return L
 
-def sub(p, ty):
-    if not p: return None
-    for k in (('Reverse Holofoil',) if ty == 'reverse' else ()) + ('Normal', 'Holofoil', 'Unlimited', 'Unlimited Holofoil', '1st Edition', '1st Edition Holofoil'):
-        if k in p: return p[k]
-    return next(iter(p.values()))
+def dense(L):
+    """the day since which there are prices without a long gap"""
+    r = L[-1][0]
+    for d, _ in reversed(L):
+        if (dt.date.fromisoformat(r) - dt.date.fromisoformat(d)).days > 30: break
+        r = d
+    return r
 
 def main():
-    out = sys.argv[1]; back = sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == '--backfill' else None
+    out = sys.argv[1]; back = sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == '--eu' else None
     g = json.loads(get(GUIDE)); G = {x['idProduct']: x for x in g['priceGuides']}; day = g['createdAt'][:10]; today = dt.date.fromisoformat(day)
     C = cards(get(DB)); had = os.path.isfile(os.path.join(out, 'index.json'))
     print(f'ceník {day}: {len(G)} produktů, {len(C)} karet s číslem produktu')
@@ -130,27 +133,20 @@ def main():
         if e: now[k] = (round(e * 100), gd, ty, tp)
     if len(now) < 20000: raise SystemExit('podezřele málo cen, nic neměním')
     if back:
-        days = sorted(x for x in os.listdir(back) if re.fullmatch(r'\d{4}-\d\d-\d\d', x) and x < day); T = {d: tcg_day(os.path.join(back, d)) for d in days}
-        a7 = (today - dt.timedelta(days=3)).isoformat(); n = 0
+        A = archive(back, day); r0 = dense(A); n = 0
         for k, (c, gd, ty, tp) in now.items():
-            m30 = pick(gd, ['avg30', 'avg30-holo']); m7 = pick(gd, ['avg7', 'avg7-holo'])
-            if m7: seed[k][a7] = round(m7 * 100)
-            s = {d: sub(T[d].get(tp), ty) for d in days} if tp else {}; s = {d: v for d, v in s.items() if v and d < a7}
-            last = [v for d, v in s.items() if (today - dt.date.fromisoformat(d)).days <= 32]
-            if not last: continue
-            r = (m30 or c / 100) / (sum(last) / len(last))
-            if not 1 / 6 <= r <= 6: continue  # not the same product
-            n += 1
-            for d, v in s.items(): seed[k][d] = round(v * r * 100)
-        print(f'zpětně {len(days)} dní, {n} karet')
+            for d, P in A:
+                if gd['idProduct'] in P: seed[k][d] = round(P[gd['idProduct']] * 100)
+            n += k in seed
+        print(f'zpětně {len(A)} dní, souvisle od {r0}, {n} karet')
     sets = defaultdict(list)
     for k in now: sets[k[:2]].append(k)
     for (lang, st), ks in sets.items():
         path = os.path.join(out, lang, st + '.json'); h = load(path) or {'d': [], 'r': day, 'c': {}}
-        if back: h = {'d': [], 'r': day, 'c': {}}
-        H = {n: dict(zip(h['d'], v)) for n, v in h['c'].items()}
+        H = {n: {d: v for d, v in zip(h['d'], x) if not back or d >= h['r']} for n, x in h['c'].items()}  # the older part was only estimated
+        if back: h['r'] = r0
         for k in ks:
-            x = H.setdefault(k[2], {}); x.update(seed.get(k, {})); x[day] = now[k][0]
+            x = H.setdefault(k[2], {}); x.update({d: v for d, v in seed.get(k, {}).items() if d not in x}); x[day] = now[k][0]
         days = keep({d for x in H.values() for d in x}, today)
         dump(path, {'d': days, 'r': h['r'], 'c': {n: [x.get(d) for d in days] for n, x in H.items() if any(x.get(d) for d in days)}})
     with open(os.path.join(out, 'index.json'), 'w') as f: json.dump({'day': day, 'en': sorted(s for l, s in sets if l == 'en'), 'ja': sorted(s for l, s in sets if l == 'ja')}, f, separators=(',', ':'))

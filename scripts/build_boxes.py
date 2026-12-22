@@ -2,7 +2,7 @@
 """Data pro poradce boxů a ETB a pro otevírání nanečisto.
 
 python scripts/build_boxes.py <složka>                 denní běh: dnešní ceny (Cardmarket) + hodnota průměrného balíčku
-python scripts/build_boxes.py <složka> --backfill DIR  jednorázově: vývoj zpětně z archivu tcgcsv.com (rozbalené dny v DIR)
+python scripts/build_boxes.py <složka> --eu DIR        jednorázově: vývoj zpětně ze starších ceníků Cardmarketu (DIR/*.json.gz)
 
 Výstup: <složka>/boxes.json   ceny zavřených produktů, jejich vývoj, hodnota balíčku, typický vývoj podle stáří sady
         <složka>/open/<sada>.json   karty podle rarity s cenou a šancí (pro simulaci)"""
@@ -10,7 +10,7 @@ import datetime as dt, json, math, os, re, sys, tarfile, io
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_prices import DB, GUIDE, fair, get, keep, load, pick
+from build_prices import DB, GUIDE, archive, dense, fair, get, keep, load, pick
 
 NONS = 'https://downloads.s3.cardmarket.com/productCatalog/productList/products_nonsingles_6.json'
 SER = {'Sword & Shield': 'swsh', 'Scarlet & Violet': 'sv', 'Mega Evolution': 'me'}
@@ -35,15 +35,6 @@ def kind(n, cat):
     if n.endswith('Ultra-Premium Collection'): return 'upc'
     if 'Display' in cat: return 'box' if re.search(r'Booster Box$', n) else 'bundle' if re.search(r'Booster Bundle$', n) else None
     if cat == 'Pokémon Booster' and n.endswith(' Booster') and 'Classic Collection' not in n: return 'pack'
-    return None
-
-def us_kind(n):
-    if re.search(r'\bempty\b|\bcase\b|display|code card|half|sleeved|blister|set of|costco|sam\'s|jumbo|art bundle|\[set', n, re.I): return None
-    if re.search(r'Elite Trainer Box', n): return 'pcetb' if re.search(r'Pok[eé]mon Center', n) else 'etb'
-    if re.search(r'Ultra[- ]Premium Collection', n, re.I): return 'upc'
-    if re.search(r'(Enhanced )?Booster Box$', n): return None if 'Enhanced' in n else 'box'
-    if re.search(r'Booster Bundle$', n): return 'bundle'
-    if re.search(r'Booster Pack$', n): return 'pack'
     return None
 
 def database(blob):
@@ -93,49 +84,19 @@ def pools(sid, S, rates, G):
         if not x['c']: x['c'] = [[(S[s]['id'] if name != 'Classic Collection' else '30th-c') + '-' + c['l'], c['n'], round((price(c, foil) or 0) * 100)] for c in L]
     return [dict(x, p=round(x['p'], 6)) for x in out.values()]
 
-def backfill(root, S, P, today):
-    """vývoj zavřených produktů z USA, výškou srovnaný na dnešní Cardmarket; a typický růst podle stáří"""
-    days = sorted(x for x in os.listdir(root) if re.fullmatch(r'\d{4}-\d\d-\d\d', x)); ids = {}
-    def prods(s): return s['id'], json.loads(get(f"https://tcgcsv.com/tcgplayer/3/{s['tp']}/products"))['results']
-    with ThreadPoolExecutor(5) as ex:
-        for sid, L in ex.map(prods, [s for s in S.values() if s['id'] in P and s['tp']]):
-            for x in L:
-                k = us_kind(x['name'])
-                if k and not any(e.get('name') == 'Number' for e in x.get('extendedData', [])): ids.setdefault((sid, k), []).append((x['productId'], x['name']))
-    us = defaultdict(dict)
-    for d in days:
-        for (sid, k), l in ids.items():
-            try: rows = json.load(open(os.path.join(root, d, '3', S[sid]['tp'], 'prices'), encoding='utf-8'))['results']
-            except Exception: continue
-            pr = {r['productId']: r.get('marketPrice') or r.get('midPrice') for r in rows}; v = [pr[i] for i, _ in l if pr.get(i)]
-            if v: us[(sid, k)][d] = min(v)
-    hist = {}
-    for (sid, k), s in us.items():
-        now = P.get(sid, {}).get(k); last = [v for d, v in s.items() if (today - dt.date.fromisoformat(d)).days <= 21]
-        if not now or not last: continue
-        r = now['p'] / (sum(last) / len(last))
-        if 1 / 3 <= r <= 3: hist[(sid, k)] = {d: round(v * r, 2) for d, v in s.items()}
-        else: print('  ! nesedí', sid, k, now['p'], last[-1], [n for _, n in ids[(sid, k)]])
-    # how much the same kind of product gained in 12 months, by the age of its set; (the growth of one box says nothing about its next year)
-    grow, early = defaultdict(list), defaultdict(list)
-    for (sid, k), s in us.items():
-        rel = dt.date.fromisoformat(S[sid]['d']); D = [(dt.date.fromisoformat(d), v) for d, v in sorted(s.items())]
-        for a, va in D:
-            age = (a - rel).days / 30.44; b = min(D, key=lambda x: abs((x[0] - a).days - 365))
-            if age >= 1 and abs((b[0] - a).days - 365) <= 20: grow[k].append((age, b[1] / va - 1))
-        first = next((v for a, v in D if 20 <= (a - rel).days <= 60), None)  # price a month after release = 1
-        if first: early[k] += [((a - rel).days / 30.44, v / first) for a, v in D if 1 <= (a - rel).days / 30.44 <= 13]
-    qs = lambda v: [round(sorted(v)[len(v) * q // 4], 3) for q in (1, 2, 3)] if len(v) >= 12 else None
-    curve = {k: {'y': [qs([g for a, g in L if 12 * y - 4 <= a < 12 * y + 16]) for y in range(6)], 'm': [(qs([x for a, x in early[k] if m - 1.5 <= a <= m + 1.5]) or [None] * 3)[1] for m in range(1, 13)]} for k, L in grow.items() if k != 'upc'}
-    return hist, curve
+def grown(h, day, rel):
+    """growth of one product per year: against the price about a year ago, otherwise against the closest older one"""
+    t = dt.date.fromisoformat(day); o = [(abs((t - dt.date.fromisoformat(d)).days - 365), (t - dt.date.fromisoformat(d)).days, v) for d, v in h.items() if v and (t - dt.date.fromisoformat(d)).days >= 300 and (dt.date.fromisoformat(d) - rel).days > 30]
+    if not o or not h.get(day): return None
+    _, n, v = min(o); return (h[day] / v) ** (365 / n) - 1
 
 def main():
-    out = sys.argv[1]; back = sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == '--backfill' else None
+    out = sys.argv[1]; back = sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == '--eu' else None
     g = json.loads(get(GUIDE)); G = {x['idProduct']: x for x in g['priceGuides']}; day = g['createdAt'][:10]; today = dt.date.fromisoformat(day)
     S = database(get(DB)); NS = json.loads(get(NONS))['products']; path = os.path.join(out, 'boxes.json'); old = load(path)
     rates = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pull_rates.json'), encoding='utf-8'))
     if len(S) < 40 or len(NS) < 4000: raise SystemExit('podezřele málo dat, nic neměním')
-    if not back and not old: raise SystemExit('chybí dosavadní vývoj cen boxů, nic neměním')
+    if not old: raise SystemExit('chybí dosavadní vývoj cen boxů, nic neměním')
     exp = defaultdict(list)
     for x in NS: exp[x['idExpansion']].append(x)
     for s in S.values():  # a few sets have no expansion number in the database
@@ -147,19 +108,22 @@ def main():
         if not s['cm'] or not s['d'] or s['d'] > day or re.search(r'-c$|tg$|gg$|sv$|cc$|p$', s['id']) or s['id'] == 'swsh10.5': continue
         for x in exp[int(s['cm'])]:
             k = kind(x['name'], x['categoryName']); p = k and mid(G.get(x['idProduct'])); lo = k and (G.get(x['idProduct']) or {}).get('low')
-            if p and (k not in P.setdefault(s['id'], {}) or p < P[s['id']][k]['p']): P[s['id']][k] = {'p': p, 'lo': lo}
+            if p and (k not in P.setdefault(s['id'], {}) or p < P[s['id']][k]['p']): P[s['id']][k] = {'p': p, 'lo': lo, 'i': x['idProduct']}
     P = {k: v for k, v in P.items() if v and ('etb' in v or 'box' in v or 'bundle' in v)}
     if len(P) < 30: raise SystemExit('podezřele málo boxů, nic neměním')
-    hist, curve = backfill(back, S, P, today) if back else ({}, old['curve'])
-    H = {(x['id'], k): dict(zip(old['days'], v['h'])) for x in (old or {'sets': []})['sets'] for k, v in x['k'].items()} if old and not back else hist
+    curve = old['curve']; r0 = old['r']  # curve y, m = how the growth of one kind changes with the age of its set, l = how fast it really grew in Europe
+    H = {(x['id'], k): {d: v for d, v in zip(old['days'], y['h']) if not back or d >= old['r']} for x in old['sets'] for k, y in x['k'].items()}
+    if back:
+        A = archive(back, day); r0 = dense(A)
+        for sid, ks in P.items():
+            for k, v in ks.items():
+                x = H.setdefault((sid, k), {})
+                for d, L in A:
+                    if v['i'] in L and d not in x and d >= S[sid]['d']: x[d] = round(L[v['i']], 2)
     for sid, ks in P.items():
         for k, v in ks.items(): H.setdefault((sid, k), {})[day] = v['p']
     for k in curve:  # how much this kind really gained during the last year
-        v = []
-        for (sid, kk), h in H.items():
-            if kk != k or not h.get(day): continue
-            o = [d for d in h if h[d] and abs((today - dt.date.fromisoformat(d)).days - 365) <= 25 and (dt.date.fromisoformat(d) - dt.date.fromisoformat(S[sid]['d'])).days > 30]
-            if o: v.append(h[day] / h[min(o, key=lambda d: abs((today - dt.date.fromisoformat(d)).days - 365))] - 1)
+        v = [g for (sid, kk), h in H.items() if kk == k for g in [grown(h, day, dt.date.fromisoformat(S[sid]['d']))] if g is not None]
         if len(v) >= 8: curve[k]['l'] = [round(sorted(v)[len(v) * q // 4], 3) for q in (1, 2, 3)]
     days = keep({d for x in H.values() for d in x if x[d]}, today); sets = []
     for sid, ks in sorted(P.items(), key=lambda x: S[x[0]]['d'], reverse=True):
@@ -172,7 +136,7 @@ def main():
         if r and r.get('est'): x['est'] = 1
         for k, v in ks.items(): x['k'][k] = {'p': v['p'], 'lo': v['lo'], 'q': e[0] if k == 'etb' else e[1] if k == 'pcetb' else 29 if k == 'upc' and sid == '30th' else PACKS[k], 'h': [H[(sid, k)].get(d) for d in days]}
         sets.append(x)
-    with open(path, 'w', encoding='utf-8') as f: json.dump({'day': day, 'r': day if back else old['r'], 'days': days, 'curve': curve, 'sets': sets}, f, separators=(',', ':'), ensure_ascii=False)
+    with open(path, 'w', encoding='utf-8') as f: json.dump({'day': day, 'r': r0, 'days': days, 'curve': curve, 'sets': sets}, f, separators=(',', ':'), ensure_ascii=False)
     print(f'boxy {day}: {len(sets)} sad, {sum(len(x["k"]) for x in sets)} produktů, {sum("ev" in x for x in sets)} sad se šancemi')
 
 if __name__ == '__main__': main()

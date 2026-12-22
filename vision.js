@@ -372,5 +372,44 @@ function ctc(a, dims, D) {
   }
   return {t:t.trim(), c:cn ? cs / cn : 0};
 }
-root.Vision = {noise, live, card, measure, dict, ctc, outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
+// ---- the shapes of a card: which way the lines run in 14×19 little squares, whatever their colour ----
+// A holo card in a dark album shines inverted and under the shadow of the phone, its colours say nothing. The drawing, the frame and the text stay where they are.
+const SW = 126, SH = 176, SC = 9, SX = 14, SY = 19, SB = 8;
+function orient(im, max) { // sums of the gradient by direction, for any rectangle in four steps
+  const s = shrink(im, max), {w, h, d} = s, W = w + 1, S = Array.from({length:SB + 1}, () => new Float32Array(W * (h + 1))), row = new Float32Array(SB + 1);
+  for (let i = 0; i < d.length; i++) d[i] = tone(d[i]);
+  for (let y = 0; y < h; y++) { row.fill(0);
+    for (let x = 0; x < w; x++) {
+      const q = (y * w + x) * 3, l = x ? 3 : 0, r = x < w - 1 ? 3 : 0, u = y ? w * 3 : 0, b = y < h - 1 ? w * 3 : 0; let gx = 0, gy = 0, m = 0;
+      for (let c = q; c < q + 3; c++) { const ax = (d[c + r] - d[c - l]) / (r + l || 3) * 3, ay = (d[c + b] - d[c - u]) / ((u ? 1 : 0) + (b ? 1 : 0) || 1), n = ax * ax + ay * ay; if (n > m) { m = n; gx = ax; gy = ay; } }
+      if (m) { m = Math.sqrt(Math.sqrt(m)); let a = Math.atan2(gy, gx); if (a < 0) a += Math.PI; a = a / Math.PI * SB; const i = Math.floor(a), f = a - i; row[i % SB] += m * (1 - f); row[(i + 1) % SB] += m * f; row[SB] += m; }
+      const o = (y + 1) * W + x + 1; for (let k = 0; k <= SB; k++) S[k][o] = S[k][o - W] + row[k];
+    } }
+  return {w, h, W, S, k:s.k};
+}
+function shapeAt(I, x, y, out) {
+  const {W, S} = I, box = (k, a, b, c, e) => { const s = S[k]; return s[e * W + c] - s[b * W + c] - s[e * W + a] + s[b * W + a]; };
+  const lift = box(SB, x, y, Math.min(I.w, x + SW), Math.min(I.h, y + SH)) / (SW * SH) * SC * SC * 0.15 + 1e-6, v = new Float64Array(SB); let o = 0, mean = 0;
+  for (let j = 0; j < SY; j++) for (let i = 0; i < SX; i++) {
+    const a = x + i * SC, b = y + j * SC, c = Math.min(I.w, a + SC), e = Math.min(I.h, b + SC); let t = 0, n = 0;
+    for (let k = 0; k < SB; k++) t += v[k] = box(k, a, b, c, e);
+    for (let k = 0; k < SB; k++) { v[k] -= t / SB * 0.7; n += v[k] * v[k]; } n = Math.sqrt(n) + lift;
+    for (let k = 0; k < SB; k++) mean += out[o++] = v[k] / n;
+  }
+  mean /= o; let q = 0; for (let i = 0; i < o; i++) { out[i] -= mean; q += out[i] * out[i]; } q = 1 / (Math.sqrt(q) || 1); for (let i = 0; i < o; i++) out[i] *= q;
+  return out;
+}
+// where on the photo is each of these cards and how well does it fit? refs: small pictures of the cards · from/to: width of the card as a part of the photo
+function shapes(im, refs, {from = 1, to = 0.42} = {}) {
+  const N = SX * SY * SB, R = refs.map(r => { const I = orient(r, SH * Math.max(1, r.w / r.h)); return shapeAt(I, 0, 0, new Float32Array(N)); }), best = R.map(() => ({s:-1})), D = new Float32Array(N);
+  const L = []; for (let f = from; f >= to - 1e-6; f *= 0.94) { const w = SW / f, h = w * im.h / im.w; if (w <= im.w && h >= SH * 0.99) L.push(orient(im, Math.max(w, h))); }
+  const at = (l, x, y) => { const I = L[l]; if (x < 0 || y < 0 || x > Math.max(0, I.w - SW) || y > Math.max(0, I.h - SH)) return; shapeAt(I, x, y, D);
+    for (let r = 0; r < R.length; r++) { let s = 0; const q = R[r]; for (let i = 0; i < N; i++) s += D[i] * q[i]; if (s > best[r].s) best[r] = {s, l, x, y}; } };
+  L.forEach((I, l) => { for (let y = 0; y <= Math.max(0, I.h - SH); y += 7) for (let x = 0; x <= Math.max(0, I.w - SW); x += 7) at(l, x, y); });
+  // exact place around the best of the first few
+  const seen = new Set(); best.map((b, i) => [b, i]).sort((a, b) => b[0].s - a[0].s).slice(0, 5).forEach(([b]) => { if (b.s < 0) return; const {l, x, y} = b; for (let dl = -1; dl <= 1; dl++) { const I = L[l + dl]; if (!I) continue; const z = I.w / L[l].w, cx = Math.round((x + SW / 2) * z - SW / 2), cy = Math.round((y + SH / 2) * z - SH / 2);
+    for (let dy = -5; dy <= 5; dy += 2) for (let dx = -5; dx <= 5; dx += 2) { const k = [l + dl, cx + dx, cy + dy].join(); if (seen.has(k)) continue; seen.add(k); at(l + dl, cx + dx, cy + dy); } } });
+  return best.map(b => b.s < 0 ? {s:0} : {s:b.s, r:[b.x, b.y, SW, SH].map(v => v / L[b.l].k)});
+}
+root.Vision = {shapes, noise, live, card, measure, dict, ctc, outline, expose, look, same, sharp, wear, glare, AR, med, shrink, findQuad, refine, warp, borders, homog, robust, px, dist};
 })(typeof window !== 'undefined' ? window : globalThis);

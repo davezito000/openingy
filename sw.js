@@ -1,5 +1,5 @@
 // Offline shell + cache for card data and images.
-const V = 'denik-v31';
+const V = 'denik-v32';
 const OCR = 'denik-ocr-1'; // reading models: big and unchanging, kept across versions
 const KEEP = {'-img':'denik-img-1', '-api':'denik-api-1'}; // pictures and prices stay when the app is updated, so they are not downloaded again
 const MAX = 1500;

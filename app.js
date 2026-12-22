@@ -346,8 +346,6 @@ function pickEur(cm) {
   return null;
 }
 const num = v => typeof v === 'number' && v > 0 ? v : null;
-// the market price in the USA (TCGplayer), the plain or holo print first
-const usOf = tp => { if (!tp) return null; for (const k of ['normal', 'holofoil', 'unlimited', 'unlimitedHolofoil', '1stEdition', '1stEditionHolofoil', 'reverseHolofoil']) { const v = tp[k] && num(tp[k].marketPrice); if (v) return v; } return null; };
 const inflight = {};
 function cardInfo(id, force) {
   if (isAsiaId(id)) return jaInfo(id.slice(3), force);
@@ -356,7 +354,7 @@ function cardInfo(id, force) {
   if (inflight[id]) return inflight[id];
   return inflight[id] = queue(() => getJSON(`${API}/cards/${encodeURIComponent(id)}`)).then(d => {
     const cm = d.pricing && d.pricing.cardmarket;
-    const v = {t:Date.now(), tr:cm && (num(cm.trend) || num(cm['trend-holo'])), us:usOf(d.pricing && d.pricing.tcgplayer), r:d.rarity && d.rarity !== 'None' ? d.rarity : null, e:pickEur(cm), e7:cm && (num(cm.avg7) || num(cm['avg7-holo'])), e30:cm && (num(cm.avg30) || num(cm['avg30-holo'])), lo:cm && (num(cm.low) || num(cm['low-holo'])), n:d.name, img:d.image || null, s:d.set && d.set.name, sid:d.set && d.set.id, l:d.localId, il:d.illustrator || null};
+    const v = {t:Date.now(), tr:cm && (num(cm.trend) || num(cm['trend-holo'])), r:d.rarity && d.rarity !== 'None' ? d.rarity : null, e:pickEur(cm), e7:cm && (num(cm.avg7) || num(cm['avg7-holo'])), e30:cm && (num(cm.avg30) || num(cm['avg30-holo'])), lo:cm && (num(cm.low) || num(cm['low-holo'])), n:d.name, img:d.image || null, s:d.set && d.set.name, sid:d.set && d.set.id, l:d.localId, il:d.illustrator || null};
     cardCache[id] = v; delete inflight[id]; persistCache(); return v;
   }).catch(err => { delete inflight[id]; throw err; });
 }
@@ -549,26 +547,22 @@ function liveMoreHTML() {
   <div><h4 class="neg">▼ Padají</h4>${(live.down || []).slice(0, 6).map(c => miniCard(c, `<span class="pr"><b>${kc(c.e * R)}</b><em class="neg">${dec(c.ch)} %</em></span>`)).join('')}</div></div>` : ''}
   ${(live.top || []).length ? `<div class="sh"><h2>Nejdražší karty z nových sad</h2></div><div class="hscroll">${live.top.map(c => cardTile(liveHit(c), {act:'lcard', setLabel:c.s})).join('')}</div>` : ''}
   ${(live.sets || []).length > 1 ? `<div class="sh"><h2>Nejlepší hity podle sady</h2></div><div class="bysets">${live.sets.slice(0, 8).map(s => `<div class="bs"><div class="bsh">${s.logo ? `<img src="${esc(s.logo)}.webp" alt="" loading="lazy">` : prodImg(s.id, 'pack')}<div><b>${esc(s.name)}</b><small>10 nejdražších karet: ${kc(s.sum10 * R)}</small></div></div>${s.top.slice(0, 3).map(c => miniCard(Object.assign({s:s.name}, c), `<span class="pr"><b>${kc(c.e * R)}</b></span>`)).join('')}</div>`).join('')}</div>` : ''}
-  ${pp.length ? `<div class="sh"><h2>Kolik stojí jeden balíček</h2><span class="mute" style="font-size:13px">z ceny boxu/ETB, TCGplayer</span></div>
+  ${pp.length ? `<div class="sh"><h2>Kolik stojí jeden balíček</h2><span class="mute" style="font-size:13px">z ceny boxu/ETB, Cardmarket</span></div>
   <div class="ppack">${pp.map(x => `<button type="button" class="pp" data-quickset="${esc(x.id)}"><span class="n">${esc(x.name)}</span><span class="bar"><i style="width:${Math.max(8, x.czk / maxP * 100)}%"></i></span><b>${kc(x.czk)}</b><small>z ${P[x.via] || x.via}</small></button>`).join('')}</div>` : ''}
-  ${(live.cheaperEU || []).length ? `<div class="sh"><h2>Evropa vs. USA</h2><span class="mute" style="font-size:13px">Cardmarket proti TCGplayeru</span></div>
-  <div class="mov"><div><h4>🇪🇺 Levnější u nás</h4>${live.cheaperEU.slice(0, 5).map(c => miniCard(c, `<span class="pr"><b>${kc(c.eu_czk)}</b><em class="pos">USA ${kc(c.us_czk)}</em></span>`)).join('')}</div>
-  <div><h4>🇺🇸 Levnější v USA</h4>${(live.cheaperUS || []).slice(0, 5).map(c => miniCard(c, `<span class="pr"><b>${kc(c.eu_czk)}</b><em class="neg">USA ${kc(c.us_czk)}</em></span>`)).join('')}</div></div>` : ''}
-  <p class="note">Data se aktualizují jednou denně (${esc(new Date(live.t).toLocaleString('cs-CZ', {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'}))}). Ceny karet: Cardmarket přes TCGdex, produkty: TCGplayer přes tcgcsv.com, novinky: PokeBeach a Google News.</p>`;
+  <p class="note">Data se aktualizují jednou denně (${esc(new Date(live.t).toLocaleString('cs-CZ', {day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit'}))}). Ceny karet i zavřených produktů: Cardmarket (Evropa), novinky: PokeBeach a Google News.</p>`;
 }
 
 // ---------------- how much a price can be trusted, Czech prices ----------------
-const usdEur = () => live && live.usdCzk > 0 && live.eurCzk > 0 ? live.usdCzk / live.eurCzk : 0.92;
 // sources of one card's price side by side: close together = a price to rely on
 function trustBox(i, lang, J, est, K, now) {
-  const R = rate(), V = i ? [i.tr, i.e7, i.e30, i.us ? i.us * usdEur() : null].filter(v => v > 0) : [], why = [];
+  const R = rate(), V = i ? [i.tr, i.e7, i.e30].filter(v => v > 0) : [], why = [];
   let lvl = 2;
   if (V.length < 2) { lvl = 1; why.push('Je k ní jen jeden údaj o ceně, takže se nedá s ničím porovnat.'); }
   else { const sp = Math.max(...V) / Math.min(...V); if (sp > 1.8) { lvl = 0; why.push('Ceny se hodně liší. Karta se buď prodává málo, nebo se její cena teď rychle mění. Než ji prodáš nebo koupíš, podívej se na skutečné nabídky.'); } else if (sp > 1.3) { lvl = 1; why.push('Ceny se trochu liší, ber ji jako přibližnou.'); } }
   if (est) { lvl = 0; why.push(`Pro tuhle kartu cenu nemám, počítám ji z anglické verze × ${dec(coef(lang) * 100, 0)} %.`); }
   else if (J && lang !== 'ja') { lvl = Math.min(lvl, 1); why.push(`Počítám ji z japonské ceny podle poměru jazyků (${langOf(lang).c} ${dec(coef(lang) * 100, 0)} %, JP ${dec(coef('ja') * 100, 0)} %).`); }
   else if (!J && lang !== 'en') { lvl = Math.min(lvl, 1); why.push(`Cardmarket nemá zvlášť cenu pro ${langOf(lang).c} karty, takže počítám anglickou cenu × ${dec(coef(lang) * 100, 0)} %. Skutečnou cenu uvidíš na Cardmarketu, když si u karty vybereš jazyk ${langOf(lang).c}. Poměr změníš v Nastavení.`); }
-  if (lvl === 2) why.push(i.us ? 'Cardmarket i prodeje v USA se shodují.' : 'Trend i průměry z Cardmarketu se shodují.');
+  if (lvl === 2) why.push('Trend i průměry z Cardmarketu se shodují.');
   const lo = Math.min(...V) * K * R, hi = Math.max(...V) * K * R;
   return `<div class="ptr p${lvl}"><div><b>${['Jen hrubý odhad', 'Orientační cena', 'Spolehlivá cena'][lvl]}</b>${V.length > 1 && hi - lo >= 1 ? `<span>prodává se za ${kc(lo)} – ${kc(hi)}</span>` : ''}</div><p>${why.join(' ')}</p></div>`;
 }
@@ -657,7 +651,58 @@ function gradeWorth(psa, eur, setId, ref) {
   return `<div class="verdict-g ${ev > 0 ? 'y' : 'n'}"><b>${ev > 0 ? 'Grading se nejspíš vyplatí.' : best > 0 ? 'Na hraně, vyplatí se jen když známka vyjde.' : 'Grading se nevyplatí.'}</b><br>S PSA ${psa} má karta cenu asi ${kc(val(psa) * R)}, raw ${kc(eur * R)}. Po odečtení ${kc(cost * R)} za grading a poštovné je to ${kcs(best * R)}, při PSA ${psa - 1} ${kcs((val(psa - 1) - eur - cost) * R)}.</div>`;
 }
 const hitEurAdj = (h, lang) => h.loc && h.loc.e != null ? h.loc.e : (h.eur || 0) * coef(lang);
-function hitValue(h, lang) { if (h.override != null && h.override !== '') return Number(h.override) || 0; return hitEurAdj(h, lang) * rate() * czK(); }
+const rawValue = (h, lang) => h.override != null && h.override !== '' ? Number(h.override) || 0 : hitEurAdj(h, lang) * rate() * czK();
+// value of one piece; when some of the pieces are graded, the average, so that value × number of pieces is right everywhere
+function hitValue(h, lang) {
+  const v = rawValue(h, lang), S = slabsOf(h); if (!S.length) return v;
+  const q = Math.max(1, left(h)), n = Math.min(q, S.length); return (S.slice(0, n).reduce((a, s) => a + (slabVal(s, h, lang) || v), 0) + v * (q - n)) / q;
+}
+// ---- graded cards (slabs): which company, which grade. h.slabs = [{id, c company, n its name when it is not on the list, g grade, cert, v own price in Kč, d}] ----
+const GH = [9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1].map(String), G9 = GH.slice(1), G1 = ['9', '8', '7', '6', '5', '4', '3', '2', '1'];
+const GCO = [['PSA', 'PSA', ['10', ...G9]], ['CGC', 'CGC', ['10P', '10', ...GH]], ['BGS', 'Beckett (BGS)', ['10B', '10P', ...GH]], ['SGC', 'SGC', ['10P', '10', ...GH]], ['TAG', 'TAG', ['10P', '10', ...G9]], ['ACE', 'ACE', ['10', ...G1]], ['PCA', 'PCA', ['10', ...GH]], ['X', 'Jiná', ['10', ...GH]]];
+const slabsOf = h => h && Array.isArray(h.slabs) ? h.slabs : [], gcoOf = k => GCO.find(c => c[0] === k) || GCO[GCO.length - 1];
+const gradeN = g => ({'10P':'10 Pristine', '10B':'10 Black Label'})[g] || String(g).replace('.', ','), slabCo = s => s.c === 'X' ? s.n || 'Slab' : s.c, slabN = s => `${slabCo(s)} ${gradeN(s.g)}`;
+// price of a graded card compared with the same card from PSA; a rough estimate, the owner can write the real price
+const SLAB_K = {PSA:{10:1, 9:1}, CGC:{'10P':1.05, 10:0.65, 9.5:0.42, 9:0.85}, BGS:{'10B':3, '10P':1.6, 9.5:0.55, 9:0.9}, SGC:{'10P':0.9, 10:0.55, 9.5:0.4, 9:0.8}, TAG:{'10P':0.95, 10:0.65, 9:0.8}, X:{10:0.5, 9.5:0.38, 9:0.75}};
+function slabEst(s, h, lang) {
+  const eur = hitEurAdj(h, lang), g = eur ? graded(eur, h.setId || setIdOf(h.id), h) : null; if (!g) return 0;
+  const n = parseFloat(s.g), k = (SLAB_K[s.c] || SLAB_K.X)[s.g] ?? SLAB_K.X[s.g], v = n >= 9.5 ? g.psa10 * k : n >= 9 ? g.psa9 * k : gradeVal(Math.floor(n), eur, g);
+  return Math.max(v, n >= 8 ? eur : 0) * rate();
+}
+const slabVal = (s, h, lang) => Number(s.v) > 0 ? Number(s.v) : slabEst(s, h, lang);
+const slabBadge = h => { const S = slabsOf(h); return S.length ? `<span class="slab s${esc(S[0].c)}">${esc(slabCo(S[0]))} <b>${esc(gradeN(S[0].g))}</b>${S.length > 1 ? ` <i>+${S.length - 1}</i>` : ''}</span>` : ''; };
+let slEd = null; // the form: {ref, id edited slab or null, c, n, g, cert, v}
+const SLCERT = {PSA:n => 'https://www.psacard.com/cert/' + n, CGC:n => 'https://www.cgccards.com/certlookup/' + n + '/'};
+function slabBlock(ref) {
+  const r = ref && cgRec(ref), x = r && r.x; if (!x || (r.own ? x.qty : left(x)) <= 0) return ''; const S = slabsOf(x), q = r.own ? x.qty : left(x), E = slEd && slEd.ref === ref ? slEd : null;
+  const row = s => { const u = s.cert && SLCERT[s.c]; return `<div class="slr s${esc(s.c)}"><span class="slg"><small>${esc(slabCo(s))}</small><b>${esc(gradeN(s.g).split(' ')[0])}</b>${/ /.test(gradeN(s.g)) ? `<small>${esc(gradeN(s.g).replace(/^\S+ /, ''))}</small>` : ''}</span><span class="tx"><b>${Number(s.v) > 0 ? '' : '~'}${slabVal(s, x, r.lang) ? kc(slabVal(s, x, r.lang)) : 'cenu neznám'}</b><small>${Number(s.v) > 0 ? 'tvoje cena' : 'odhad'}${s.cert ? ` · č. ${u ? `<a href="${esc(u(encodeURIComponent(s.cert)))}" target="_blank" rel="noopener">${esc(s.cert)}</a>` : esc(s.cert)}` : ''}</small></span><button type="button" class="btn sm ghost" data-sledit="${esc(s.id)}" data-ref="${esc(ref)}">Upravit</button></div>`; };
+  const form = () => { const C = gcoOf(E.c); return `<div class="slf"><div class="lab">Grading firma</div><div class="chips">${GCO.map(c => `<button type="button" class="chip" data-slco="${c[0]}" aria-pressed="${E.c === c[0]}">${c[1]}</button>`).join('')}</div>
+    <div class="frow">${E.c === 'X' ? `<div class="field"><label for="slN">Jméno firmy</label><input type="text" id="slN" maxlength="16" placeholder="Třeba AOG" value="${esc(E.n || '')}"></div>` : ''}
+    <div class="field"><label for="slG">Známka</label><select id="slG">${C[2].map(g => `<option value="${g}"${g === E.g ? ' selected' : ''}>${gradeN(g)}</option>`).join('')}</select></div>
+    <div class="field"><label for="slC">Číslo certifikátu (nemusíš)</label><input type="text" id="slC" maxlength="20" autocomplete="off" value="${esc(E.cert || '')}"></div>
+    <div class="field money"><label for="slV">Cena, když ji znáš</label><input type="number" id="slV" min="0" step="1" inputmode="numeric" placeholder="${Math.round(slabEst(E, x, r.lang)) || ''}" value="${E.v || ''}"></div></div>
+    <div class="slb">${E.id ? '<button type="button" class="btn sm ghost" data-sldel style="color:var(--bad)">Smazat</button>' : ''}<span class="sp"></span><button type="button" class="btn sm ghost" data-slno>Zrušit</button><button type="button" class="btn sm fire" data-slsave>Uložit</button></div></div>`; };
+  return `<div id="slB"><h3 style="font-size:16px;margin:18px 0 0">Gradovaná karta</h3>${S.filter(s => !E || E.id !== s.id).map(row).join('')}${E ? form() : S.length < q ? `<button type="button" class="btn sm ghost" style="margin-top:10px;width:100%" data-sladd="${esc(ref)}">${S.length ? '+ Přidat další gradovaný kus' : 'Mám ji gradovanou (PSA, CGC, BGS…)'}</button>` : ''}</div>`;
+}
+const slRead = () => { if (!slEd) return; const v = i => $(i) && $(i).value.trim(); if ($('slG')) slEd.g = v('slG'); if ($('slN')) slEd.n = v('slN'); slEd.cert = v('slC') || ''; slEd.v = v('slV') || ''; };
+function slDraw() { const b = $('slB'); if (!b) return; const t = document.createElement('div'); t.innerHTML = slabBlock((slEd && slEd.ref) || b.dataset.ref || (cgLastRef || '')); if (t.firstElementChild) b.replaceWith(t.firstElementChild); }
+let cgLastRef = '';
+function slDo(d) {
+  if (d.sladd) { cgLastRef = d.sladd; slEd = {ref:d.sladd, id:null, c:settings.slabCo || 'PSA', n:settings.slabN || '', g:'10', cert:'', v:''}; slDraw(); return true; }
+  if (d.sledit) { const r = cgRec(d.ref), s = r && slabsOf(r.x).find(y => y.id === d.sledit); if (s) { cgLastRef = d.ref; slEd = Object.assign({ref:d.ref, n:'', cert:'', v:''}, s); slDraw(); } return true; }
+  if (d.slco) { slRead(); slEd.c = d.slco; const L = gcoOf(d.slco)[2]; if (!L.includes(slEd.g)) slEd.g = slEd.g.startsWith('10') ? L.find(g => g.startsWith('10')) : String(Math.floor(parseFloat(slEd.g))); slDraw(); return true; }
+  if (d.slno != null) { slEd = null; slDraw(); return true; }
+  if (d.slsave == null && d.sldel == null) return false;
+  slRead(); const E = slEd, r = E && cgRec(E.ref); slEd = null; if (!r) return true;
+  const was = slabsOf(r.x), L = was.filter(s => s.id !== E.id);
+  if (d.slsave != null) {
+    const s = {id:E.id || uid(), c:E.c, g:E.g, d:E.d || todayStr()}; if (E.c === 'X' && E.n) s.n = E.n.slice(0, 16); if (E.cert) s.cert = E.cert.slice(0, 20); if (Number(E.v) > 0) s.v = Math.round(Number(E.v)); if (E.k) s.k = E.k;
+    const i = was.findIndex(y => y.id === E.id); if (i >= 0) L.splice(i, 0, s); else L.push(s); settings.slabCo = E.c; if (E.c === 'X') settings.slabN = E.n; save(LS.set, settings);
+  }
+  const put = l => { const q = cgRec(E.ref); if (!q) return; if (l.length) q.x.slabs = l; else delete q.x.slabs; q.save(); if (cardLast && $('dlg').open) cardAgain(); render(); };
+  put(L); if (d.sldel != null) toast('Gradování smazáno.', () => put(was)); else toast(`Uloženo: ${slabN(L.find(s => s.id === E.id) || L[L.length - 1])}`);
+  return true;
+}
 const isGift = o => !!o.gift || (o.price === 0 && !!o.priceTouched); // 0 typed in the form means a present too
 const giftWorth = o => Number(o.worth) || prodDefaults(o.product, o.lang, o.setId).cz || (Number(o.packs) || 1) * 130;
 function evaluate(o) {
@@ -715,16 +760,16 @@ function cardTile(c, o) {
   if (c.loc) c = Object.assign({}, c, {name:c.loc.n || c.name, localId:c.loc.l || c.localId, rarity:c.rarity || c.loc.r});
   const t = rarT(c.rarity);
   const eur = c.loc ? (c.loc.e != null ? c.loc.e : c.eur && c.eur * coef(lang)) : c.eur && c.eur * coef(lang);
-  const czk = c.override != null && c.override !== '' ? Number(c.override) : eur ? eur * rate() : null;
+  const slabs = slabsOf(c), czk = slabs.length ? hitValue(c, lang) || null : c.override != null && c.override !== '' ? Number(c.override) : eur ? eur * rate() : null;
   const g = eur ? graded(eur, c.setId || setIdOf(c.id), c) : null, me = cgBest(c), mg = me && cgEff(me), nMe = cgList(c).length;
   return `<div class="ct t${t}${o.picked ? ' on' : ''}" data-tilt>
     ${o.picked ? `<span class="q">${o.picked}</span>` : ''}${o.picked && o.dec ? `<button type="button" class="dec" data-${o.dec}="${esc(c.id)}" aria-label="Ubrat jeden kus ${esc(c.name)}">−</button>` : ''}
-    <button type="button" class="cimg" ${o.act ? `data-${o.act}="${esc(o.key ?? c.id)}"` : ''} aria-label="${esc(c.name)} #${esc(c.localId)}">${imgOf(c) ? `<img src="${esc(imgSrc(imgOf(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" decoding="async">` : `<span class="ph" data-cid-miss="${esc(c.id)}">${esc(c.name)}</span>`}${me ? `<span class="cgb${me.real ? ' real' : ''}">${me.real ? '' : 'Odhad '}PSA ${mg}${nMe > 1 ? ` <i>+${nMe - 1}</i>` : ''}</span>` : ''}</button>
+    <button type="button" class="cimg" ${o.act ? `data-${o.act}="${esc(o.key ?? c.id)}"` : ''} aria-label="${esc(c.name)} #${esc(c.localId)}">${imgOf(c) ? `<img src="${esc(imgSrc(imgOf(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" decoding="async">` : `<span class="ph" data-cid-miss="${esc(c.id)}">${esc(c.name)}</span>`}${slabs.length ? slabBadge(c) : me ? `<span class="cgb${me.real ? ' real' : ''}">${me.real ? '' : 'Odhad '}PSA ${mg}${nMe > 1 ? ` <i>+${nMe - 1}</i>` : ''}</span>` : ''}</button>
     ${o.info ? `<button type="button" class="inf" data-cinfo="${esc(c.id)}" aria-label="Detail karty ${esc(c.name)}">i</button>` : ''}
     <div class="nm">${esc(c.name)}${o.qty > 1 ? ` ×${o.qty}` : ''}</div>${o.sub ? `<div class="enn">${esc(o.sub)}</div>` : ''}
     <div class="mt"><span>#${esc(c.localId || '')}${o.setLabel ? ' · ' + esc(o.setLabel) : ''}</span><span class="pr">${czk != null ? kc(czk) : (o.loading ? '…' : '—')}</span></div>
     ${c.rarity && c.rarity !== 'None' ? `<span class="rp r${t}">${esc(rarL(c.rarity))}</span>` : o.loading ? '<span class="rp">…</span>' : ''}
-    ${g ? `<div class="gr">${me && mg < 10 ? `<span class="me">PSA ${mg} <b>~${kc(gradeVal(mg, eur, g) * rate())}</b></span>` : ''}<span${me && mg >= 10 ? ' class="me"' : ''}>PSA 10 <b>~${kc(g.psa10 * rate())}</b></span><span>BGS 10 <b>~${kc(g.bgs10 * rate())}</b></span></div>` : ''}
+    ${slabs.length ? `<div class="gr">${slabs.slice(0, 3).map(s => `<span class="me">${esc(slabN(s))} <b>${Number(s.v) > 0 ? '' : '~'}${kc(slabVal(s, c, lang))}</b></span>`).join('')}</div>` : g ? `<div class="gr">${me && mg < 10 ? `<span class="me">PSA ${mg} <b>~${kc(gradeVal(mg, eur, g) * rate())}</b></span>` : ''}<span${me && mg >= 10 ? ' class="me"' : ''}>PSA 10 <b>~${kc(g.psa10 * rate())}</b></span><span>BGS 10 <b>~${kc(g.bgs10 * rate())}</b></span></div>` : ''}
     ${o.extra || ''}
   </div>`;
 }
@@ -866,7 +911,7 @@ function renderSetGrid(withEras) {
 function renderProdStep() {
   $('stepb').innerHTML = `<h2>Co jsi otevřel a za kolik?</h2><p class="sub">${esc(draft.setName)} · ${esc(langOf(draft.lang).n)}. ${draft.gift ? 'Dárek se hodnotí podle toho, kolik běžně stojí.' : 'Cena rozhoduje o hodnocení – stejné hity za nižší cenu = lepší skóre.'}</p>
     <div class="ptiles">${PRODUCTS.map(p => ({p, d:prodDefaults(p.k, draft.lang, draft.setId)})).sort((a, b) => (b.d.market - a.d.market) || (a.p.k === 'other') - (b.p.k === 'other')).map(({p, d}) => `<button type="button" class="pt${sealedOf(draft.setId) && !d.market && p.k !== 'other' ? ' dim' : ''}" data-prod="${p.k}" aria-pressed="${draft.product === p.k}">${CJK(draft.lang) ? '' : prodImg(draft.setId, p.k)}<b>${esc(p.n)}</b><small>${p.k === 'other' ? 'vlastní' : `${d.p} ${plural(d.p, 'balíček', 'balíčky', 'balíčků')} · ${d.market ? `teď ~${kc(d.cz)}` : `orientačně ${kc(d.cz)}`}`}</small></button>`).join('')}</div>
-    <p class="note" style="margin-top:8px">${CJK(draft.lang) ? `U ${ASIA_LOC[draft.lang]} produktů jsou ceny jen orientační – zadej, kolik jsi dal ty.` : sealedOf(draft.setId) ? `„Teď“ = aktuální tržní cena produktu ${esc(draft.setName)} na TCGplayeru (USA) přepočtená na koruny${sealed && sealed.t ? `, data z ${esc(fmtDate(new Date(sealed.t * 1000).toISOString().slice(0, 10)))}` : ''}. V českých obchodech se může lišit – zadej, kolik jsi dal ty.` : 'Pro tuhle sadu nemám tržní ceny produktů – ceny jsou orientační.'}</p>
+    <p class="note" style="margin-top:8px">${CJK(draft.lang) ? `U ${ASIA_LOC[draft.lang]} produktů jsou ceny jen orientační – zadej, kolik jsi dal ty.` : sealedOf(draft.setId) ? `„Teď“ = aktuální tržní cena produktu ${esc(draft.setName)} na evropském Cardmarketu přepočtená na koruny${sealed && sealed.t ? `, data z ${esc(fmtDate(new Date(sealed.t * 1000).toISOString().slice(0, 10)))}` : ''}. V českých obchodech se může lišit – zadej, kolik jsi dal ty.` : 'Pro tuhle sadu nemám tržní ceny produktů – ceny jsou orientační.'}</p>
     <div class="seg gseg" role="group" aria-label="Jak jsi k tomu přišel"><button type="button" data-gift="0" aria-pressed="${!draft.gift}">Koupil jsem</button><button type="button" data-gift="1" aria-pressed="${!!draft.gift}">Dostal jsem</button></div>
     <div class="frow">
       ${draft.gift ? `<div class="field money big" style="grid-column:1/-1"><label for="fWorth">Kolik běžně stojí</label><input type="number" id="fWorth" min="0" step="1" inputmode="numeric" value="${esc(Math.round(giftWorth(draft)))}"></div><p class="note" style="margin:0;grid-column:1/-1">Do útraty se počítá 0 Kč. Hodnocení porovná karty s touhle cenou, takže dárek nedostane 10/10 jen proto, že byl zadarmo.</p>` : `<div class="field money big" style="grid-column:1/-1"><label for="fPrice">Za kolik jsi to koupil</label><input type="number" id="fPrice" min="0" step="1" inputmode="numeric" value="${esc(draft.price)}"></div>`}
@@ -1014,7 +1059,7 @@ function saveOpening() {
   if (!o.id) { o.id = uid(); o.createdAt = Date.now(); }
   o.updatedAt = Date.now();
   const i = openings.findIndex(x => x.id === o.id);
-  if (i >= 0) { o.hits.forEach(h => { const w = cgList((openings[i].hits || []).find(y => y.id === h.id)); if (w.length) h.cgs = w; }); openings[i] = o; } else openings.push(o);
+  if (i >= 0) { o.hits.forEach(h => { const w = cgList((openings[i].hits || []).find(y => y.id === h.id)); if (w.length) h.cgs = w; const sl = slabsOf((openings[i].hits || []).find(y => y.id === h.id)); if (sl.length) h.slabs = sl; }); openings[i] = o; } else openings.push(o);
   persistOpenings(); if (bu) boxTake(bu, 1); su.forEach(undoAdd);
   const sc = evaluate(o).score;
   const keep = {lang:draft.lang, product:draft.product};
@@ -1156,11 +1201,11 @@ async function openCard(h, lang, ctx) {
            ${info && info.tr ? `<div><span>Trend</span><b>${kc(info.tr * K * R)}</b></div>` : ''}
            <div><span>Průměr 7 dní</span><b>${info && info.e7 ? kc(info.e7 * K * R) : '—'}</b></div>
            <div><span>Průměr 30 dní</span><b>${info && info.e30 ? kc(info.e30 * K * R) : '—'}</b></div>
-           ${info && info.us ? `<div><span>Prodeje v USA</span><b>${kc(info.us * usdEur() * K * R)}</b></div>` : ''}
            <div><span>Nejlevnější nabídka</span><b>${info && info.lo ? kc(info.lo * K * R) : '—'}</b></div>
          </div>
          <div class="lc" id="cardCh"></div>
          ${ch != null ? `<p style="margin:10px 0 0;font-size:14px">Trend za týden: <b class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</b> proti 30dennímu průměru</p>` : ''}
+         ${slabBlock(ref)}
          ${czBlock(ref, h, enName, lang, adj * R)}
          ${cgBlock(ref, adj, h.setId || setIdOf(h.id))}
          ${g ? `<h3 style="font-size:16px;margin-top:18px">Gradované (odhad)</h3>
@@ -1169,7 +1214,7 @@ async function openCard(h, lang, ctx) {
          <button type="button" class="btn sm ghost" style="margin-top:12px;width:100%" data-cgown="${esc(ref)}">${mine().length ? 'Změřit centering znovu' : 'Změřit centering a odhadnout PSA'}</button>
          ${ctx && (ctx.own || ctx.hit || ctx.edit != null || ctx.wish) ? '' : `<button type="button" class="btn sm ghost" style="margin-top:8px;width:100%" data-wlast>${wishOf(h0, lang) ? '♥ Ve wishlistu' : '♡ Přidat do wishlistu'}</button>`}
          ${g ? p10Block(ref, enName, h.localId, g) : ''}
-         <div class="links"><a href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(`${enName} ${h.localId || ''}`.trim())}" target="_blank" rel="noopener">PriceCharting (PSA)</a><a href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(enName + ' ' + (h.localId || '') + ' PSA 10')}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">eBay prodané PSA 10</a><a href="https://www.psacard.com/auctionprices/search?q=${encodeURIComponent(`${enName} ${h.localId || ''}`.trim())}" target="_blank" rel="noopener">PSA aukce</a></div>
+         <div class="links"><a href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(`${enName} ${h.localId || ''}`.trim())}" target="_blank" rel="noopener">PriceCharting (PSA)</a><a href="https://www.ebay.de/sch/i.html?_nkw=${encodeURIComponent(enName + ' ' + (h.localId || '') + ' PSA 10')}&LH_Sold=1&LH_Complete=1" target="_blank" rel="noopener">eBay prodané PSA 10</a><a href="https://www.psacard.com/auctionprices/search?q=${encodeURIComponent(`${enName} ${h.localId || ''}`.trim())}" target="_blank" rel="noopener">PSA aukce</a></div>
          <p class="note">${g && g.real ? 'PSA 10 počítám s cenou, kterou jsi zapsal. PSA 9 a další známky z ní odvozuji.' : 'Graded ceny nejsou zdarma v žádném veřejném zdroji, proto je odhaduji z ceny karty bez známky podle typické přirážky. Je to hrubý odhad, skutečná cena může být klidně o třetinu jinde. Ověř si skutečné prodeje přes odkazy a zapiš cenu, aplikace pak bude počítat s ní.'}</p>
          ${ctx && ctx.edit != null ? editBlock(ctx.edit) : ctx && ctx.own ? ownBlock(ctx.own) : ctx && ctx.wish ? wishBlock(ctx.wish) : ''}
          ${ctx && (ctx.own || (ctx.hit && left(h0) > 0)) ? sellBlock(ref) : ''}
@@ -1297,8 +1342,8 @@ function renderCollection() {
     const map = new Map();
     allPulls().forEach(({h, o, v}) => {
       if (left(h) <= 0) return;
-      const k = h.id + '|' + o.lang + '|' + (h.override ?? '') + (cgList(h).length ? '|' + o.id : '');
-      const x = map.get(k) || {h:Object.assign({}, h, {qty:0}), o:h.loc && h.loc.sn ? Object.assign({}, o, {setName:h.loc.sn}) : o, v, date:o.date, key:`${o.id}|${h.id}`, act:'pull'};
+      const k = h.id + '|' + o.lang + '|' + (h.override ?? '') + (cgList(h).length || slabsOf(h).length ? '|' + o.id : '');
+      const x = map.get(k) || {h:Object.assign({}, h, {qty:0, sold:0}), o:h.loc && h.loc.sn ? Object.assign({}, o, {setName:h.loc.sn}) : o, v, date:o.date, key:`${o.id}|${h.id}`, act:'pull'};
       x.h.qty += left(h); if ((o.date || '') > (x.date || '')) x.date = o.date;
       map.set(k, x);
     });
@@ -1312,13 +1357,15 @@ function renderCollection() {
   items.sort((a, b) => colSort === 'psa' ? psaOf(b) - psaOf(a) : colSort === 'date' ? (b.date || '').localeCompare(a.date || '') : colSort === 'rarity' ? rarT(b.h.rarity) - rarT(a.h.rarity) || b.v - a.v : b.v - a.v);
   const gr = x => cgEff(cgBest(x.h) || {psa:0}), anyGr = items.some(x => gr(x));
   if (colSort === 'grade') { if (anyGr) items.sort((a, b) => gr(b) - gr(a)); else colSort = 'value'; } // stable sort: the dearest first within one grade
-  const any = nOpen + nOwn > 0;
+  const any = nOpen + nOwn > 0, SL = items.flatMap(x => slabsOf(x.h).slice(0, x.h.qty).map(s => ({s, x}))), byCo = {}; SL.forEach(({s}) => byCo[slabCo(s)] = (byCo[slabCo(s)] || 0) + 1);
+  const slabTot = SL.reduce((a, {s, x}) => a + slabVal(s, x.h, x.o.lang), 0); if (colSort === 'slab' && !SL.length) colSort = 'value';
+  const shown = colSort === 'slab' ? items.filter(x => slabsOf(x.h).length) : items;
   $('v-sbirka').innerHTML = `<div class="hhead"><h1>Moje karty</h1>${any ? `<button type="button" class="btn sm ghost" data-addopen>+ Přidat kartu</button><button type="button" class="btn sm fire" data-scan>${ICON.cam} Skenovat</button>` : ''}</div>
     ${any ? `<div class="panel lcpanel"><h3>Hodnota sbírky</h3><div class="chips" style="margin-bottom:10px">${[['mine', 'Jak rostla'], ['cards', 'Ceny těchto karet']].map(([k, n]) => `<button type="button" class="chip" data-colm="${k}" aria-pressed="${colMode === k}">${n}</button>`).join('')}</div><div class="lc" id="colCh" style="min-height:262px"></div></div>` : ''}
-    ${any ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Karet</span><b>${cnt(items.reduce((a, x) => a + x.h.qty, 0), 'int')}</b></div><div class="kpi"><span>Hodnota raw</span><b>${cnt(tot)}</b></div><div class="kpi"><span>Kdyby vše PSA 10</span><b>${cnt(psa)}</b></div></div>
+    ${any ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Karet</span><b>${cnt(items.reduce((a, x) => a + x.h.qty, 0), 'int')}</b></div><div class="kpi"><span>${SL.length ? 'Hodnota' : 'Hodnota raw'}</span><b>${cnt(tot)}</b></div>${SL.length ? `<div class="kpi"><span>Gradované (${SL.length})</span><b>${cnt(slabTot)}</b></div>` : ''}<div class="kpi"><span>Kdyby vše PSA 10</span><b>${cnt(psa)}</b></div></div>
     ${nOpen && nOwn ? `<div class="chips" style="margin-bottom:10px">${[['all', 'Všechno'], ['open', 'Z openingů'], ['own', 'Přidané']].map(([k, n]) => `<button type="button" class="chip" data-csrc="${k}" aria-pressed="${colSrc === k}">${n}</button>`).join('')}</div>` : ''}
-    <div class="chips" style="margin-bottom:14px">${[['value', 'Nejcennější'], ...(anyGr ? [['grade', 'Můj odhad PSA']] : []), ['psa', 'PSA 10'], ['rarity', 'Rarita'], ['date', 'Nejnovější']].map(([k, n]) => `<button type="button" class="chip" data-csort="${k}" aria-pressed="${colSort === k}">${n}</button>`).join('')}</div>
-    ${items.length ? `<div class="cgrid">${items.map(x => cardTile(x.h, {lang:x.o.lang, act:x.act, key:x.key, setLabel:x.o.setName + (x.o.lang !== 'en' ? ' · ' + langOf(x.o.lang).c : ''), qty:x.h.qty})).join('')}</div>` : '<div class="empty">Tady zatím nic není.</div>'}` :
+    <div class="chips" style="margin-bottom:14px">${[['value', 'Nejcennější'], ...(SL.length ? [['slab', 'Gradované']] : []), ...(anyGr ? [['grade', 'Můj odhad PSA']] : []), ['psa', 'PSA 10'], ['rarity', 'Rarita'], ['date', 'Nejnovější']].map(([k, n]) => `<button type="button" class="chip" data-csort="${k}" aria-pressed="${colSort === k}">${n}</button>`).join('')}</div>
+    ${colSort === 'slab' ? `<p class="note" style="margin:0 0 12px">${Object.entries(byCo).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}×`).join(' · ')}</p>` : ''}${items.length ? `<div class="cgrid">${shown.map(x => cardTile(x.h, {lang:x.o.lang, act:x.act, key:x.key, setLabel:x.o.setName + (x.o.lang !== 'en' ? ' · ' + langOf(x.o.lang).c : ''), qty:x.h.qty})).join('')}</div>` : '<div class="empty">Tady zatím nic není.</div>'}` :
     `<div class="emptyb"><h3>Sbírka je prázdná</h3><p>Přidej karty, které už máš – vyfoť je telefonem, nebo je najdi podle jména. Hity z openingů se sem přidají samy.</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button type="button" class="btn fire" data-scan>${ICON.cam} Naskenovat kartu</button><button type="button" class="btn ghost" data-addopen>Najít podle jména</button></div></div>`}`;
   animateIn($('v-sbirka')); if (any) colChart();
 }
@@ -2104,7 +2151,7 @@ function serOpening() {
   const R = serRecs(); if (!R.length) return;
   const most = f => { const m = new Map(); R.forEach(r => { const k = f(r.x); if (k) m.set(k, (m.get(k) || 0) + 1); }); return [...m].sort((a, b) => b[1] - a[1])[0]?.[0]; };
   const lang = most(x => x.lang) || 'en', A = CJK(lang), H = [];
-  R.forEach(({x}) => { const k = x.id + '|' + ((x.loc && x.loc.id) || ''); let h = H.find(y => y._k === k); if (h) { h.qty++; return; } h = JSON.parse(JSON.stringify(x)); ['uid', 'qty', 'override', 'added', 'src', 'ql', 'buy', 'sell', 'tb', 'cgs', 'cg', 'lang', '_t'].forEach(f => delete h[f]); h._k = k; h.qty = 1; H.push(h); });
+  R.forEach(({x}) => { const k = x.id + '|' + ((x.loc && x.loc.id) || ''); let h = H.find(y => y._k === k); if (h) { h.qty++; if (slabsOf(x).length) h.slabs = slabsOf(h).concat(slabsOf(x)); return; } h = JSON.parse(JSON.stringify(x)); ['uid', 'qty', 'override', 'added', 'src', 'ql', 'buy', 'sell', 'tb', 'cgs', 'cg', 'lang', '_t'].forEach(f => delete h[f]); h._k = k; h.qty = 1; H.push(h); });
   H.forEach(h => delete h._k);
   let setId, setName, setLogo = '';
   if (A) { const k = most(x => { const c = isJaLoc(x.loc) && asiaCard(x.loc.id, lang); return c ? c.sid : null; }), c = k && R.map(r => isJaLoc(r.x.loc) && asiaCard(r.x.loc.id, lang)).find(c => c && c.sid === k); if (!c) { toast('Sadu se nepodařilo poznat, opening zapiš ručně.'); return; } setId = lang + ':' + c.sid; setName = most(x => x.loc && x.loc.cn && x.loc.sn) || c.s.name; }
@@ -2177,19 +2224,19 @@ async function nameScores(lines0, lang, on) {
   const lines = [...uq.values()]; // neighbouring strips often read the same
   if (CJK(lang)) for (const l of lines) { await breathe(); if (on) on(); cjkScores([l], lang, out); }
   const pool = CJK(lang) ? cardIdx.names : cardIdx.names.concat(aliasesFor(lang));
-  for (const nm of pool) if (nm.m == null) { nm.m = bits(nm.k.replace(/ /g, '')); }
+  for (const nm of pool) if (nm.m == null) { nm.m = bits(nm.k.replace(/ /g, '')); const b = nm.k.replace(/ (gx|ex|v|vmax|vstar)$/, ''); nm.b = b !== nm.k && b.length > 8 && !cardIdx.byK.has(b) ? b.replace(/ /g, '') : ''; } // a card that exists only as GX (the logo is rarely read as text)
   for (let {t, w} of lines) {
     await breathe(); if (on) on();
     const evo = /evolves|from|entwickelt|évolution de|evoluciona|evolve da|進化|진화|进化/i.test(t);
     t = t.replace(/(\w)\s*[€£8]\s*[xX]\b/g, '$1 ex').replace(/@/g, 'c');
     const words = kk(t).split(' ').filter(x => x && !/^\d+$/.test(x));
     // name line often comes glued together ("JUmbreonVaaxe") – slide every name over the letters
-    if (w >= 0.9 && !evo) {
+    if (w >= 0.8 && !evo) {
       const flat = norm(t).replace(/[^a-z]/g, '').slice(0, 40), fm = ~bits(flat); let it = 0;
       for (const nm of pool) {
         if (!(++it & 1023)) { await breathe(); if (on) on(); }
         const c = nm.c; if (c.length < 4 || pop(nm.m & fm) > (c.length + 1) * 0.2 || /\d/.test(c)) continue;
-        let bs = 0;
+        let bs = nm.b && flat.includes(nm.b) ? 0.98 : 0;
         for (let L = c.length - 1; L <= c.length + 1; L++) for (let i = 0; i + L <= flat.length; i++) { const v = 1 - lev(flat.substr(i, L), c) / Math.max(L, c.length); if (v > bs) bs = v; }
         if (bs >= 0.8) { const key = nm.to || nm.k, v = bs * w * 0.97 + 0.01 * nm.w; if (v > (out.get(key) || 0)) out.set(key, v); }
       }
@@ -2207,6 +2254,9 @@ async function nameScores(lines0, lang, on) {
       }
     }
   }
+  // "Pikachu & Zekrom" read: neither Pikachu nor Zekrom alone
+  const two = [...out].filter(([k, v]) => v >= 0.85 && k.length > 11).map(([k]) => k.replace(/ (gx|ex|v|vmax|vstar)$/, '').replace(/ /g, ''));
+  if (two.length) out.forEach((v, k) => { const f = k.replace(/ /g, ''); if (two.some(t => t.length >= f.length + 4 && t.includes(f))) out.set(k, v * 0.8); });
   // "Charizard" read -> also Charizard ex / V / VMAX / GX…, their logos are rarely readable
   [...out.entries()].forEach(([k, v]) => { if (v < 0.75) return; cardIdx.names.forEach(nm => { if (nm.k.length > k.length && nm.k.startsWith(k + ' ') && /^(ex|v|vmax|vstar|gx|ex δ|lv x|break|prime|legend|star|δ|v union|tag team gx|mega ex|m ex)$/.test(nm.k.slice(k.length + 1)) && (out.get(nm.k) || 0) < v * 0.98) out.set(nm.k, v * 0.98); }); });
   return out;
@@ -2256,6 +2306,120 @@ function rankCards(names, nums) {
     });
   });
   return [...sc.entries()].map(([c, s]) => ({c, s, n:numHit.has(c)})).sort((a, b) => b.s - a.s || (R[a.c.sid] ?? 999) - (R[b.c.sid] ?? 999));
+}
+// attacks, abilities and HP of every card: they are printed big in the middle, so they can be read even where the picture and the number cannot
+const movesP = {};
+const loadMoves = lang => movesP[lang] = movesP[lang] || getJSON(`data/moves_${lang}.json`).then(d => {
+  const M = d.m.map(n => { const c = norm(n).replace(/[^a-z]/g, ''); return {c, m:bits(c), ids:[]}; }), hp = new Map(), of = new Map();
+  for (const s in d.s) for (const l in d.s[s]) { const id = s + '-' + l, [h, ...a] = d.s[s][l]; if (h) hp.set(id, h); of.set(id, a.slice().sort().join()); a.forEach(i => M[i].ids.push(id)); }
+  return {M:M.filter(x => x.c.length >= 4), hp, of};
+}).catch(e => { delete movesP[lang]; throw e; });
+async function moveScores(MV, texts, on) {
+  const hit = new Map(), out = new Map();
+  for (const f of new Set(texts.map(t => norm(t).replace(/[^a-z]/g, '').slice(0, 60)))) {
+    if (f.length < 4) continue; const fm = ~bits(f); await breathe(); on();
+    for (const x of MV.M) {
+      const c = x.c; if (c.length > f.length + 1 || pop(x.m & fm) > c.length * 0.17) continue;
+      let v = f.includes(c) ? 1 : 0;
+      if (!v && c.length >= 7) for (let L = c.length - 1; L <= c.length + 1; L++) for (let i = 0; i + L <= f.length; i++) v = Math.max(v, 1 - lev(f.substr(i, L), c) / Math.max(L, c.length));
+      if (v < (c.length >= 10 ? 0.8 : 0.84)) continue;
+      v *= Math.min(1, 0.3 + 0.9 * c.length / f.length); // a word somewhere in the rules text is not the name of the attack
+      if (v > (hit.get(x) || 0)) hit.set(x, v);
+    }
+  }
+  const L = [...hit.keys()];
+  hit.forEach((v, x) => { if (v < 0.5 || L.some(o => o.c.length > x.c.length && o.c.includes(x.c) && hit.get(o) >= v * 0.85)) return; const w = v * Math.min(1, 1.2 - 0.25 * Math.log10(x.ids.length)); new Set(x.ids).forEach(id => out.set(id, (out.get(id) || 0) + w)); });
+  return out;
+}
+// "Tapu Koko110", "Archaludon 180": the HP stands behind the name
+function hpRead(texts, names) { const m = new Map(), K = [...names].filter(x => x[1] >= 0.7).map(x => x[0].replace(/ (gx|ex|v|vmax|vstar)$/, '').replace(/ /g, '')); texts.forEach(t => { const f = norm(t).replace(/[^a-z]/g, ''); if (!K.some(k => f.length <= k.length + 9 && pop(bits(k) & ~bits(f)) <= k.length * 0.25)) return; const x = /[a-z]{3}\D*?(\d{2,3})\D{0,3}$/i.exec(t), n = x && +x[1]; if (n >= 30 && n <= 400 && n % 10 === 0) m.set(n, (m.get(n) || 0) + 1); }); const a = [...m].sort((x, y) => y[1] - x[1])[0]; return a && (a[1] >= 2 || m.size === 1) ? a[0] : 0; }
+// a small picture of a card from the database as pixels
+function refPic(c) {
+  const u = imgSrc(imgOf(fromIdx(c))); if (!u) return Promise.resolve(null);
+  return new Promise(res => { const im = new Image(), to = setTimeout(() => res(null), 3500); im.crossOrigin = 'anonymous'; im.onerror = () => { clearTimeout(to); res(null); };
+    im.onload = () => { clearTimeout(to); try { const k = mkCv(SHP_W, Math.round(SHP_W * im.naturalHeight / im.naturalWidth)), x = k.getContext('2d', {willReadFrequently:true}); x.imageSmoothingQuality = 'high'; x.fillStyle = '#888'; x.fillRect(0, 0, k.width, k.height); x.drawImage(im, 0, 0, k.width, k.height); res(cvData(k)); } catch { res(null); } };
+    im.src = /pokemontcg\.io|scrydex/.test(u) ? `${WSRV}${encodeURIComponent(u)}&w=245` : u; });
+}
+const SHP_W = 200;
+// The second look, when colours, name and number are not enough (holo in the dark, a sleeve, a shadow over the card): attacks, HP and the shapes of the drawing.
+// Returns the ranked cards and the place of the card on the photo
+async function deepLook({P, cv, card, exact, lang, texts, lines, promo, best, on, stage}) {
+  if (exact && !(best[0] && best.some(x => x.v >= 0.7)) && !(await nameScores(lines, lang, on)).size) exact = null; // edges of something else (a toploader, a pocket of the album)
+  let src = exact ? card : cv, at = !!exact, last = 0.9; const all = texts.slice(), pics = new Map(), shp = new Map(), sm = mkCv(); let k = 1;
+  const small = () => { k = Math.min(1, 700 / Math.max(src.width, src.height)); sm.width = Math.round(src.width * k); sm.height = Math.round(src.height * k); const x = sm.getContext('2d', {willReadFrequently:true}); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, sm.width, sm.height); }; small();
+  // how well do the shapes of these cards fit the photo? (every card once)
+  const fits = async L => {
+    const N = L.filter(c => !shp.has(c)); if (!N.length) return;
+    stage('Porovnávám tvary na kartě…'); await Promise.all(N.map(async c => { if (!pics.has(c)) pics.set(c, await refPic(c)); })); on();
+    const R = N.filter(c => pics.get(c)); if (!R.length) return;
+    const S = await eyeDo('shapes', () => ({im:cvData(sm), refs:R.map(c => pics.get(c)), o:exact ? {from:1, to:0.93} : {}}), a => [a.im.d.buffer], a => Vision.shapes(a.im, a.refs, a.o)).catch(() => null); on();
+    if (S) S.forEach((r, i) => shp.set(R[i], r));
+  };
+  const MV = await loadMoves(OCR_LANG[lang] && !CJK(lang) ? lang : 'en').catch(() => null); on();
+  let names = await nameScores(lines, lang, on), nums = parseNums(all.join('\n')), M = new Map(), hp = MV ? hpRead(all, names) : 0, snm = new Map(), flat = [], text = 0;
+  const inSet = sid => { // the logo of the set on a stamped promo
+    if (!snm.has(sid)) { const n = norm(setNm(sid)).replace(/[^a-z]/g, ''), N = n.length, lim = Math.floor(N * 0.25); snm.set(sid, N >= 8 && flat.some(f => { if (f.length < N - lim || pop(bits(n) & ~bits(f)) > lim) return false; for (let i = 0; i + N <= Math.max(N, f.length); i++) if (lev(f.substr(i, N), n) <= lim) return true; return false; })); }
+    return snm.get(sid);
+  };
+  const score = () => {
+    const T = new Map(rankCards(names, nums).map(x => [x.c, {c:x.c, s:x.s, n:x.n}]));
+    M.forEach((v, id) => { const c = cardIdx.byId.get(id); if (!c) return; let x = T.get(c); if (!x) T.set(c, x = {c, s:0, n:false}); x.s += Math.min(2.4, v) * 2; });
+    new Set(promo).forEach(id => { const c = cardIdx.byId.get(id), x = c && T.get(c); if (x) { x.s += 3; x.n = true; } });
+    T.forEach(x => { const h = hp && MV.hp.get(x.c.id); if (h) x.s += h === hp ? 0.8 : -0.8; if (inSet(x.c.sid)) x.s += 1.5; });
+    return [...T.values()].sort((a, b) => b.s - a.s);
+  };
+  const full = pool => {
+    const l = score(), h = new Set(l.map(x => x.c)); pool.forEach(c => { if (!h.has(c)) l.push({c, s:0, n:false}); });
+    l.forEach(x => { const r = shp.get(x.c); x.f = r ? r.s : null; x.s += r ? Math.max(-1, Math.min(4.2, (r.s - 0.5) * 12)) : -0.5; }); return l.sort((a, b) => b.s - a.s);
+  };
+  const cutOut = r => { const [x, y, w, h] = r.r.map(v => v / k), c = mkCv(Math.round(w), Math.round(h)); c.getContext('2d').drawImage(cv, x, y, w, h, 0, 0, c.width, c.height); return c; };
+  // the name is known and only one of its cards has these shapes: done
+  let quick = null, tried = ''; const known = () => { const e = [...names].sort((a, b) => b[1] - a[1])[0]; return e && e[1] >= 0.85 ? e[0] : ''; };
+  const byShape = async () => {
+    const key = known(); if (!key || key === tried) return; tried = key;
+    let L = score(); const t = L[0] ? L[0].s : 0; L = L.filter(x => x.s >= t - 1.7); if (L.length > 40 && hp) L = L.filter(x => MV.hp.get(x.c.id) === hp); text = t; if (!L.length || L.length > 40) return;
+    const fit = async () => { await fits(L.map(x => x.c)); return L.map(x => [x.c, (shp.get(x.c) || {s:0}).s]).sort((a, b) => b[1] - a[1]); }; let F = await fit();
+    // right name, wrong edges (the toploader around the card): look for the card on the whole photo
+    if (exact && F[0][1] < 0.6 && L.some(x => pics.get(x.c))) { const old = new Map(shp); shp.clear(); src = cv; exact = null; small(); const G = await fit(); if (G[0][1] >= Math.max(0.6, F[0][1] + 0.05)) { F = G; at = false; } else { exact = card; src = card; small(); shp.clear(); old.forEach((v, c) => shp.set(c, v)); } }
+    if (F[0][1] >= 0.66 && (!F[1] || F[0][1] - F[1][1] >= 0.08) && !L.some(x => !pics.get(x.c))) { quick = full([]); const i = quick.findIndex(x => x.c === F[0][0]); quick.unshift(quick.splice(i, 1)[0]); quick[0].s = Math.max(quick[0].s, 6, (quick[1] ? quick[1].s : 0) + 1.5); }
+    else if (F[0][1] >= 0.6) { // several prints with the same drawing: read only inside the card; when their attacks are the same too, only the logo of the set can tell
+      if (!at) { src = cutOut(shp.get(F[0][0])); at = true; }
+      const mv = c => MV && MV.of.get(c.id), same = F.filter(x => x[1] >= F[0][1] - 0.08); if (mv(F[0][0]) && same.every(x => mv(x[0]) === mv(F[0][0]))) last = 0.66;
+    }
+  };
+  await byShape();
+  if (!quick && !at) { // where is the card? The whole photo from the top, until a name comes that fits
+    stage('Hledám text na fotce…'); const hb = Math.min(cv.height, cv.width * 1.397) * 0.86 / cv.height; let n = 0;
+    for (let y = 0; y + 0.05 * hb <= 1 && !at && !quick; y += 0.026 * hb) {
+      const r = await padRead(P, src, 0, y, 1, 0.052 * hb); on(); if (!r.t || r.c <= 0.55 || r.t.length < 4) continue;
+      all.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); n++;
+      (await nameScores([lines[lines.length - 1]], lang, on)).forEach((v, k) => { if (v > (names.get(k) || 0)) names.set(k, v); }); hp = MV ? hpRead(all, names) : 0; await byShape();
+      if (MV && n >= 5) { n = 0; const m = await moveScores(MV, all, on); if ([...m].some(([id, v]) => { const c = v >= 1.75 && cardIdx.byId.get(id); return c && (names.get(c.k) || 0) >= 0.8; })) break; }
+    }
+  }
+  if (!quick) {
+    if (at) { stage('Čtu útoky na kartě…'); let n = 0;
+      const logo = last < 0.9; // the logo of the set is stamped in the bottom right corner of the picture
+      for (let y = logo ? 0.4 : 0.44; y <= (logo ? 0.5 : last - 0.05); y += logo ? 0.0115 : 0.0175) {
+        const r = await padRead(P, src, logo ? 0.52 : 0.02, y, logo ? 0.48 : 0.96, logo ? 0.036 : 0.052); on(); if (!r.t || r.c <= 0.55 || r.t.length < 4) continue; all.push(r.t); n++;
+        if (MV && !logo && n >= 4) { n = 0; const m = await moveScores(MV, all, on); if ([...m].some(([id, v]) => { const c = v >= 1.75 && cardIdx.byId.get(id); return c && (names.get(c.k) || 0) >= 0.8; })) break; } // the name and two attacks of the same card are enough
+      } }
+    names = await nameScores(lines, lang, on); if (MV) { M = await moveScores(MV, all, on); hp = hpRead(all, names); } flat = all.map(t => norm(t).replace(/[^a-z]/g, '')); snm.clear(); nums = parseNums(all.join('\n'));
+    const L = score(), pool = new Set(); text = L[0] ? L[0].s : 0;
+    if (text >= 2.2) L.filter(x => x.s >= text - 2.5).slice(0, 18).forEach(x => pool.add(x.c));
+    if (![...pool].some(c => (shp.get(c) || {s:0}).s >= 0.6)) best.filter(x => x.v != null).sort((a, b) => b.v - a.v).slice(0, text >= 4 ? 4 : 14).forEach(x => pool.add(x.c));
+    await fits([...pool]); best = full(pool); quick = best;
+  }
+  best = quick; let cut = null; const r = best[0] && shp.get(best[0].c);
+  if (!exact && r && r.s >= 0.6) { // now it is known where the card lies: cut it out and look for its number
+    cut = cutOut(r);
+    if (best[1] && best[1].s > best[0].s - 1.2) {
+      const p0 = promo.length, n0 = nums.length; for (const x0 of [0.02, 0.5]) for (const yy of [0.92, 0.935, 0.905]) { const t = await padRead(P, cut, x0, yy, 0.42, 0.036); on(); if (!t.t || t.c < 0.5 || !/\d/.test(t.t)) continue; all.push(t.t); promo.push(...promoIds(t.t)); }
+      nums = parseNums(all.join('\n')); if (promo.length > p0 || nums.length > n0) best = full([]);
+    }
+  }
+  texts.splice(0, texts.length, ...all);
+  return {best, names, nums, cut, text, hp, moves:M.size};
 }
 // find the card in a free photo: pixels that differ from the background around the edges
 async function findCard(cv) {
@@ -2421,7 +2585,7 @@ async function scanCanvas(cv, cropped, quad) {
       const strips = async (cc, q) => {
         const Y = []; for (let y = exact ? 0.9 : 0.84; y <= (exact ? 0.96 : 0.975); y += 0.0125) Y.push(y); Y.sort((a, b) => Math.abs(a - 0.925) - Math.abs(b - 0.925));
         // new cards have the number on the left, old ones on the right: the likelier side first
-        const old = V[0] && !asian && !/^(sv|me|swsh|30th)/.test(V[0].c.sid || ''), sides = asian ? [[0, 0.7, 0.04]] : [[0.02, 0.4, 0.035], [0.5, 0.48, 0.035]]; if (old) sides.reverse();
+        const old = V[0] && !asian && !/^(sv|me|swsh|30th)/.test(V[0].c.sid || ''), blind = !exact && !asian && !(V[0] && V[0].v >= 0.8), sides = asian ? [[0, 0.7, 0.04]] : blind ? [] : [[0.02, 0.4, 0.035], [0.5, 0.48, 0.035]]; if (old) sides.reverse(); // blind: neither edges nor a picture that fits, the number will be read when the place of the card is known
         for (const [x0, ww, hh] of sides) for (const y of Y) {
           const r = await padRead(P, cc, x0, y, ww, hh); on();
           if (!r.t || r.c < 0.5 || !/\d/.test(r.t)) continue;
@@ -2433,14 +2597,14 @@ async function scanCanvas(cv, cropped, quad) {
           if (!asian) { promo.push(...promoIds(t1)); const m = !ms.length && x0 < 0.1 && /(?:^|\D)(\d{3})\D*$/.exec(t1); if (m) lone.push(m[1]); }
           if (q && byNum()) return; if (q && lang === 'zh') { const cn = cnRead(texts, cnHas); if (cn && cn.l && cn.n >= 2) break; }
         }
-        for (let y = exact ? 0.012 : 0; y <= (exact ? 0.075 : 0.15); y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
+        for (let y = exact ? 0.012 : 0; y <= (exact ? 0.075 : 0.15); y += blind ? 0.022 : 0.0125) for (const [x0, ww] of blind ? [[0.02, 0.96]] : [[0.02, 0.96], [0.12, 0.62]]) {
           const r = await padRead(P, cc, x0, y, ww, 0.055); on();
           if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); if (q && (byName(r.t) || byCn(r.t))) return; }
         }
       };
       await strips(card, true);
       // nothing readable: the box was probably only the artwork – try the whole photo as the card
-      if (!quick && card !== cv && !(V[0] && V[0].v >= 0.75) && !(await nameScores(lines, lang, on)).size) {
+      if (!quick && asian && card !== cv && !(V[0] && V[0].v >= 0.75) && !(await nameScores(lines, lang, on)).size) {
         const W = cv.width, H = cv.height, w2 = Math.min(W, H / 1.397), h2 = w2 * 1.397, c2 = document.createElement('canvas');
         c2.width = Math.round(w2); c2.height = Math.round(h2); c2.getContext('2d').drawImage(cv, (W - w2) / 2, (H - h2) / 2, w2, h2, 0, 0, c2.width, c2.height);
         const n0 = texts.length; await strips(c2);
@@ -2548,10 +2712,16 @@ async function scanCanvas(cv, cropped, quad) {
       pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : pre.get(x) != null ? pre.get(x) - 0.05 : vtopE.has(x) ? vtopE.get(x) - 0.05 : null; x.s += x.v != null ? Math.max(-0.6, (x.v - 0.3) * 6) : 0; });
       best = pool.sort((a, b) => b.s - a.s).concat(best.filter(x => !inP.has(x)));
     }
-    if (location.hostname === 'localhost') window.__lastScan = {texts, cropped:!!card, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
+    // not sure: read the attacks and compare the shapes. Skipped when the picture and the name already agree (then it is only about which of the equal prints it is)
+    const clear = best[0] && best[0].s >= 5 && (!best[1] || best[1].s < best[0].s - 1.2), agree = best[0] && best[0].v >= 0.82 && (names.get(best[0].c.k) || 0) >= 0.8; let deep = null;
+    if (P && !clear && !agree) {
+      deep = await deepLook({P, cv, card, exact, lang, texts, lines, promo, best, on, stage});
+      if (deep.best[0] && (deep.text >= 2.2 || deep.best[0].f >= 0.62)) { best = deep.best; names = deep.names; nums = deep.nums.length ? deep.nums : nums; if (deep.cut) { card = src = deep.cut; thumb = thumbOf(src); } } else deep = null;
+    }
+    if (location.hostname === 'localhost') window.__lastScan = {deep:deep && {text:deep.text, hp:deep.hp, moves:deep.moves, f:best.slice(0, 5).map(x => x.f && +x.f.toFixed(3))}, texts, cropped:!!card, names:[...names.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), best:best.slice(0, 5).map(x => [x.c.id, +x.s.toFixed(2), x.v != null ? +x.v.toFixed(2) : null])};
     if (weak && best[0] && best[0].s < 4) best = [];
     // taken by itself, nothing legible, and several different cards fit equally well: a plain surface, not a card (a wooden table looks like a gold card)
-    if (auto && best[0] && !nums.length && ![...names.values()].some(v => v >= 0.75)) { const x = best.find(y => y.c.k !== best[0].c.k && y.v != null); if (best[0].v == null || (x && best[0].v - x.v < 0.08)) best = []; }
+    if (auto && !(deep && (deep.text >= 4 || best[0].f >= 0.68)) && best[0] && !nums.length && ![...names.values()].some(v => v >= 0.75)) { const x = best.find(y => y.c.k !== best[0].c.k && y.v != null); if (best[0].v == null || (x && best[0].v - x.v < 0.08)) best = []; }
     scanFound = !!best[0]; if (!scanFound && table(names, nums)) return;
     scanResult(thumb, best, names, nums);
   } catch (e) {
@@ -2680,14 +2850,14 @@ function lcDraw(el) {
       ${pe.length > 1 ? `<path d="${path(pe)}" class="ln est"/>` : ''}${pr.length > 1 ? `<path d="${path(pr)}" class="ln"/>` : ''}
       <g class="cur" hidden><line y1="${pad.t}" y2="${H - pad.b}"/><circle r="5"/></g><circle class="end" cx="${X(z.n).toFixed(1)}" cy="${Y(z.v).toFixed(1)}" r="5"/></svg><div class="lct" hidden aria-live="polite"><b></b><span></span></div></div>${o.note ? `<p class="lcnote">${o.note}</p>` : ''}`;
   const box = el.querySelector('.lcp'), cur = el.querySelector('.cur'), tip = el.querySelector('.lct'); let at = P.length - 1;
-  const show = i => { at = Math.max(0, Math.min(P.length - 1, i)); const p = P[at], x = X(p.n), y = Y(p.v); cur.removeAttribute('hidden'); cur.firstElementChild.setAttribute('x1', x); cur.firstElementChild.setAttribute('x2', x); cur.lastElementChild.setAttribute('cx', x); cur.lastElementChild.setAttribute('cy', y); tip.hidden = false; tip.firstElementChild.textContent = kc(p.v); tip.lastElementChild.textContent = fmtDate(isoOf(p.n)) + (p.n < E ? ' · odhad' : ''); const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(W - w, x - w / 2)) + 'px'; };
+  const show = i => { at = Math.max(0, Math.min(P.length - 1, i)); const p = P[at], x = X(p.n), y = Y(p.v); cur.removeAttribute('hidden'); cur.firstElementChild.setAttribute('x1', x); cur.firstElementChild.setAttribute('x2', x); cur.lastElementChild.setAttribute('cx', x); cur.lastElementChild.setAttribute('cy', y); tip.hidden = false; tip.firstElementChild.textContent = kc(p.v); tip.lastElementChild.textContent = fmtDate(isoOf(p.n)) + (p.n < E ? ' · přibližně' : ''); const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(W - w, x - w / 2)) + 'px'; };
   const hide = () => { cur.setAttribute('hidden', ''); tip.hidden = true; };
   const near = ev => { const r = box.getBoundingClientRect(), n = lo + (ev.clientX - r.left - pad.l) / (W - pad.l - pad.r) * (z.n - lo); let b = 0; P.forEach((p, i) => { if (Math.abs(p.n - n) < Math.abs(P[b].n - n)) b = i; }); show(b); };
   box.onpointermove = near; box.onpointerdown = near; box.onpointerleave = hide; box.onblur = hide;
   box.onkeydown = ev => { if (ev.key === 'ArrowLeft') show(at - 1); else if (ev.key === 'ArrowRight') show(at + 1); else return; ev.preventDefault(); };
 }
 const lcPts = (H, k, last) => { const t = dayNo(todayStr()), P = H.d.map((d, i) => ({n:dayNo(d), v:H.v[i] == null ? null : H.v[i] * k})).filter(p => p.v != null && p.n < t); P.push({n:t, v:last != null ? last : P.length ? P[P.length - 1].v : 0}); return P; };
-const LC_EST = r => `Tmavší část (před ${fmtDate(r)}) je odhad podle vývoje v USA, srovnaný na Cardmarket. Dál už jsou to denní ceny z Cardmarketu.`;
+const LC_EST = r => `Všechny ceny jsou z evropského Cardmarketu. Z doby před ${fmtDate(r)} jich mám jen pár, proto je tam čára tmavší a mezi nimi jen přibližná.`;
 let cardR = 'y';
 async function cardChart(el, h, lang, price) {
   if (!el) return; el.innerHTML = '<p class="lcnote">Načítám vývoj ceny…</p>';
@@ -3469,7 +3639,7 @@ function cgRec(ref) {
   return null;
 }
 const cgRecord = g => ({lr:+g.rf.lr.toFixed(1), tb:+g.rf.tb.toFixed(1), lrOk:g.rf.A.lr === 'ok', tbOk:g.rf.A.tb === 'ok', bk:g.rb && g.rb.worst ? +g.rb.worst.toFixed(1) : null, psa:g.psa, low:g.low, bgs:g.bgs, sub:g.sub, why:g.why, surf:cg.surf, back:!!cg.back, d:todayStr()});
-const cgKeep = (c, o) => { if (o.sent) c.sent = o.sent; if (o.real) c.real = o.real; return c; }; // a new photo does not erase what the grader said
+const cgKeep = (c, o) => { if (o.sent) c.sent = o.sent; if (o.real) c.real = o.real; if (o.k) c.k = o.k; return c; }; // a new photo does not erase what the grader said
 const cgDay = c => `PSA ${c.psa} z ${fmtDate(c.d)}`;
 // where the estimate can go: the measured card itself, the same card already saved, or a new one
 function cgTargets() {
@@ -3583,7 +3753,7 @@ const findHit = key => { const [oid, hid] = String(key).split('|'); const o = op
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
-  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d) || budDo(d) || lstDo(d) || czDo(d)) return;
+  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d) || budDo(d) || lstDo(d) || czDo(d) || slDo(d)) return;
   if (d.cgown != null) { const r = cgRec(d.cgown), x = r ? {h:r.x, lang:r.lang} : cgLast; if (x) openCentering(cgCardOf(x.h, x.lang, r && r.ref)); return; }
   if (d.cgscan != null) { const top = scanTop; openCentering(top && cgCardOf(top.h, top.lang), scanShot); return; }
   if (d.lang) {
@@ -3676,7 +3846,7 @@ document.addEventListener('click', async ev => {
   else if (t.id === 'toastU') { if (undoFn) undoFn(); undoFn = null; $('toast').hidden = true; }
 });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) { closeSheet(); if (view === 'novy' && draft.step === 3) { renderPicked(); renderGallery(); renderFoot(); } } });
-$('dlg').addEventListener('close', () => { stopCam(); scanStop(); camMode2(false); camRest(); if (['sbirka', 'sady', 'wishlist', 'grading', 'mojeboxy', 'penize'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
+$('dlg').addEventListener('close', () => { slEd = null; stopCam(); scanStop(); camMode2(false); camRest(); if (['sbirka', 'sady', 'wishlist', 'grading', 'mojeboxy', 'penize'].includes(view)) render(); if (cgNew && view === 'centering') { cgNew = false; if (cgFlow && cg.front) cg.side = 'front'; renderCentering(); scrollTo(0, 0); } });
 $('dlg').addEventListener('close', () => { if (view === 'novy' && draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } });
 document.addEventListener('input', ev => {
   const t = ev.target;
@@ -3713,7 +3883,10 @@ document.addEventListener('change', async ev => {
   else if (t.id === 'bxS') { bxSort = t.value; renderBoxRows(); }
   else if (t.id === 'setLangS') { setLang = t.value; setFind = ''; setEra = 'all'; setMax = 60; renderSets(); }
   else if (t.id === 'stS') { st.sort = t.value; stGrid(); }
-  else if (t.dataset.greal) cgMod(t.dataset.greal, +t.dataset.i, c => { if (t.value) c.real = +t.value; else delete c.real; });
+  else if (t.id === 'slG' && slEd) { slRead(); slDraw(); const g = $('slG'); if (g) g.focus(); }
+  else if (t.dataset.greal) { const ref = t.dataset.greal; let k = '';
+    cgMod(ref, +t.dataset.i, c => { if (t.value) { c.real = +t.value; k = c.k = c.k || uid(); } else { delete c.real; k = c.k || ''; } });
+    const r = k && cgRec(ref); if (r) { const L = slabsOf(r.x).slice(), i = L.findIndex(s => s.k === k); if (t.value) { if (i >= 0) L[i] = Object.assign({}, L[i], {g:String(+t.value)}); else L.push({id:uid(), c:'PSA', g:String(+t.value), d:todayStr(), k}); } else if (i >= 0) L.splice(i, 1); if (L.length) r.x.slabs = L; else delete r.x.slabs; r.save(); } }
   else if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
   else if (t.id === 'addLang' || t.id === 'scanLang') { setCardLang(t.value); renderAddRes(); if (t.id === 'scanLang') { loadPaddle(scanLang).catch(() => {}); if (CJK(scanLang)) loadVisA(scanLang).catch(() => {}); } if (t.id === 'scanLang' && lvC && lvC.state !== 'busy') { liveLast = null; liveResume(true); } }
@@ -4098,7 +4271,7 @@ let sale = null;
 function sellInfo(ref) {
   const i = ref.indexOf(':'), k = i < 0 ? ref : ref.slice(0, i), id = ref.slice(i + 1);
   if (k === 'box') { const x = boxes.find(o => o.uid === id); return x && {ref, kind:'box', name:x.setName, sub:bkN(x.kind), max:x.qty, v:boxVal(x), buy:x.buy, sid:x.setId}; }
-  if (k === 'own' || k === 'hit') { const r = cgRec(ref); return r && {ref, kind:'card', name:(r.x.loc && r.x.loc.n) || r.x.name, sub:r.sn || (r.x.loc && r.x.loc.sn) || r.x.setName || '', max:k === 'own' ? r.x.qty : left(r.x), v:hitValue(r.x, r.lang), buy:k === 'own' ? r.x.buy : null, img:imgOf(r.x), from:k === 'hit'}; }
+  if (k === 'own' || k === 'hit') { const r = cgRec(ref); return r && {ref, kind:'card', name:((r.x.loc && r.x.loc.n) || r.x.name) + (slabsOf(r.x).length && (k === 'own' ? r.x.qty : left(r.x)) === 1 ? ' ' + slabN(slabsOf(r.x)[0]) : ''), sub:r.sn || (r.x.loc && r.x.loc.sn) || r.x.setName || '', max:k === 'own' ? r.x.qty : left(r.x), v:hitValue(r.x, r.lang), buy:k === 'own' ? r.x.buy : null, img:imgOf(r.x), from:k === 'hit'}; }
   return {ref:'other', kind:'other', name:'', sub:'', max:99, v:0, buy:null};
 }
 function openSellForm(ref, buy) {
@@ -4161,7 +4334,7 @@ function lstInfo(ref) {
   if (s.kind === 'card') {
     const r = cgRec(ref), x = r.x, L = x.loc, c = !isJaLoc(L) && x.id && cardCache[x.id], K = coef(r.lang), R = rate();
     Object.assign(o, {lang:r.lang, num:(L && L.l) || x.localId || '', set:r.sn || (L && L.sn) || x.setName || '', rar:x.rarity ? rarL(x.rarity) : '', en:x.name});
-    if (c) [c.e7, c.e30].forEach(e => { if (e) o.avg.push(e * K * R); });
+    if (slabsOf(x).length && s.max === 1) o.slab = slabsOf(x)[0]; else if (c) [c.e7, c.e30].forEach(e => { if (e) o.avg.push(e * K * R); });
   } else { const x = boxes.find(b => b.uid === ref.slice(4)); if (!x) return null; Object.assign(o, {lang:'en', set:x.setName, kindN:bkN(x.kind)}); }
   const v = o.v || 0, lo = Math.min(v, ...o.avg), hi = Math.max(v, ...o.avg);
   o.tiers = v ? [['quick', 'Prodat rychle', niceP(Math.min(v * 0.9, Math.max(v * 0.8, lo * 0.95))), 'Levnější než ostatní, zmizí do pár dní'], ['fair', 'Běžná cena', niceP(v), 'Kolik se za ni teď platí'], ['max', 'Zkusit víc', niceP(Math.min(v * 1.3, Math.max(v * 1.1, hi * 1.05))), 'Může trvat, než se někdo ozve']].filter((t, i, A) => t[0] === 'fair' || !A.some((u, j) => j !== i && u[2] === t[2] && (u[0] === 'fair' || j < i))) : [];
@@ -4178,9 +4351,9 @@ function openListing(ref) {
 }
 function lstNet() { const L = lst, f = LPF.find(x => x[0] === L.pf), fee = Math.round(L.price * f[2] / 100); return {f, fee, net:L.price - fee - (L.ship || 0)}; }
 function lstText() {
-  const L = lst, o = L.o, lg = langOf(o.lang), c = LCOND[o.kind === 'box' ? 'box' : 'card'].find(x => x[0] === L.cond), pr = kc(L.price), cmp = o.v && L.price <= o.v * 1.02 ? `\nPro srovnání: na Cardmarketu se teď prodává kolem ${kc(o.v)}.` : '';
+  const L = lst, o = L.o, lg = langOf(o.lang), c = LCOND[o.kind === 'box' ? 'box' : 'card'].find(x => x[0] === L.cond), pr = kc(L.price), cmp = !o.slab && o.v && L.price <= o.v * 1.02 ? `\nPro srovnání: na Cardmarketu se teď prodává kolem ${kc(o.v)}.` : '';
   if (o.kind === 'box') return `Pokémon ${o.kindN} ${o.set} – ${c[1].toLowerCase()}\n\nProdám Pokémon ${o.kindN} ${o.set}, ${c[3]}.\nCena: ${pr}.\nPošlu dobře zabalený přes Zásilkovnu nebo Balíkovnu, poštovné platí kupující. Osobní předání po domluvě.${cmp}`;
-  return `Pokémon karta ${o.name}${o.num ? ' ' + o.num : ''} – ${o.set} (${lg.c})\n\nProdám Pokémon kartu ${o.name}${o.en && o.en !== o.name ? ` (${o.en})` : ''} ze sady ${o.set}${o.num ? `, číslo ${o.num}` : ''}${o.rar ? `, ${o.rar}` : ''}.\nJazyk: ${lg.n.toLowerCase()}.\nStav: ${c[1].toLowerCase()} (${c[2]}), ${c[3]}.\nCena: ${pr}.\nPošlu v obalu a toploaderu, aby se neohnula. Poštovné platí kupující, osobní předání po domluvě.${cmp}`;
+  return `Pokémon karta ${o.name}${o.num ? ' ' + o.num : ''} – ${o.set} (${lg.c})\n\nProdám Pokémon kartu ${o.name}${o.en && o.en !== o.name ? ` (${o.en})` : ''} ze sady ${o.set}${o.num ? `, číslo ${o.num}` : ''}${o.rar ? `, ${o.rar}` : ''}.\nJazyk: ${lg.n.toLowerCase()}${o.slab ? `.\nGradovaná: ${slabN(o.slab)}${o.slab.cert ? `, číslo certifikátu ${o.slab.cert}` : ''}.\nCena: ${pr}.\nPošlu dobře zabalenou v krabičce.` : `.\nStav: ${c[1].toLowerCase()} (${c[2]}), ${c[3]}.\nCena: ${pr}.\nPošlu v obalu a toploaderu, aby se neohnula.`} Poštovné platí kupující, osobní předání po domluvě.${cmp}`;
 }
 function lstDraw() {
   const b = $('lstB'), L = lst; if (!b || !L) return; const o = L.o, N = lstNet(), cs = LCOND[o.kind === 'box' ? 'box' : 'card'], cm = L.pf === 'cm', gain = o.buy != null ? N.net - o.buy : null;
