@@ -1497,6 +1497,7 @@ function renderAddRes() {
   shown.slice(0, 48).filter(c => !cardCache[c.id] || Date.now() - cardCache[c.id].t >= TTL).forEach(c => cardInfo(c.id).then(() => { clearTimeout(addT); addT = setTimeout(renderAddRes, 300); }).catch(() => {}));
 }
 function addMsg(x) {
+  if (!ser.on) bigHit(x, x.lang);
   const m = $('addMsg') || $('scanMsg'); if (!m) return toast(`Přidáno do sbírky: ${x.name}`, () => { undoAdd(x.uid); render(); });
   m.hidden = false;
   m.innerHTML = `<span>✓ <b>${esc(x.loc ? x.loc.n : x.name)}</b> ${esc(langOf(x.lang).c)} přidána${x.qty > 1 ? ` – máš ${x.qty}×` : ''}</span>${$('scanMsg') && scanShot ? `<button type="button" data-cgadd="${esc(x.uid)}">Odhad PSA</button>` : ''}<button type="button" data-oundo="${esc(x.uid)}">Vrátit</button>`;
@@ -3416,9 +3417,9 @@ function toast(t, undo, label) {
   const el = $('toast'); el.hidden = true; void el.offsetWidth; el.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, undo ? 6000 : 3000);
 }
-function confetti() {
+function confetti(on) {
   if (RM.matches) return;
-  const cv = $('confetti'), ctx = cv.getContext('2d'), dpr = devicePixelRatio || 1;
+  const cv = on || $('confetti'), ctx = cv.getContext('2d'), dpr = devicePixelRatio || 1;
   cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; ctx.scale(dpr, dpr);
   const cols = ['#ff2d55', '#ff7a1a', '#ffc400', '#33e0ff', '#6bff95', '#ff6bcb', '#ffffff'];
   const P = Array.from({length:160}, () => ({x:innerWidth / 2 + (Math.random() - .5) * 120, y:innerHeight * .45, vx:(Math.random() - .5) * 16, vy:-Math.random() * 16 - 6, s:Math.random() * 7 + 4, r:Math.random() * 6, vr:(Math.random() - .5) * .4, c:cols[Math.random() * cols.length | 0]}));
@@ -3430,6 +3431,71 @@ function confetti() {
   };
   requestAnimationFrame(f);
 }
+// ---- living backgrounds: one small canvas engine for banners, the big hit and the welcome screen ----
+// kind: ember, bolt, stars, snow, rain, rise. Runs at 30 pictures a second, only while it can be seen
+const FX_C = {ember:[18, 32, 46], bolt:[190, 265, 50], stars:[285, 190, 45], snow:[205, 215, 225], rain:[215, 255, 200], rise:[140, 95, 165]};
+function fxRun(cv, o) {
+  if (!cv || RM.matches) return () => {}; const c = cv.getContext('2d'), dpr = Math.min(1.5, devicePixelRatio || 1), R = Math.random; let W = 0, H = 0, kind = '', P = [], B = [], next = 0, last = 0, seen = true, dead = false;
+  const fit = () => { W = cv.clientWidth; H = cv.clientHeight; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); c.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  const hue = () => { const h = FX_C[kind] || FX_C.stars; return h[R() * h.length | 0] + R() * 12 - 6; };
+  const mk = first => {
+    if (kind === 'stars') { const a = R() * 6.283; return {a, d:first ? R() * W * .6 : 6 + R() * 30, s:1.012 + R() * .02, h:hue(), r:R() * 1.4 + .6}; }
+    if (kind === 'snow') return {x:R() * W, y:first ? R() * H : -8, s:R() * .9 + .35, r:R() * 2.4 + .9, w:R() * 6, h:hue()};
+    if (kind === 'rain') return {x:R() * (W + 60), y:first ? R() * H : -30, s:R() * 5 + 5, l:R() * 16 + 10, h:hue()};
+    return {x:R() * W, y:first ? R() * H : H + 8, s:R() * (kind === 'rise' ? 2.6 : 1.2) + .5, r:R() * 2 + .7, l:R() * 26 + 10, w:R() * 6, h:hue()};
+  };
+  const dot = (x, y, r, h, a) => { c.fillStyle = `hsl(${h} 100% 65% / ${a * .25})`; c.beginPath(); c.arc(x, y, r * 3.4, 0, 7); c.fill(); c.fillStyle = `hsl(${h} 100% 86% / ${a})`; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+  const line = (x, y, X, Y, w, h, a) => { c.lineWidth = w; c.strokeStyle = `hsl(${h} 100% 75% / ${a})`; c.beginPath(); c.moveTo(x, y); c.lineTo(X, Y); c.stroke(); };
+  // lightning: a broken line with a few branches
+  const bolt = () => { const L = [], go = (x, y, X, Y, k) => { const n = 9, p = [[x, y]]; for (let i = 1; i <= n; i++) p.push([x + (X - x) * i / n + (i < n ? (R() - .5) * 34 / k : 0), y + (Y - y) * i / n + (i < n ? (R() - .5) * 14 / k : 0)]); L.push({p, k}); if (k < 2) for (let i = 2; i < n; i++) if (R() < .3) go(p[i][0], p[i][1], p[i][0] + (R() - .5) * 130, p[i][1] + R() * 90 + 20, k + 1); }; const x = W * (.35 + R() * .6); go(x, -5, x + (R() - .5) * W * .35, H * (.6 + R() * .45), 1); return {L, t:1, h:hue()}; };
+  const f = t => {
+    if (dead || !cv.isConnected) { io.disconnect(); return; } requestAnimationFrame(f); if (t - last < 31 || !seen || document.hidden || (o.pause && o.pause())) return; last = t;
+    const k = o.kind(); if (k !== kind) { kind = k; const n = Math.round(Math.min(W * H / 2600, 90) * ({bolt:.35, stars:1, snow:.8, rain:.55, rise:.6, ember:.6}[k] || 1)); P = Array.from({length:Math.max(10, n)}, () => mk(true)); B = []; next = t + 250; }
+    if (cv.clientWidth !== W || cv.clientHeight !== H) fit(); if (!W) return;
+    c.clearRect(0, 0, W, H); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round'; const cx = W * (o.cx ?? .78), cy = H * .5;
+    P.forEach((p, i) => {
+      if (kind === 'stars') { const d = p.d; p.d = p.d * p.s + .5; const x = cx + Math.cos(p.a) * p.d, y = cy + Math.sin(p.a) * p.d; line(cx + Math.cos(p.a) * d * .97, cy + Math.sin(p.a) * d * .97, x, y, p.r, p.h, Math.min(.85, p.d / 130)); if (x < -20 || x > W + 20 || y < -20 || y > H + 20) P[i] = mk(); }
+      else if (kind === 'snow') { p.y += p.s; p.x += Math.sin(t / 1400 + p.w) * .45; dot(p.x, p.y, p.r, p.h, .75); if (p.y > H + 8) P[i] = mk(); }
+      else if (kind === 'rain') { p.y += p.s; p.x -= p.s * .22; line(p.x, p.y, p.x + p.l * .22, p.y - p.l, 1.5, p.h, .5); if (p.y > H + 30) P[i] = mk(); }
+      else if (kind === 'rise') { p.y -= p.s * 1.5; line(p.x, p.y, p.x, p.y + p.l, 2, p.h, .5 * Math.min(1, p.y / (H * .4))); if (p.y < -30) P[i] = mk(); }
+      else { p.y -= p.s; p.x += Math.sin(t / 700 + p.w) * .7; dot(p.x, p.y, p.r, p.h, Math.max(0, Math.min(1, p.y / (H * .6)) * (.55 + .35 * Math.sin(t / 160 + p.w)))); if (p.y < -8) P[i] = mk(); }
+    });
+    if (kind === 'bolt') { if (t > next) { B.push(bolt()); next = t + (R() < .3 ? 90 : 900 + R() * 1500); } B = B.filter(b => (b.t -= .09) > 0); B.forEach(b => { if (b.t > .85) { c.fillStyle = `hsl(${b.h} 100% 75% / .07)`; c.fillRect(0, 0, W, H); } b.L.forEach(({p, k}) => { for (const [w, a] of [[9 / k, .13], [3.6 / k, .4], [1.3, 1]]) { c.lineWidth = w; c.strokeStyle = `hsl(${b.h} 100% ${w < 2 ? 95 : 70}% / ${a * b.t})`; c.beginPath(); p.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); } }); }); }
+  };
+  const io = new IntersectionObserver(e => { seen = e[e.length - 1].isIntersecting; }); io.observe(cv); requestAnimationFrame(f); return () => { dead = true; };
+}
+// numbers that run up to their value
+function runUp(el, v, ms = 900, fmt = kc) { if (!el) return; if (RM.matches) { el.textContent = fmt(v); return; } const t0 = performance.now(), f = t => { if (!el.isConnected) return; const k = Math.min(1, Math.max(0, (t - t0) / ms)), q = 1 - (1 - k) ** 4; el.textContent = fmt(v * q); if (k < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); }
+// sparks from under the finger on the main buttons
+if (!RM.matches) document.addEventListener('pointerdown', e => {
+  const b = e.target.closest && e.target.closest('.btn.fire,.qk,.bn .btn,.bnav [data-plus],.shutter'); if (!b || b.disabled || !b.animate) return;
+  const host = b.closest('dialog') || document.body, box = document.createElement('div'); box.className = 'spk'; box.style.left = e.clientX + 'px'; box.style.top = e.clientY + 'px'; host.append(box);
+  for (let i = 0; i < 12; i++) { const s = document.createElement('i'), a = i / 12 * 6.283 + Math.random() * .4, d = 34 + Math.random() * 46; s.style.background = ['#ffc400', '#ff7a1a', '#ff2d55', '#fff'][i % 4]; box.append(s); s.animate([{transform:`rotate(${a}rad) translateX(6px) scaleX(1)`, opacity:1}, {transform:`rotate(${a}rad) translateX(${d}px) scaleX(.2)`, opacity:0}], {duration:380 + Math.random() * 240, easing:'cubic-bezier(.1,.8,.3,1)', fill:'forwards'}); }
+  setTimeout(() => box.remove(), 700);
+}, {passive:true});
+// an expensive card was added: the whole screen celebrates for a moment, a tap ends it
+const hitSeen = new Set();
+async function bigHit(h, lang, v0, note) {
+  const key = (h.loc && h.loc.id || h.id) + '|' + (note || ''); if (RM.matches || hitSeen.has(key)) return; let v = v0 || hitValue(h, lang);
+  if (!v && h.id && !isAsiaId(h.id)) { await cardInfo(h.id).catch(() => {}); await sleep(30); v = hitValue(h, lang); } if (!(v >= 500) || hitSeen.has(key) || document.querySelector('.hitd')) return; hitSeen.add(key);
+  const d = document.createElement('dialog'); d.className = 'hitd'; d.setAttribute('aria-label', 'Velký hit'); d.innerHTML = `<canvas class="hfx" aria-hidden="true"></canvas><div class="ray" aria-hidden="true"></div><div class="hc">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h), 'high'))}" alt="">` : ''}<i class="foil"></i></div><b class="ht">${v >= 5000 ? 'OBŘÍ HIT!' : v >= 1500 ? 'MEGA HIT!' : 'PECKA!'}</b><span class="hn">${esc(note ? note + ' ' : '')}${esc(isJaLoc(h.loc) ? h.name : (h.loc && h.loc.n) || h.name)}</span><b class="hp"></b><canvas class="hcf" aria-hidden="true"></canvas>`;
+  document.body.append(d); const end = () => { if (!d.isConnected || d.classList.contains('out')) return; d.classList.add('out'); setTimeout(() => { d.close(); d.remove(); }, 260); };
+  d.addEventListener('click', end); d.addEventListener('cancel', e => { e.preventDefault(); end(); }); d.showModal(); fxRun(d.querySelector('.hfx'), {kind:() => v >= 1500 ? 'bolt' : 'ember', cx:.5}); runUp(d.querySelector('.hp'), v, 1300); setTimeout(() => { if (d.isConnected) confetti(d.querySelector('.hcf')); }, 420); setTimeout(end, 3200);
+  if (navigator.vibrate) try { navigator.vibrate([30, 40, 80]); } catch {}
+}
+if (location.hostname === 'localhost') window.__hit = bigHit;
+// ---- once for everybody: a message over the whole screen, OK works after three seconds ----
+const HELLO = {k:'pot.hello1', t:'bystro cakovicky u hriste'};
+function hello() {
+  if (!HELLO.t) return; try { if (localStorage.getItem(HELLO.k)) return; localStorage.setItem(HELLO.k + '.t', '1'); localStorage.removeItem(HELLO.k + '.t'); } catch { return; } // nowhere to remember it: better never than every time
+  const d = document.createElement('dialog'); d.className = 'hello'; d.setAttribute('aria-labelledby', 'heT'); let ready = false, n = 3;
+  d.innerHTML = `<canvas aria-hidden="true"></canvas><div class="ray" aria-hidden="true"></div><h2 id="heT" aria-label="${esc(HELLO.t)}">${HELLO.t.split(' ').map((w, i) => `<span aria-hidden="true" style="--i:${i}">${esc(w)}</span>`).join(' ')}</h2><button type="button" class="btn fire" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"/></svg><span>${n}</span></button>`;
+  const b = d.querySelector('button'); document.body.append(d); d.addEventListener('cancel', e => e.preventDefault()); d.addEventListener('close', () => { if (d.isConnected && !d.classList.contains('out')) d.showModal(); }); // Esc does not skip it
+  d.showModal(); fxRun(d.querySelector('canvas'), {kind:() => 'bolt', cx:.5});
+  const iv = setInterval(() => { if (--n > 0) { b.lastElementChild.textContent = n; return; } clearInterval(iv); ready = true; b.disabled = false; b.classList.add('go'); b.lastElementChild.textContent = 'OK'; b.focus(); }, 1000);
+  b.addEventListener('click', () => { if (!ready) return; store(HELLO.k, '1'); d.classList.add('out'); setTimeout(() => { d.close(); d.remove(); confetti(); }, 420); });
+}
+
 // the hero cards and banners lean after the phone (Android gives the tilt without asking) or the mouse
 if (!RM.matches) {
   let tl = 0; const lean = (x, y) => { const n = performance.now(); if (n - tl < 33) return; tl = n; document.querySelectorAll('#heroFan,.bn.on').forEach(e => { e.style.setProperty('--gx', x.toFixed(3)); e.style.setProperty('--gy', y.toFixed(3)); }); }, c1 = v => Math.max(-1, Math.min(1, v));
@@ -4304,7 +4370,7 @@ async function gsSave() {
   settings.slabCo = E.c; if (E.c === 'X') settings.slabN = E.n; save(LS.set, settings);
   const v = slabVal(s, h, G.lang), nm = gsName(h), o = $('scanOut');
   if (o) o.innerHTML = `<div class="scanhd">${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" alt="">` : ''}<div><small>Uloženo do sbírky</small><b>${esc(slabN(s))}</b><span style="font-size:14px">${esc(nm)}</span>${v ? `<span class="pos">${Number(s.v) > 0 ? '' : '~'}${kc(v)}</span>` : ''}</div></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn fire" style="flex:1" ${lvC ? 'data-lvnext' : 'data-slscan'}>Skenovat další</button><button type="button" class="btn ghost" data-close>Hotovo</button></div>`;
-  toast(`Uloženo: ${slabN(s)} ${nm}`, undo); if (view === 'slaby') renderSlabs();
+  bigHit(h, G.lang, v, slabN(s)); toast(`Uloženo: ${slabN(s)} ${nm}`, undo); if (view === 'slaby') renderSlabs();
 }
 function gsDo(d) {
   if (d.slscan !== undefined) { openSlabCam(); return true; }
@@ -4844,31 +4910,44 @@ function heroFx(cv) { // sparks rising behind the number
 }
 const liveImg = c => staticImg(c.id) || imgStore[c.id] || c.img;
 function banners() {
-  const B = [], R = rate(), img = (c, i) => liveImg(c) ? `<img src="${esc(imgSrc(liveImg(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" style="--i:${i}">` : '';
+  const B = [], R = rate(), one = (h, x) => `<div class="one"><div class="c3">${h}<i class="foil"></i></div>${x || ''}</div>`, art = c => c && liveImg(c) ? imgSrc(liveImg(c)) : '', num = v => `<b class="bct" data-v="${Math.round(v)}">${kc(v)}</b>`, img = (c, i) => liveImg(c) ? `<img src="${esc(imgSrc(liveImg(c)))}" data-cid="${esc(c.id)}" alt="" loading="lazy" style="--i:${i}">` : '';
   const u = (live.upcoming || []).filter(x => x.date > todayStr())[0], up = (live.up || []).filter(liveImg)[0], dn = (live.down || []).filter(liveImg)[0], s = live.sets[0];
-  if (s) B.push({f:'aurora', c:['#ff2d55', '#ff9d3c', '#7a1fff'], tag:'Nejnovější sada', h:s.name, p:`${s.top[0] ? `Nejdražší je ${esc(s.top[0].n)} za <b>${kc(s.top[0].e * R)}</b>.` : ''}${s.sealed && s.sealed.etb ? ` ETB stojí kolem ${kc(s.sealed.etb)}.` : ''}`, a:`data-goto="${esc(setHash('en|' + s.id))}"`, b:'Co v ní je', art:`<div class="fan3">${prodImg(s.id, 'pack', {i:0})}${s.top.filter(liveImg).slice(0, prodOfSet(s.id, 'pack') ? 2 : 3).map(img).join('')}</div>`, logo:s.logo});
-  if (up) B.push({f:'rise', c:['#00b36b', '#9dff5c', '#00c2ff'], tag:'Skokan týdne', h:up.n, p:`Průměr za týden je o <b>${dec(up.ch)} %</b> nad měsíčním. Teď stojí ${kc(up.e * R)}.`, a:`data-lcard="${esc(up.id)}"`, b:'Ukázat kartu', art:`<div class="one">${img(up, 0)}</div>`});
+  if (s) B.push({f:'aurora', fx:'ember', bg:art(s.top.find(liveImg)), c:['#ff2d55', '#ff9d3c', '#7a1fff'], tag:'Nejnovější sada', h:s.name, p:`${s.top[0] ? `Nejdražší je ${esc(s.top[0].n)} za ${num(s.top[0].e * R)}.` : ''}${s.sealed && s.sealed.etb ? ` ETB stojí kolem ${kc(s.sealed.etb)}.` : ''}`, a:`data-goto="${esc(setHash('en|' + s.id))}"`, b:'Co v ní je', art:`<div class="fan3">${prodImg(s.id, 'pack', {i:0})}${s.top.filter(liveImg).slice(0, prodOfSet(s.id, 'pack') ? 2 : 3).map(img).join('')}</div>`, logo:s.logo});
+  const me = allRecs().filter(r => r.q > 0 && imgOf(r.x)).map(r => ({r, v:hitValue(r.x, r.lang)})).sort((a, b) => b.v - a.v)[0];
+  if (me && me.v > 0) { const x = me.r.x, SL = slabsOf(x)[0]; B.push({f:'rays', fx:'bolt', bg:imgSrc(imgOf(x)), me:me.r, c:['#d97b00', '#ffd84d', '#ff2d55'], tag:'Hvězda tvé sbírky', h:isJaLoc(x.loc) ? x.name : (x.loc && x.loc.n) || x.name, p:`Tvoje nejcennější karta${SL ? ` (${esc(slabN(SL))})` : ''} má hodnotu ${num(me.v)}.`, a:`data-cgshow="${esc(me.r.ref)}"`, b:'Ukázat kartu', art:one(`<img src="${esc(imgSrc(imgOf(x)))}" data-cid="${esc(x.id)}" alt="" loading="lazy">`)}); }
+  if (up) B.push({f:'rise', fx:'rise', bg:art(up), hist:up.id, c:['#00b36b', '#9dff5c', '#00c2ff'], tag:'Skokan týdne', h:up.n, p:`Průměr za týden je o <b>${dec(up.ch)} %</b> nad měsíčním. Teď stojí ${num(up.e * R)}.`, a:`data-lcard="${esc(up.id)}"`, b:'Ukázat kartu', art:one(img(up, 0), `<em class="chg up">▲ ${dec(up.ch)} %</em>`)});
   if (boxD) {
     const L = boxAll('etb').filter(b => b.ev != null), o = L.slice().sort((a, b) => b.ev / b.S - a.ev / a.S)[0], w = L.slice().sort((a, b) => a.ev / a.S - b.ev / b.S)[0];
-    if (o) B.push({f:'rays', c:['#7a2cff', '#ff4dc4', '#33e0ff'], tag:'Poradce boxů', h:`${o.s.n} ETB`, p:`Na otevření teď bolí nejmíň. Z ceny ${kc(o.S)} se v průměru vrátí <b>${kc(o.ev)}</b>.`, a:`data-box="${esc(o.sid)}|etb"`, b:'Vyplatí se?', art:`<div class="pk3">${prodShow(o.sid, 'etb') || drawnPack(o.sid, o.s.n)}</div>`});
+    if (o) B.push({f:'rays', fx:'stars', c:['#7a2cff', '#ff4dc4', '#33e0ff'], tag:'Poradce boxů', h:`${o.s.n} ETB`, p:`Na otevření teď bolí nejmíň. Z ceny ${kc(o.S)} se v průměru vrátí ${num(o.ev)}.`, a:`data-box="${esc(o.sid)}|etb"`, b:'Vyplatí se?', art:`<div class="pk3">${prodShow(o.sid, 'etb') || drawnPack(o.sid, o.s.n)}</div>`});
     const n = ncSets().find(x => x.id === 'sv08.5') || ncSets()[0];
-    if (n) B.push({f:'grid', c:['#ff5a1f', '#ffc400', '#ff2d55'], tag:'Zadarmo', h:'Otevři si box nanečisto', p:`${esc(n.n)} a dalších ${ncSets().length - 1} sad se skutečnými šancemi.`, a:`data-ncgo="${esc(n.id)}|${n.k.etb ? 'etb' : 'pack'}"`, b:'Roztrhnout', art:(L => L.length === 3 ? `<div class="fan3">${L.map((x, i) => prodImg(x, 'pack', {i})).join('')}</div>` : `<div class="pk3">${prodShow(n.id, 'pack') || drawnPack(n.id, n.n)}</div>`)([n.id, 'sv03.5', 'sv08', '30th'].filter((x, i, A) => A.indexOf(x) === i && prodOfSet(x, 'pack') && boxD.by.get(x)).slice(0, 3))});
+    if (n) B.push({f:'grid', fx:'stars', c:['#ff5a1f', '#ffc400', '#ff2d55'], tag:'Zadarmo', h:'Otevři si box nanečisto', p:`${esc(n.n)} a dalších ${ncSets().length - 1} sad se skutečnými šancemi.`, a:`data-ncgo="${esc(n.id)}|${n.k.etb ? 'etb' : 'pack'}"`, b:'Roztrhnout', art:(L => L.length === 3 ? `<div class="fan3">${L.map((x, i) => prodImg(x, 'pack', {i})).join('')}</div>` : `<div class="pk3">${prodShow(n.id, 'pack') || drawnPack(n.id, n.n)}</div>`)([n.id, 'sv03.5', 'sv08', '30th'].filter((x, i, A) => A.indexOf(x) === i && prodOfSet(x, 'pack') && boxD.by.get(x)).slice(0, 3))});
   }
-  if (u) B.push({f:'aurora', c:['#2f6bff', '#00e0ff', '#7a1fff'], tag:'Odpočet', h:u.name, p:`<span class="cdn" data-cd="${esc(u.date)}"></span>`, a:'data-goto="trh"', b:'Co se chystá', art:(x => x ? `<div class="pk3">${prodShow(x, 'pack')}</div>` : u.logo ? `<div class="big"><img src="${esc(u.logo)}.webp" alt="" class="logo" loading="lazy"></div>` : '')([u.id, u.name].find(x => x && prodOfSet(x, 'pack')))});
-  if (dn) B.push({f:'fall', c:['#1d4ed8', '#7c3aed', '#ff3b6b'], tag:'Zlevňuje', h:dn.n, p:`Průměr za týden je o <b>${dec(Math.abs(dn.ch))} %</b> pod měsíčním. Teď stojí ${kc(dn.e * R)}.`, a:`data-lcard="${esc(dn.id)}"`, b:'Ukázat kartu', art:`<div class="one">${img(dn, 0)}</div>`});
+  if (u) B.push({f:'aurora', fx:[10, 11, 0, 1].includes(new Date().getMonth()) ? 'snow' : 'stars', c:['#2f6bff', '#00e0ff', '#7a1fff'], tag:'Odpočet', h:u.name, p:`<span class="cdn" data-cd="${esc(u.date)}"></span>`, a:'data-goto="trh"', b:'Co se chystá', art:(x => x ? `<div class="pk3">${prodShow(x, 'pack')}</div>` : u.logo ? `<div class="big"><img src="${esc(u.logo)}.webp" alt="" class="logo" loading="lazy"></div>` : '')([u.id, u.name].find(x => x && prodOfSet(x, 'pack')))});
+  if (dn) B.push({f:'fall', fx:'rain', bg:art(dn), hist:dn.id, c:['#1d4ed8', '#7c3aed', '#ff3b6b'], tag:'Zlevňuje', h:dn.n, p:`Průměr za týden je o <b>${dec(Math.abs(dn.ch))} %</b> pod měsíčním. Teď stojí ${num(dn.e * R)}.`, a:`data-lcard="${esc(dn.id)}"`, b:'Ukázat kartu', art:one(img(dn, 0), `<em class="chg down">▼ ${dec(Math.abs(dn.ch))} %</em>`)});
   return B;
 }
 const tickerHTML = () => { const R = rate(), L = (live.up && live.up.length ? [...live.up, ...(live.down || [])].map(c => Object.assign({}, c, {set:c.s})) : live.sets.flatMap(s => s.top.map(c => Object.assign({}, c, {set:s.name}))).sort((a, b) => b.e - a.e)).slice(0, 16), t = L.map(c => { const ch = c.e7 && c.e30 ? (c.e7 - c.e30) / c.e30 * 100 : null; return `<button type="button" class="ti" data-lcard="${esc(c.id)}"><b>${esc(c.n)}</b><span class="mute">${esc(c.set)}</span><span>${kc(c.e * R)}</span>${ch != null && Math.abs(ch) >= 0.5 ? `<em class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</em>` : ''}</button>`; }).join(''); return L.length ? `<div class="ticker"><div class="tl"><i></i>Živě</div><div class="tt">${t}<span aria-hidden="true" class="tw">${t.replace(/<button type="button"/g, '<button type="button" tabindex="-1"')}</span></div></div>` : ''; };
+// the last month of the price as a thin line that draws itself
+async function bnLine(el, h, lang) {
+  const s = await histOf(h, lang).catch(() => null); if (!s || !el.isConnected) return; const t = dayNo(todayStr()), P = s.d.map((d, i) => ({n:dayNo(d), v:s.v[i]})).filter(p => p.v != null && p.n >= t - 45); if (P.length < 5) return;
+  const a = P[0].n, z = P[P.length - 1].n, mn = Math.min(...P.map(p => p.v)), mx = Math.max(...P.map(p => p.v)); if (z <= a || mx - mn < 1e-6) return;
+  const l = P.map((p, i) => `${i ? 'L' : 'M'}${((p.n - a) / (z - a) * 100).toFixed(1)},${(27 - (p.v - mn) / (mx - mn) * 24).toFixed(1)}`).join('');
+  el.innerHTML = `<svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Vývoj ceny za ${z - a} dní"><path class="a" d="${l}L100,30L0,30Z"/><path class="l" pathLength="1" d="${l}"/></svg><small>${z - a} dní</small>`;
+}
+let fxStop = null;
 function renderLiveParts() {
   if (view === 'trh') return renderTrh();
   const box = $('liveBox'); if (!box || !live || !live.sets || !live.sets.length) return;
   const B = banners(), at = box.querySelector('.bns') ? slideIdx($('slides')) : 0;
-  box.innerHTML = `<div class="bns" id="slides">${B.map((b, i) => `<div class="bn ${b.f}" data-slide="${i}" style="--c1:${b.c[0]};--c2:${b.c[1]};--c3:${b.c[2]}"><div class="fx"><i></i><i></i><i></i></div><div class="tx"><span class="tag"><i></i>${b.tag}</span><h3>${esc(b.h)}</h3><p>${b.p}</p><button type="button" class="btn sm" ${b.a}>${b.b}</button></div>${b.art}</div>`).join('')}</div>
+  box.innerHTML = `<div class="bns" id="slides">${B.map((b, i) => `<div class="bnw"><div class="bn ${b.f}${b.bg ? ' pic' : ''}" data-slide="${i}" style="--c1:${b.c[0]};--c2:${b.c[1]};--c3:${b.c[2]}">${b.bg ? `<div class="bgi"><i style="background-image:url('${esc(b.bg)}')"></i></div>` : ''}<div class="fx"><i></i><i></i><i></i></div><div class="tx"><span class="tag"><i></i>${b.tag}</span><h3>${esc(b.h)}</h3><p>${b.p}</p>${b.me || b.hist ? '<div class="bsp"></div>' : ''}<button type="button" class="btn sm" ${b.a}>${b.b}</button></div>${b.art}</div></div>`).join('')}</div>
     <div class="dots" id="dots">${B.map((s, i) => `<button type="button" data-dot="${i}" aria-label="Banner ${i + 1}" aria-current="${i === at}"><i></i></button>`).join('')}</div>${tickerHTML()}`;
   const sl = $('slides'); if (at) sl.scrollLeft = sl.children[Math.min(at, sl.children.length - 1)].offsetLeft - sl.firstElementChild.offsetLeft;
-  const mark = () => { const i = slideIdx(sl); sl.querySelectorAll('.bn').forEach((b, j) => b.classList.toggle('on', i === j)); document.querySelectorAll('#dots button').forEach((d, j) => d.setAttribute('aria-current', i === j)); };
+  const S = [...sl.querySelectorAll('.bn')], fx = document.createElement('canvas'); let cur = -1; fx.className = 'bfx'; fx.setAttribute('aria-hidden', 'true'); if (fxStop) fxStop();
+  S.forEach((e, i) => { const b = B[i], q = e.querySelector('.bsp'); if (q) bnLine(q, b.me ? b.me.x : {id:b.hist}, b.me ? b.me.lang : 'en'); });
+  const mark = () => { const i = slideIdx(sl); if (i === cur) return; const first = cur < 0 && at; cur = i; S.forEach((b, j) => b.classList.toggle('on', i === j)); if (S[i]) { S[i].querySelector('.fx').after(fx); if (!first) S[i].querySelectorAll('.bct').forEach(e => runUp(e, +e.dataset.v)); } document.querySelectorAll('#dots button').forEach((d, j) => d.setAttribute('aria-current', i === j)); };
   sl.addEventListener('scroll', mark, {passive:true}); mark();
-  let touched = 0; sl.addEventListener('pointerdown', () => { touched = Date.now(); }, {passive:true});
+  fxStop = fxRun(fx, {kind:() => (B[cur] || B[0]).fx || 'stars', pause:() => $('dlg').open || view !== 'domu'});
+  let touched = 0; sl.addEventListener('pointerdown', () => { touched = Date.now(); }, {passive:true}); $('dots').addEventListener('click', () => { touched = Date.now(); });
   clearInterval(slideTimer); if (!RM.matches) slideTimer = setInterval(() => { const s = $('slides'); if (!s || s.matches(':hover') || document.hidden || Date.now() - touched < 12000) return; slideTo(s, (slideIdx(s) + 1) % s.children.length); }, 6000);
   clearInterval(cdT); const cd = () => { const e = document.querySelector('[data-cd]'); if (!e) return clearInterval(cdT); const t = Math.max(0, new Date(e.dataset.cd + 'T00:00:00') - Date.now()), d = t / 864e5 | 0, p = (v, n) => `<span><b>${String(v).padStart(2, '0')}</b>${n}</span>`; e.innerHTML = p(d, plural(d, 'den', 'dny', 'dní')) + p(t / 36e5 % 24 | 0, 'hod') + p(t / 6e4 % 60 | 0, 'min') + p(t / 1e3 % 60 | 0, 's'); }; cd(); if (document.querySelector('[data-cd]')) cdT = setInterval(cd, 1000);
   if (!owned.length && !openings.length && $('heroFan') && !$('heroFan').innerHTML) heroExtra();
@@ -4992,6 +5071,7 @@ document.addEventListener('keydown', e => {
 drawNav();
 view = '';
 route();
+hello();
 loadSets(); loadRate(); loadSealed(); setTimeout(asiaBackfill, 2500); setTimeout(freshPrices, 3500); setTimeout(watchSave, 9000); setTimeout(() => { if (!freshP) watchCheck(); }, 12000);
 if (hasSess() || /[?&](code|error_description)=/.test(location.search)) loadSB().catch(() => {});
 Promise.resolve(window.IMG_FALLBACK || {}).then(d => {
