@@ -1667,11 +1667,11 @@ function visMask(me16) {
   if (M) for (let y = 0; y < 12; y++) for (let x = 0; x < 16; x++) if (me16.mask[(y * 16 + x) * 3]) for (let k = 0; k < 3; k++) M[((y >> 1) * 8 + (x >> 1)) * 3 + k] = 1;
   return M;
 }
-function visTop(vis, me16, k) {
-  const q = desc8(me16), {ids, v, n} = vis, out = [], M = visMask(me16);
-  for (let i = 0; i < ids.length; i++) {
+function visTop(vis, me16, k, only) { // only: positions in the index worth comparing
+  const q = desc8(me16), {ids, v, n} = vis, out = [], M = visMask(me16), cnt = only ? only.length : ids.length;
+  for (let z = 0; z < cnt; z++) { const i = only ? only[z] : z;
     let s = 0; const o = i * n; if (M) s = corrM(q, v, M, o); else { for (let j = 0; j < n; j++) s += q[j] * v[o + j]; s /= n * 40; }
-    if (out.length < k || s > out[out.length - 1].s) { out.push({id:ids[i], s}); out.sort((a, b) => b.s - a.s); if (out.length > k) out.pop(); }
+    if (out.length < k || s > out[out.length - 1].s) { out.push({id:ids[i], s, i}); out.sort((a, b) => b.s - a.s); if (out.length > k) out.pop(); }
   }
   return out;
 }
@@ -2260,18 +2260,19 @@ async function pickCrop(cv, det, detRect, cropped, vis, on) {
       for (const dx of [-0.035, 0, 0.035]) for (const dy of [-0.025, 0, 0.025]) {
         const w = bw * sc, h = bh * sc, x = bx + (bw - w) / 2 + dx * bw, y = by + (bh - h) / 2 + dy * bh;
         if (x < -w * 0.02 || y < -h * 0.02 || x + w > W + w * 0.02 || y + h > H + h * 0.02) continue;
-        rects.push({r:[Math.max(0, x), Math.max(0, y), Math.min(w, W - Math.max(0, x)), Math.min(h, H - Math.max(0, y))], p:bi === 0 && detRect && sc === 1 && !dx && !dy ? 0.02 : 0});
+        rects.push({r:[Math.max(0, x), Math.max(0, y), Math.min(w, W - Math.max(0, x)), Math.min(h, H - Math.max(0, y))], p:bi === 0 && detRect && sc === 1 && !dx && !dy ? 0.02 : 0, c:!dx && !dy});
       }
   });
   // score on a small copy (fast)
   const k = Math.min(1, 700 / Math.max(W, H)), sm = document.createElement('canvas'); sm.width = Math.round(W * k); sm.height = Math.round(H * k);
   sm.getContext('2d', {willReadFrequently:true}).drawImage(cv, 0, 0, sm.width, sm.height);
-  let best = null;
-  for (const {r, p} of rects) {
+  let best = null; const pool = new Set();
+  // centred boxes against the whole index, the shifted ones only against the cards that came up
+  for (const mid of [true, false]) { const only = mid ? null : [...pool]; for (const {r, p, c} of rects) if (c === mid) {
     await breathe(); on();
-    const t = visTop(vis, artDesc(sm, r.map(v => v * k)), 1)[0], s = t ? t.s + p : 0;
+    const T = visTop(vis, artDesc(sm, r.map(v => v * k)), mid ? 40 : 1, only), t = T[0], s = t ? t.s + p : 0; if (mid) T.forEach(x => pool.add(x.i));
     if (!best || s > best.s) best = {r, s, id:t && t.id};
-  }
+  } }
   if (!best) return null;
   const [x, y, w, h] = best.r, out = document.createElement('canvas'); out.width = Math.round(w); out.height = Math.round(h);
   out.getContext('2d').drawImage(cv, x, y, w, h, 0, 0, out.width, out.height);
@@ -2308,7 +2309,7 @@ async function scanCanvas(cv, cropped, quad) {
       if (p && (p.s >= 0.45 || !card)) { card = src = p.c; thumb = thumbOf(src); }
     }
     stage('Čtu jméno a číslo karty…');
-    const lines = [], texts = [], promo = [], lone = [];
+    const lines = [], texts = [], promo = [], lone = []; let quick = null, quickName = '';
     const read = async (c, psm, wt) => {
       await w.setParameters({tessedit_pageseg_mode:String(psm), preserve_interword_spaces:asian ? '1' : '0'});
       const {data} = await w.recognize(c); on();
@@ -2316,13 +2317,26 @@ async function scanCanvas(cv, cropped, quad) {
       (data.text || '').split('\n').map(s => s.trim()).filter(s => s.length > 2).forEach((t, i) => lines.push({t, w:wt(i)}));
     };
     if (card && P) {
-      // name: strips across the top of the card (the crop may be a bit off), number: strips at the bottom left
-      const strips = async cc => {
-        for (let y = exact ? 0.012 : 0; y <= (exact ? 0.075 : 0.15); y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
-          const r = await padRead(P, cc, x0, y, ww, 0.055); on();
-          if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); }
-        }
-        for (let y = exact ? 0.9 : 0.84; y <= (exact ? 0.96 : 0.975); y += 0.0125) for (const [x0, ww, hh] of asian ? [[0, 0.7, 0.04]] : [[0.02, 0.4, 0.035], [0.5, 0.48, 0.035]]) {
+      // two independent proofs are enough: the picture looks like a card of the index and its number (or its unmistakable name) was read. Then the rest is not read at all
+      const V = vis ? visTop(vis, artDesc(card), 12).map(({id, s}) => ({c:(asian ? AX(lang) : cardIdx).byId.get(id), v:s})).filter(x => x.c && !x.c.x) : [], near = V.filter(x => x.v >= 0.7 && x.v >= V[0].v - 0.15);
+      const offOf = c => String(asian ? c.s && c.s.off : officialOf(c.sid)), win = x => { quick = [x, ...V.filter(y => y !== x)]; return true; };
+      const byNum = () => {
+        if (!near.length) return false;
+        const id = !asian && near.find(x => promo.includes(x.c.id)); if (id) return win(id);
+        const N = parseNums(texts.join('\n')), m = near.filter(x => N.some(n => n.num === x.c.num)); // the same picture and number in two sets: not that easy
+        return m.length === 1 && N.some(n => n.num === m[0].c.num && n.total === offOf(m[0].c)) ? win(m[0]) : false;
+      };
+      const byName = t => {
+        const a = near[0], k = a && !asian ? a.c.k.replace(/ /g, '') : ''; if (k.length < 5 || a.v < 0.78 || (V[1] && V[1].v > a.v - 0.12)) return false;
+        const f = kk(t).replace(/ /g, ''); if (/evolvesfrom/.test(f) || !f.includes(k)) return false;
+        quickName = a.c.k; return win(a);
+      };
+      // name: strips across the top of the card (the crop may be a bit off), number: strips at the bottom
+      const strips = async (cc, q) => {
+        const Y = []; for (let y = exact ? 0.9 : 0.84; y <= (exact ? 0.96 : 0.975); y += 0.0125) Y.push(y); Y.sort((a, b) => Math.abs(a - 0.925) - Math.abs(b - 0.925));
+        // new cards have the number on the left, old ones on the right: the likelier side first
+        const old = V[0] && !asian && !/^(sv|me|swsh|30th)/.test(V[0].c.sid || ''), sides = asian ? [[0, 0.7, 0.04]] : [[0.02, 0.4, 0.035], [0.5, 0.48, 0.035]]; if (old) sides.reverse();
+        for (const [x0, ww, hh] of sides) for (const y of Y) {
           const r = await padRead(P, cc, x0, y, ww, hh); on();
           if (!r.t || r.c < 0.5 || !/\d/.test(r.t)) continue;
           // "104103" → 104/103; "120/013/172" (damage + number) → both readings, the set total decides
@@ -2331,11 +2345,16 @@ async function scanCanvas(cv, cropped, quad) {
           if (asian) { const m = /\d(\d{3})\/(\d{3})/.exec(r.t); if (m) ms.splice(0, ms.length, m[1] + '/' + m[2]); }
           texts.push(...(ms.length ? ms : [t1])); if (asian && ms.length) texts.push(r.t);
           if (!asian) { promo.push(...promoIds(t1)); const m = !ms.length && x0 < 0.1 && /(?:^|\D)(\d{3})\D*$/.exec(t1); if (m) lone.push(m[1]); }
+          if (q && byNum()) return;
+        }
+        for (let y = exact ? 0.012 : 0; y <= (exact ? 0.075 : 0.15); y += 0.0125) for (const [x0, ww] of [[0.02, 0.96], [0.12, 0.62]]) {
+          const r = await padRead(P, cc, x0, y, ww, 0.055); on();
+          if (r.t && r.c > 0.5) { texts.push(r.t); lines.push({t:r.t, w:Math.min(1, r.c)}); if (q && byName(r.t)) return; }
         }
       };
-      await strips(card);
+      await strips(card, true);
       // nothing readable: the box was probably only the artwork – try the whole photo as the card
-      if (!(await nameScores(lines, lang, on)).size && card !== cv) {
+      if (!quick && card !== cv && !(V[0] && V[0].v >= 0.75) && !(await nameScores(lines, lang, on)).size) {
         const W = cv.width, H = cv.height, w2 = Math.min(W, H / 1.397), h2 = w2 * 1.397, c2 = document.createElement('canvas');
         c2.width = Math.round(w2); c2.height = Math.round(h2); c2.getContext('2d').drawImage(cv, (W - w2) / 2, (H - h2) / 2, w2, h2, 0, 0, c2.width, c2.height);
         const n0 = texts.length; await strips(c2);
@@ -2371,6 +2390,12 @@ async function scanCanvas(cv, cropped, quad) {
     // (promos have no total: "MEP 101" – a lone number only supports a name that was read)
     const numsOf = () => { if (asian) return []; const n = parseNums(texts.join('\n')); return n.length ? n : [...new Set(lone)].map(x => ({num:numKey(x), total:null})); };
     const promoUp = l => { const want = new Set(promo); want.forEach(id => { const c = cardIdx.byId.get(id); if (!c) return; let x = l.find(y => y.c === c); if (!x) l.push(x = {c, s:0}); x.s += x.s > 1.5 ? 4.5 : 2; x.n = true; }); return want.size ? l.sort((a, b) => b.s - a.s) : l; };
+    if (quick) {
+      const L = quick.map((x, i) => ({c:x.c, v:x.v, n:!i, s:i ? Math.max(0, x.v) * 2 : 9}));
+      if (location.hostname === 'localhost') window.__lastScan = {fast:true, texts, cropped:true, lang, names:[], best:L.slice(0, 5).map(x => [x.c.id, x.s, +x.v.toFixed(2)])};
+      scanFound = true; if (asian) scanResultAsia(thumb, L, lang); else scanResult(thumb, L, new Map(quickName ? [[quickName, 1]] : []), numsOf());
+      return;
+    }
     let names = await nameScores(lines, lang, on), nums = numsOf();
     let best = promoUp(rankCards(names, nums));
     if (P && !card) {
@@ -2428,7 +2453,8 @@ async function scanCanvas(cv, cropped, quad) {
       const g0 = best[0].c.k;
       best.forEach(x => { per[x.c.k] = (per[x.c.k] || 0) + 1; if (per[x.c.k] <= (x.c.k === g0 ? 45 : asian ? 30 : 18)) addP(x); });
       const vs = vis ? visAll(vis, me) : null, pre = new Map(pool.map(x => [x, vs ? vs.of(x.c.id) : null])), gain = v => v == null ? 0 : Math.max(-0.6, (v - 0.35) * 6);
-      const near = new Set(pool.slice().sort((a, b) => b.s + gain(pre.get(b)) - a.s - gain(pre.get(a))).filter((x, i) => i < 24 || (pre.get(x) == null && i < 60)));
+      const rs = x => x.s + gain(pre.get(x)), order = pool.slice().sort((a, b) => rs(b) - rs(a)), clear = order[1] && rs(order[0]) >= 7 && rs(order[0]) - rs(order[1]) >= 2; // decided already: no pictures to download
+      const near = new Set(clear ? [] : order.filter((x, i) => i < 24 || (pre.get(x) == null && i < 60)));
       const ds = await Promise.all(pool.map(x => near.has(x) ? Promise.race([imgDesc(x.c), sleep(5000).then(() => null)]) : null)); on();
       // pictures we cannot load in the browser (CORS) still have their fingerprint from the index
       pool.forEach((x, i) => { x.v = ds[i] ? corr(me, ds[i]) : pre.get(x) != null ? pre.get(x) - 0.05 : vtopE.has(x) ? vtopE.get(x) - 0.05 : null; x.s += x.v != null ? Math.max(-0.6, (x.v - 0.3) * 6) : 0; });
@@ -2445,7 +2471,7 @@ async function scanCanvas(cv, cropped, quad) {
     const o = $('scanOut'); if (o) o.innerHTML = `<div class="err">${navigator.onLine === false ? 'Poprvé je potřeba internet – stáhne se databáze karet a rozpoznávání textu.' : 'Kartu se nepodařilo přečíst. Zkus to znovu.'}</div>`;
   } finally { clearTimeout(slow); if (run === scanRun) { scanBusy = false; ocrLog = null; liveAfterScan(); } }
 }
-if (location.hostname === 'localhost') window.__scanCanvas = (c, k) => scanCanvas(c, k);
+if (location.hostname === 'localhost') window.__scanCanvas = (c, k, q) => scanCanvas(c, k, q);
 const tapT = () => picking() ? 'Našel jsem ji, klepni na ni.' : 'Našel jsem ji – klepni pro přidání.';
 let scanCands = [], scanJa = [], scanShot = null, scanArgs = null;
 // same photo, another language

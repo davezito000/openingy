@@ -346,7 +346,8 @@ function live(im, s) {
 }
 // the card on a photo, straightened (null when its edges are not clear)
 function card(im0, cam, quad, W, H) {
-  const im = expose(im0); let q = findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:refine(im, quad), ok:true};
+  // the live camera already knows the edges: make them exact and be done; searching the whole picture again takes a second or more on a phone
+  const im = expose(im0), rq = quad && refine(im, quad); let q = rq && outline(im, rq).round > 0.3 ? {q:rq, ok:true} : findQuad(im, cam); if ((!q || !q.ok) && quad) q = {q:rq, ok:true};
   return q && q.ok ? {im:warp(im, q.q, W, H, 0), q:q.q, full:!!q.full} : null;
 }
 // centering: o = {W, H, M} size of the straightened card and its margin, o.q = corners set by hand
