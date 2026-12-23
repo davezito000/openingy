@@ -966,6 +966,7 @@ function renderProdStep() {
     <p class="note" style="margin-top:8px">${CJK(draft.lang) ? `U ${ASIA_LOC[draft.lang]} produktů jsou ceny jen orientační – zadej, kolik jsi dal ty.` : sealedOf(draft.setId) ? `„Teď“ = aktuální tržní cena produktu ${esc(draft.setName)} na evropském Cardmarketu přepočtená na koruny${sealed && sealed.t ? `, data z ${esc(fmtDate(new Date(sealed.t * 1000).toISOString().slice(0, 10)))}` : ''}. V českých obchodech se může lišit – zadej, kolik jsi dal ty.` : 'Pro tuhle sadu nemám tržní ceny produktů – ceny jsou orientační.'}</p>
     <div class="frow" style="margin-top:16px">
       ${draft.gift ? `<p class="note gnote" style="margin:0;grid-column:1/-1">${GIFT}<span>Dárek se nepočítá do útraty ani do zisku. Cenu psát nemusíš.</span></p>` : `<div class="field money big" style="grid-column:1/-1"><label for="fPrice">Za kolik jsi to koupil</label><input type="number" id="fPrice" min="0" step="1" inputmode="numeric" value="${esc(draft.price)}"></div>`}
+      ${CJK(draft.lang) ? '' : `<div class="field" style="grid-column:1/-1"><label for="fLang">Jazyk karet</label><select id="fLang">${LANGS.filter(l => !CJK(l.k)).map(l => `<option value="${l.k}"${l.k === draft.lang ? ' selected' : ''}>${l.c} – ${l.n}</option>`).join('')}</select></div>`}
       <div class="field"><label for="fPacks">Počet balíčků</label><input type="number" id="fPacks" min="0" step="1" inputmode="numeric" value="${esc(draft.packs)}"></div>
       <div class="field"><label for="fDate">Datum</label><input type="date" id="fDate" value="${esc(draft.date || todayStr())}"></div>
       <p class="note" id="budN" style="grid-column:1/-1;margin:0"${budHint(draft.gift ? 0 : Number(draft.price) || 0, draft.date, draftOld()) ? '' : ' hidden'}>${budHint(draft.gift ? 0 : Number(draft.price) || 0, draft.date, draftOld())}</p>
@@ -980,7 +981,7 @@ function renderHitsStep() {
   const e = setCards[draft.setId];
   const rars = e && e.ready ? [...new Set(e.cards.filter(c => !c._sub).map(c => e.rar[c.id]).filter(r => r && rarT(r) >= 1))].sort((a, b) => rarT(b) - rarT(a)) : [];
   const subs = e && e.ready ? e.subs : [];
-  $('stepb').innerHTML = `<h2>Jaké hity jsi vytáhl?</h2><p class="sub">Napiš jen jméno Pokémona – nabídnu všechny jeho verze z ${esc(draft.setName)}. Bez hledání vidíš hity seřazené od nejdražších.</p>
+  $('stepb').innerHTML = `<h2>Jaké hity jsi vytáhl?</h2><p class="sub">Napiš jméno Pokémona nebo číslo karty – nabídnu všechny jeho verze z ${esc(draft.setName)}. Bez hledání vidíš hity seřazené od nejdražších.</p>
     <div id="pickedBox"></div>
     <div class="htools"><div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="hitQ" placeholder="${hitScope === 'set' ? 'Eevee, Pikachu, Charizard…' : 'Hledej ve všech sadách (promo karty)…'}" value="${esc(hitQuery)}" autocomplete="off" enterkeyhint="search"></div>
       <div class="seg" role="group" aria-label="Kde hledat"><button type="button" data-scope="set" aria-pressed="${hitScope === 'set'}">Tahle sada</button><button type="button" data-scope="all" aria-pressed="${hitScope === 'all'}">Všechny sady</button></div></div>
@@ -988,7 +989,7 @@ function renderHitsStep() {
     <div class="chips" id="rfil" style="margin-bottom:14px">${hitScope === 'set' && e && e.ready ? `<button type="button" class="chip" data-rar="all" aria-pressed="${rarFilter === 'all'}">Všechny hity</button>${subs.map(x => `<button type="button" class="chip" data-rar="sub:${esc(x.id)}" aria-pressed="${rarFilter === 'sub:' + x.id}">${esc(x.name)}</button>`).join('')}${rars.map(r => `<button type="button" class="chip" data-rar="${esc(r)}" aria-pressed="${rarFilter === r}">${esc(rarL(r))}</button>`).join('')}<button type="button" class="chip" data-rar="every" aria-pressed="${rarFilter === 'every'}">Celá sada (${e.cards.length})</button>` : ''}</div>
     <div class="cgrid" id="cgal"></div>
     <div class="field money" style="margin-top:22px;max-width:360px"><label for="fExtra">Další hodnota – promo karty, bonusy (nepovinné)</label><input type="number" id="fExtra" min="0" step="1" value="${esc(draft.extra || '')}" placeholder="0"></div>`;
-  renderPicked(); renderGallery();
+  wizLoad(); renderPicked(); renderGallery();
 }
 function renderPicked() {
   const b = $('pickedBox'); if (!b) return;
@@ -996,14 +997,18 @@ function renderPicked() {
   b.innerHTML = `<div class="ptitle"><b>Tvoje karty</b><span class="mute" style="font-size:13px">✕ odebere kartu, klepnutím nastavíš počet a cenu</span></div>
     <div class="picked">${draft.hits.map((h, i) => `<div class="pkw"><button type="button" class="pk" data-pedit="${i}">${h.qty > 1 ? `<span class="q">${h.qty}</span>` : ''}${imgOf(h) ? `<img src="${esc(imgSrc(imgOf(h)))}" data-cid="${esc(h.id)}" alt="">` : '<div class="ni"></div>'}<span>${esc(h.loc ? h.loc.n : h.name)}</span><em>${kc(hitValue(h, draft.lang))}</em></button><button type="button" class="pkx" data-pdel="${i}" aria-label="Odebrat ${esc(h.name)}">✕</button></div>`).join('')}</div>`;
 }
+// names in the language of the opening ("Psiana") and card numbers ("157") work too, once the index is here
+function wizSearch(q, sid) { if (!cardIdx) return null; qLang = draft.lang; try { return searchIdx(q, sid); } finally { qLang = null; } }
+let wizLd = '';
+function wizLoad() { const L = draft.lang; if (CJK(L) || wizLd === L) return; wizLd = L; Promise.all([loadIndex(), loadNames().catch(() => null), EU(L) ? loadLocal(L) : null, EU(L) && draft.setId ? locSet(L, draft.setId) : null]).then(() => { if (view === 'novy' && draft.step === 3) { if (hitScope === 'all') searchGlobal(hitQuery); else renderGallery(); } }).catch(() => { wizLd = ''; }); }
 function galleryList() {
   if (hitScope === 'all') return globalLoading ? null : globalRes;
   const e = setCards[draft.setId];
   if (!e || !e.ready) return e && e.err ? [] : null;
   const q = norm(hitQuery);
   let list = e.cards.map(c => Object.assign({}, c, {_r:e.rar[c.id] || (cardCache[c.id] && cardCache[c.id].r), _set:c._subName || c._set}));
-  const ak = asiaKey(draft.setId), hit = q && ak ? new Set(searchAsia(hitQuery, ak.lang, ak.sid)) : null;
-  if (q) list = list.filter(c => c._a ? hit.has(c._a) : norm(c.name).includes(q));
+  const ak = asiaKey(draft.setId), hit = q && ak ? new Set(searchAsia(hitQuery, ak.lang, ak.sid)) : null, ws = q && !ak ? new Set((wizSearch(hitQuery, draft.setId) || []).map(c => c.id)) : null;
+  if (q) list = list.filter(c => c._a ? hit.has(c._a) : norm(c.name).includes(q) || ws.has(c.id));
   else if (rarFilter === 'every') {}
   else if (rarFilter.startsWith('sub:')) list = list.filter(c => c._sub === rarFilter.slice(4));
   else if (rarFilter !== 'all') list = list.filter(c => c._r === rarFilter && !c._sub);
@@ -1046,6 +1051,7 @@ function searchGlobal(q) {
       const L = draft.lang; try { await loadAsia(L); if (globalQ !== q) return; globalRes = searchAsia(q, L).slice(0, 120).map(asiaBrief); } catch { globalRes = []; }
       globalLoading = false; renderGallery(); return;
     }
+    const wl = wizSearch(q, ''); if (wl && wl.length) { globalRes = wl.slice(0, 120).map(c => (h => Object.assign(h, {_set:h.setName}))(fromIdx(c))); globalLoading = false; renderGallery(); return; }
     try {
       const l = await getJSON(`${API}/cards?name=${encodeURIComponent(q)}&sort:field=updated&sort:order=DESC&pagination:itemsPerPage=60`);
       if (globalQ !== q) return;
@@ -1071,6 +1077,7 @@ async function addHit(id) {
     if (navigator.vibrate) try { navigator.vibrate(12); } catch {}
     cardInfo(id).then(i => { Object.assign(h, {rarity:i.r || h.rarity, eur:i.e, name:h.name || i.n, image:h.image || i.img, localId:h.localId || i.l, setName:i.s || h.setName}); saveDraft(); if (draft.step === 3) { renderPicked(); renderFoot(); updLsc(); } }).catch(() => {});
   }
+  { const h = draft.hits.find(x => x.id === id), L = draft.lang; if (h && !ac && EU(L) && !h.loc) locSet(L, setIdOf(id)).catch(() => {}).then(() => loadLocal(L)).then(() => { const l = draft.lang === L && euLoc(h, L); if (l) { h.loc = l; saveDraft(); if (draft.step === 3) renderPicked(); } }).catch(() => {}); }
   saveDraft(); renderPicked(); renderGallery(); renderFoot(); updLsc();
 }
 function setGift(on) {
@@ -1378,6 +1385,8 @@ function parseQ(q) {
   return {name:name.join(' '), num, total};
 }
 // "Glurak", "リザードン", "피카츄" … -> English name for the search
+let qLang = null; // the wizard searches in the language of the opening, everything else in the chosen one
+const qL = () => qLang || ownLang;
 function translateQ(q) {
   if (!nameRows) { loadNames().then(() => { if ($('addRes')) renderAddRes(); }).catch(() => {}); return q; }
   const cj = cjkNorm(q);
@@ -1386,9 +1395,9 @@ function translateQ(q) {
     if (r) return r[0] + ' ' + q.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g, ' ');
   }
   const k = kk(q); if (!k) return q;
-  if (EU(ownLang)) {
-    if (!localN[ownLang]) loadLocal(ownLang).then(() => { if ($('addRes')) renderAddRes(); }).catch(() => {});
-    else { let b = null, n = 0; for (const en in localN[ownLang]) { const a = kk(localN[ownLang][en]); if (a.length > n && (k === a || k.startsWith(a + ' '))) { b = en; n = a.length; } } if (b) return b + k.slice(n); }
+  if (EU(qL())) {
+    if (!localN[qL()]) loadLocal(qL()).then(() => { if ($('addRes')) renderAddRes(); }).catch(() => {});
+    else { let b = null, n = 0; for (const en in localN[qL()]) { const a = kk(localN[qL()][en]); if (a.length > n && (k === a || k.startsWith(a + ' '))) { b = en; n = a.length; } } if (b) return b + k.slice(n); }
   }
   for (const r of nameRows) for (let i = 1; i <= 4; i++) { const a = kk(r[i]); if (a && a !== kk(r[0]) && (k === a || k.startsWith(a + ' '))) return r[0] + k.slice(a.length); }
   return q;
@@ -1399,7 +1408,7 @@ const Q_SKIP = new Set('fur sir ir sar ar ur mur holo reverse karta karty card c
 // the local name can stand anywhere: "classic Sniebel"
 function translateIn(q) {
   const t = ' ' + q + ' '; let b = null, f = ''; const see = (a, en) => { if (a.length > f.length && a !== kk(en) && t.includes(' ' + a + ' ')) { f = a; b = en; } };
-  if (EU(ownLang) && localN[ownLang]) for (const en in localN[ownLang]) see(kk(localN[ownLang][en]), en);
+  if (EU(qL()) && localN[qL()]) for (const en in localN[qL()]) see(kk(localN[qL()][en]), en);
   if (!b && nameRows) nameRows.forEach(r => { for (let i = 1; i <= 4; i++) see(kk(r[i]), r[0]); });
   return b ? t.replace(' ' + f + ' ', ' ' + kk(b) + ' ').trim() : q;
 }
@@ -2087,8 +2096,8 @@ const torchBtn = () => '<button type="button" class="torch" id="torchB" aria-lab
 // leaving the app (home screen, another tab) must not leave the camera and the light on
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { camPaused = !!camStream; const b = $('torchB'), c = $('cam'); stopCam(); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); } if (c) c.classList.remove('on'); } else if (camPaused && $('camV')) { camPaused = false; if (camMode === 'grade') startCam(3840, 2160); else if (camMode === 'slab') startCam(2560, 1920); else startCam(); } });
 addEventListener('pagehide', () => stopCam());
-function openScanner(keep, serKeep) {
-  camMode = 'scan'; if (scanAutoL) { scanLang = ownLang; scanAutoL = false; } if (!keep) liveLast = null; liveWeak = false; if (!serKeep && !keep) { ser.L = []; ser.last = null; }
+function openScanner(keep, serBack) {
+  camMode = 'scan'; if (scanAutoL) { scanLang = ownLang; scanAutoL = false; } if (!keep) liveLast = null; liveWeak = false; if (!serRecs().length) serClear(); else if (!keep) ser.last = null;
   sheet(`<div class="shd"><span class="grab"></span><h3>Skenovat kartu</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">
      <div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>
@@ -2099,10 +2108,11 @@ function openScanner(keep, serKeep) {
        <button type="button" class="shutter" id="shot" aria-label="Vyfotit ručně" disabled></button>
        <label class="btn sm ghost" for="scanF">Fotka</label><input type="file" id="scanF" accept="image/*" capture="environment" hidden>
      </div>
-     <div class="serrow"><button type="button" class="sertg" data-ser aria-pressed="${ser.on}"><i aria-hidden="true"></i><span><b>Série</b><small>Každou poznanou kartu rovnou přidám</small></span></button><div id="serBar" class="serbar"${ser.L.length ? '' : ' hidden'}>${serBarHTML()}</div></div>
-     <div id="scanMsg" class="amsg" hidden></div>
+     <div class="serrow"><button type="button" class="sertg" data-ser aria-pressed="${ser.on}"><i aria-hidden="true"></i><span><b>Série</b><small>Každou poznanou kartu rovnou přidám</small></span></button></div>
+     <div id="scanMsg" class="amsg"${!keep && !serBack && serRecs().length ? '><span>Pokračuješ v rozdělané sérii.</span><button type="button" data-sernew>Začít novou</button>' : ' hidden>'}</div>
      <div id="scanOut"></div>
      <button type="button" class="lnk slk" data-slscan>Mám kartu v krabičce (PSA, CGC…)</button>
+     <div id="serBar" class="serbar"${serRecs().length ? '' : ' hidden'}>${serBarHTML()}</div>
    </div>`);
   // the camera first, the models when it already runs
   startCam().then(() => sleep(500)).then(async () => { if (!$('cam')) return; loadPaddle(scanLang).catch(() => {}); await loadIndex(); await sleep(50); if ($('cam')) (CJK(scanLang) ? loadVisA(scanLang) : loadVis('en')).catch(() => {}); }).catch(() => {});
@@ -2195,7 +2205,9 @@ async function liveLook(L, t) {
   const sx = L.sm.getContext('2d', {willReadFrequently:false}); sx.imageSmoothingQuality = 'medium'; sx.drawImage(cv, 0, 0, sw, sh);
   const st = {q:L.q, miss:L.miss, tr:L.tr}, o = await eyeDo('live', () => ({im:cvData(L.sm), s:st}), a => [a.im.d.buffer], a => Vision.live(a.im, a.s), 5000);
   if (lvC !== L || L.tok !== camTok || L.state !== 'look' || scanBusy) return; // closed or taken by hand meanwhile
-  const {q, I, A} = o; L.miss = o.miss; L.tr = o.tr;
+  const {I, A} = o; let q = o.q; L.miss = o.miss; L.tr = o.tr;
+  // edges that are only remembered count while the same card is still inside them; a card that was put away left just the table there
+  if (q && !o.miss) L.okSig = I.sig; else if (q && !(L.okSig && Vision.same(I.sig, L.okSig) > 0.7)) { q = null; L.miss = 0; liveDrop(L); }
   const big = q && q.map(p => [(p[0] + 0.5) * W / sw - 0.5, (p[1] + 0.5) * H / sh - 0.5]);
   liveOutline(R, big);
   // movement since the last frame, in card widths per second (a slow phone has longer gaps between the frames)
@@ -2283,13 +2295,16 @@ function liveAfterScan() {
 }
 
 // ---- series: scan a whole booster, every card that is surely recognised goes straight into the collection ----
-const ser = {on:localStorage.getItem('pot.ser') === '1', L:[], last:null};
+// the list is kept: a closed sheet, a call or a restarted app must not lose half of an opened box
+const ser = {on:localStorage.getItem('pot.ser') === '1', L:(l => l && Array.isArray(l.L) && Date.now() - l.t < 432e5 ? l.L : [])(load('pot.serl', null)), last:null, gift:false};
+const serKeep = () => { try { if (ser.L.length) localStorage.setItem('pot.serl', JSON.stringify({t:Date.now(), L:ser.L})); else localStorage.removeItem('pot.serl'); } catch {} };
+const serClear = () => { ser.L = []; ser.last = null; ser.gift = false; serKeep(); };
 let scanSure = false;
 const serRecs = () => ser.L.map((e, i) => ({e, i, x:owned.find(o => o.uid === e.uid)})).filter(r => r.x);
 const serVal = R => R.reduce((a, r) => a + hitValue(r.x, r.x.lang), 0);
 const serBarHTML = () => { const R = serRecs(); return R.length ? `<span><b>${R.length} ${plural(R.length, 'karta', 'karty', 'karet')}</b> · ${kc(serVal(R))}</span><button type="button" class="btn sm fire" data-serdone>Hotovo</button>` : ''; };
-function serDraw() { const b = $('serBar'); if (b) { b.innerHTML = serBarHTML(); b.hidden = !ser.L.length; } }
-function serPush(x) { if (!x || !ser.on || !$('scanOut')) return; ser.L.push({uid:x.uid}); ser.last = {id:isJaLoc(x.loc) ? x.loc.id : x.id, t:Date.now()}; serDraw(); if (!isJaLoc(x.loc) && !hitValue(x, x.lang)) cardInfo(x.id).then(() => setTimeout(serDraw, 30)).catch(() => {}); } // the price comes a moment later
+function serDraw() { const b = $('serBar'); if (b) { b.innerHTML = serBarHTML(); b.hidden = !serRecs().length; } serKeep(); }
+function serPush(x) { if (!x || !ser.on || !$('scanOut')) return; ser.L.push({uid:x.uid}); serKeep(); ser.last = {id:isJaLoc(x.loc) ? x.loc.id : x.id, t:Date.now()}; serDraw(); if (!isJaLoc(x.loc) && !hitValue(x, x.lang)) cardInfo(x.id).then(() => setTimeout(serDraw, 30)).catch(() => {}); } // the price comes a moment later
 // called when a scan ends with a sure match: add it and look for the next card
 function serAuto() {
   if (!ser.on || camMode !== 'scan' || picking() || wishing() || !scanSure) return false;
@@ -2297,10 +2312,10 @@ function serAuto() {
   const id = asia ? c.id : c.id, back = () => setTimeout(() => { if (lvC === L && L.state === 'hold' && $('scanOut')) liveResume(true); }, 900);
   liveHold(); const nb = $('lvN'); if (nb) nb.hidden = true;
   if (ser.last && ser.last.id === id && (L.shot || Date.now()) - ser.last.t < 6000) { // the same card again a moment later: most likely it did not move
-    const m = $('scanMsg'); if (m) { m.hidden = false; m.innerHTML = `<span>Tuhle jsem přidal před chvílí. Ukaž další kartu.</span><button type="button" data-seragain="${esc(id)}">Mám ji 2×</button>`; }
+    const m = $('scanMsg'); if (m) { m.hidden = false; liveSay(L, 'Tuhle už mám, ukaž další', '', true); m.innerHTML = `<span>Tuhle jsem přidal před chvílí. Ukaž další kartu.</span><button type="button" data-seragain="${esc(id)}">Mám ji 2×</button>`; }
     ser.last.t = Date.now(); back(); return true;
   }
-  (asia ? addJa(id, 'scan', scanLang) : Promise.resolve(addOwned(id, scanLang, 'scan'))).then(x => { if (!x) return; serPush(x); addMsg(x); back(); });
+  (asia ? addJa(id, 'scan', scanLang) : Promise.resolve(addOwned(id, scanLang, 'scan'))).then(x => { if (!x) return; serPush(x); addMsg(x); if (lvC === L) liveSay(L, `✓ ${(x.loc && x.loc.n) || x.name}`, 'lock', true); back(); });
   return true;
 }
 function serDone() {
@@ -2308,17 +2323,12 @@ function serDone() {
   const V = R.map(r => ({r, v:hitValue(r.x, r.x.lang)})).sort((a, b) => b.v - a.v), tot = V.reduce((a, y) => a + y.v, 0), top = V[0];
   sheet(`<div class="shd"><span class="grab"></span><h3>Série hotová</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd"><div class="sersum">${imgOf(top.r.x) ? `<img src="${esc(imgSrc(imgOf(top.r.x)))}" data-cid="${esc(top.r.x.id)}" alt="">` : ''}<div><small>${R.length} ${plural(R.length, 'karta', 'karty', 'karet')} ve sbírce</small><b>${kc(tot)}</b><span>Nejdražší: ${esc((top.r.x.loc && top.r.x.loc.n) || top.r.x.name)} · ${kc(top.v)}</span></div></div>
-     <div class="panel serop"><h3>Byl to opening?</h3><div class="field money"><label for="serP">Kolik tě to stálo</label><input type="number" id="serP" min="0" step="1" inputmode="numeric" placeholder="třeba 1400"></div><div id="serV"><p class="mute" style="margin:8px 0 0;font-size:14px">Napiš cenu a hned uvidíš, jestli se vyplatil.</p></div></div>
+     <div class="panel serop"><h3>Byl to opening?</h3><p class="mute">Zapiš ho do historie a dostane hodnocení. Karty se ze sbírky přesunou do něj.</p><div id="serG">${serGift()}</div><button type="button" class="btn fire" data-seropen>Zapsat jako opening</button></div>
      <div class="grl" style="margin-top:16px">${V.map(({r, v}) => `<div class="grw"><button type="button" class="gcard" data-own="${esc(r.x.uid)}">${wPic(r.x)}<span><b>${esc((r.x.loc && r.x.loc.n) || r.x.name)}</b><small>${esc((r.x.loc && r.x.loc.sn) || r.x.setName || '')} · #${esc((r.x.loc && r.x.loc.l) || r.x.localId || '')}</small></span></button><div class="ga"><b>${v ? kc(v) : '—'}</b></div><button type="button" class="ib wx" data-serrm="${r.i}" aria-label="Odebrat ze sbírky: ${esc(r.x.name)}">✕</button></div>`).join('')}</div>
      <p class="note">Hodnota podle dnešních cen z Cardmarketu, jen naskenované karty. Opening v historii k tomu připočítá i bulk.</p></div>
-   <div class="sft"><button type="button" class="btn sm ghost" data-serback>Skenovat dál</button><span class="sp"></span><button type="button" class="btn sm" data-seropen>Zapsat jako opening</button><button type="button" class="btn sm fire" data-serend>Hotovo</button></div>`);
+   <div class="sft"><button type="button" class="btn sm ghost" data-serback>Skenovat dál</button><span class="sp"></span><button type="button" class="btn sm" data-serend>Nechat ve sbírce</button></div>`);
 }
-function serVerdict() {
-  const el = $('serV'), i = $('serP'); if (!el || !i) return; const p = i.value === '' ? null : Math.max(0, Number(i.value)), tot = serVal(serRecs());
-  if (p == null) { el.innerHTML = '<p class="mute" style="margin:8px 0 0;font-size:14px">Napiš cenu a hned uvidíš, jestli se vyplatil.</p>'; return; }
-  const bal = tot - p, roi = p ? Math.round(tot / p * 100) : null;
-  el.innerHTML = `<div class="servd ${bal >= 0 ? 'y' : 'n'}"><b>${bal >= 0 ? 'Vyplatil se' : 'Nevyplatil se'}</b><span class="${bal >= 0 ? 'pos' : 'neg'}">${kcs(bal)}</span><small>${roi != null ? `Vrátilo se ${roi.toLocaleString('cs-CZ')} % ceny.` : 'Dostal jsi ho zadarmo.'}</small></div>`;
-}
+const serGift = () => `<div class="seg gseg" role="group" aria-label="Jak jsi k tomu přišel"><button type="button" data-sergift="0" aria-pressed="${!ser.gift}">Koupil jsem</button><button type="button" data-sergift="1" aria-pressed="${ser.gift}">${GIFT}Dárek</button></div>${ser.gift ? '' : '<div class="field money"><label for="serP">Kolik tě to stálo (nepovinné)</label><input type="number" id="serP" min="0" step="1" inputmode="numeric" placeholder="třeba 1400"></div>'}`;
 // into the opening wizard; the cards leave the collection only when the opening is saved
 function serOpening() {
   const R = serRecs(); if (!R.length) return;
@@ -2328,10 +2338,10 @@ function serOpening() {
   H.forEach(h => delete h._k);
   let setId, setName, setLogo = '';
   if (A) { const k = most(x => { const c = isJaLoc(x.loc) && asiaCard(x.loc.id, lang); return c ? c.sid : null; }), c = k && R.map(r => isJaLoc(r.x.loc) && asiaCard(r.x.loc.id, lang)).find(c => c && c.sid === k); if (!c) { toast('Sadu se nepodařilo poznat, opening zapiš ručně.'); return; } setId = lang + ':' + c.sid; setName = most(x => x.loc && x.loc.cn && x.loc.sn) || c.s.name; }
-  else { setId = most(x => x.setId); const s0 = sets.find(q => q.id === setId); setName = (s0 && s0.name) || (R.find(r => r.x.setId === setId) || {x:{}}).x.setName || setId; setLogo = (s0 && s0.logo) || ''; }
-  const p = $('serP') && $('serP').value !== '' ? Math.max(0, Number($('serP').value)) : null, prev = JSON.parse(JSON.stringify(draft)), d0 = prodDefaults(draft.product, lang, setId);
-  draft = Object.assign(blankDraft(), {lang, product:draft.product, packs:d0.p, price:p != null ? p : d0.cz, priceTouched:p != null, setId, setName, setLogo, hits:H, step:2, serUids:R.map(r => r.e.uid)});
-  saveDraft(); ensureSetCards(setId); ser.L = []; closeSheet(); location.hash = 'novy'; if (view === 'novy') renderWizard();
+  else { setId = most(x => PARENT[x.setId] || x.setId); const s0 = sets.find(q => q.id === setId); setName = (s0 && s0.name) || setNm(setId) || (R.find(r => r.x.setId === setId) || {x:{}}).x.setName || setId; setLogo = (s0 && s0.logo) || ''; }
+  const p = ser.gift ? 0 : $('serP') && $('serP').value !== '' ? Math.max(0, Number($('serP').value)) : null, prev = JSON.parse(JSON.stringify(draft)), d0 = prodDefaults(draft.product, lang, setId);
+  draft = Object.assign(blankDraft(), {lang, product:draft.product, packs:d0.p, price:p != null ? p : d0.cz, priceTouched:p != null, gift:p === 0, setId, setName, setLogo, hits:H, step:2, serUids:R.map(r => r.e.uid)});
+  saveDraft(); ensureSetCards(setId); serClear(); closeSheet(); location.hash = 'novy'; if (view === 'novy') renderWizard();
   toast('Vyber, co jsi otevřel, a ulož. Karty se přesunou ze sbírky do openingu.', prev.setId && prev.hits.length ? () => { draft = prev; saveDraft(); renderWizard(); } : null);
 }
 function serClick(d) {
@@ -2339,9 +2349,11 @@ function serClick(d) {
   else if (d.scanser !== undefined) { ser.on = true; localStorage.setItem('pot.ser', '1'); openScanner(); } // sheet() swaps the content; closing first would stop the new camera
   else if (d.serdone !== undefined) serDone();
   else if (d.serback !== undefined) openScanner(false, true);
-  else if (d.serend !== undefined) { const R = serRecs(), v = serVal(R); ser.L = []; closeSheet(); render(); toast(`Ve sbírce: ${R.length} ${plural(R.length, 'karta', 'karty', 'karet')} za ${kc(v)}.`); }
-  else if (d.serrm != null) { const e = ser.L[+d.serrm]; if (e) { undoAdd(e.uid); ser.L.splice(+d.serrm, 1); } if (ser.L.length) serDone(); else { closeSheet(); render(); toast('Série je prázdná.'); } }
+  else if (d.serend !== undefined) { const R = serRecs(), v = serVal(R); serClear(); closeSheet(); render(); toast(`Ve sbírce: ${R.length} ${plural(R.length, 'karta', 'karty', 'karet')} za ${kc(v)}.`); }
+  else if (d.serrm != null) { const e = ser.L[+d.serrm]; if (e) { undoAdd(e.uid); ser.L.splice(+d.serrm, 1); serKeep(); } if (serRecs().length) serDone(); else { closeSheet(); render(); toast('Série je prázdná.'); } }
   else if (d.seropen !== undefined) serOpening();
+  else if (d.sernew !== undefined) { serClear(); serDraw(); camMsg(''); toast('Nová série. Karty z té předchozí máš ve sbírce.'); }
+  else if (d.sergift) { ser.gift = d.sergift === '1'; const b = $('serG'); if (b) b.innerHTML = serGift(); }
   else if (d.seragain) { const asia = CJK(scanLang); (asia ? addJa(d.seragain, 'scan', scanLang) : Promise.resolve(addOwned(d.seragain, scanLang, 'scan'))).then(x => { if (!x) return; serPush(x); addMsg(x); }); }
   else return false;
   return true;
@@ -4160,7 +4172,6 @@ document.addEventListener('input', ev => {
   else if (t.id === 'bxP') { if (bx.mode === 'have' && !bx.rec) budUpd(Number(t.value) || 0, todayStr()); bx.price = t.value === '' ? null : Math.max(0, Number(t.value)); const x = bx.rec && boxes.find(o => o.uid === bx.rec); if (x) { x.buy = bx.price; persistBoxes(); } boxVerdict(); clearTimeout(bxT); bxT = setTimeout(() => { const b = bx && boxCalc(bx.sid, bx.k); if (b && b.ev != null && $('bxO')) loadPool(bx.sid).then(P => { if ($('bxO')) boxOpenInfo(P, b); }).catch(() => {}); }, 350); }
   else if (t.id === 'sellQ') { sellQ = t.value; renderSellList(); }
   else if (t.id === 'wpQ') { wpQ = t.value; renderWatchPick(); }
-  else if (t.id === 'serP') serVerdict();
   else if (t.dataset.oovr != null) { const x = owned.find(o => o.uid === t.dataset.oovr); if (x) { x.override = t.value === '' ? null : Number(t.value); delete x.ovs; delete x.ovt; persistOwned(); } }
   else if (t.dataset.ovr != null) { const h = draft.hits[+t.dataset.ovr]; if (h) { h.override = t.value === '' ? null : Number(t.value); delete h.ovs; delete h.ovt; saveDraft(); updLsc(); } }
 });
@@ -4178,6 +4189,7 @@ document.addEventListener('change', async ev => {
     const r = k && cgRec(ref); if (r) { const L = slabsOf(r.x).slice(), i = L.findIndex(s => s.k === k); if (t.value) { if (i >= 0) L[i] = Object.assign({}, L[i], {g:String(+t.value)}); else L.push({id:uid(), c:'PSA', g:String(+t.value), d:todayStr(), k}); } else if (i >= 0) L.splice(i, 1); if (L.length) r.x.slabs = L; else delete r.x.slabs; r.save(); } }
   else if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
+  else if (t.id === 'fLang') { draft.lang = t.value; draft.hits.forEach(h => { delete h.loc; const l = EU(draft.lang) && euLoc(h, draft.lang); if (l) h.loc = l; }); saveDraft(); renderProdStep(); updLsc(); }
   else if (t.id === 'batLang') { if (bat && bat.rows) { bat.lang = t.value; const R = bat.rows, b = bat; batDraw(); if (EU(b.lang)) [...new Set(R.flatMap(r => r.ids).map(setIdOf))].forEach(sid => locSet(b.lang, sid).then(() => { if (bat === b) batDraw(); }).catch(() => {})); } }
   else if (t.id === 'addLang' || t.id === 'scanLang') { setCardLang(t.value); renderAddRes(); if (t.id === 'scanLang') { loadPaddle(scanLang).catch(() => {}); if (CJK(scanLang)) loadVisA(scanLang).catch(() => {}); } if (t.id === 'scanLang' && lvC && lvC.state !== 'busy') { liveLast = null; liveResume(true); } }
   else if (t.dataset.wtg) { setTarget(t.dataset.wtg, t.value === '' ? null : Number(t.value)); if (view === 'hlidani' && !$('dlg').open) renderWatch(); }
@@ -4702,7 +4714,7 @@ function boxTake(u, n) { const x = boxes.find(o => o.uid === u); if (!x) return 
 function boxBack(s) { const x = boxes.find(o => o.uid === s.uid); if (x) x.qty += s.qty; else boxes.unshift(Object.assign({}, s)); persistBoxes(); render(); }
 function boxOpened(u) { // really opened: goes to the opening wizard, the box leaves the shelf when it is saved
   const x = boxes.find(o => o.uid === u); if (!x) return; const s = sets.find(q => q.id === x.setId), b = boxCalc(x.setId, x.kind), p = prodDefaults(x.kind, 'en', x.setId);
-  draft = Object.assign(blankDraft(), {setId:x.setId, setName:x.setName, setLogo:s && s.logo || '', product:x.kind, packs:b ? b.q : p.p, price:x.buy != null ? x.buy : p.cz, priceTouched:true, step:3, boxUid:u, gift:x.buy === 0});
+  draft = Object.assign(blankDraft(), {setId:x.setId, setName:x.setName, setLogo:s && s.logo || '', product:x.kind, packs:b ? b.q : p.p, price:x.buy != null ? x.buy : p.cz, priceTouched:true, step:2, boxUid:u, gift:x.buy === 0});
   saveDraft(); ensureSetCards(x.setId); closeSheet(); location.hash = 'novy'; if (view === 'novy') renderWizard();
 }
 
