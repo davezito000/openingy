@@ -373,7 +373,7 @@ function cardInfo(id, force) {
   if (inflight[id]) return inflight[id];
   return inflight[id] = queue(() => getJSON(`${API}/cards/${encodeURIComponent(id)}`)).then(d => {
     const cm = d.pricing && d.pricing.cardmarket;
-    const v = {t:Date.now(), tr:cm && (num(cm.trend) || num(cm['trend-holo'])), r:d.rarity && d.rarity !== 'None' ? d.rarity : null, e:pickEur(cm), e7:cm && (num(cm.avg7) || num(cm['avg7-holo'])), e30:cm && (num(cm.avg30) || num(cm['avg30-holo'])), lo:cm && (num(cm.low) || num(cm['low-holo'])), n:d.name, img:d.image || null, s:d.set && d.set.name, sid:d.set && d.set.id, l:d.localId, il:d.illustrator || null, vs:versOf(d)};
+    const v = {t:Date.now(), tr:cm && (num(cm.trend) || num(cm['trend-holo'])), r:d.rarity && d.rarity !== 'None' ? d.rarity : null, e:pickEur(cm), e7:cm && (num(cm.avg7) || num(cm['avg7-holo'])), e30:cm && (num(cm.avg30) || num(cm['avg30-holo'])), lo:cm && (num(cm.low) || num(cm['low-holo'])), n:d.name, img:d.image || null, s:d.set && d.set.name, sid:d.set && d.set.id, pid:(cm && num(cm.idProduct)) || null, l:d.localId, il:d.illustrator || null, vs:versOf(d)};
     cardCache[id] = v; delete inflight[id]; persistCache(); return v;
   }).catch(err => { delete inflight[id]; throw err; });
 }
@@ -582,29 +582,46 @@ function trustBox(i, lang, J, est, K, now) {
   else { const sp = Math.max(...V) / Math.min(...V); if (sp > 1.8) { lvl = 0; why.push('Ceny se hodně liší. Karta se buď prodává málo, nebo se její cena teď rychle mění. Než ji prodáš nebo koupíš, podívej se na skutečné nabídky.'); } else if (sp > 1.3) { lvl = 1; why.push('Ceny se trochu liší, ber ji jako přibližnou.'); } }
   if (est) { lvl = 0; why.push(`Pro tuhle kartu cenu nemám, počítám ji z anglické verze × ${dec(coef(lang) * 100, 0)} %.`); }
   else if (J && lang !== 'ja') { lvl = Math.min(lvl, 1); why.push(`Počítám ji z japonské ceny podle poměru jazyků (${langOf(lang).c} ${dec(coef(lang) * 100, 0)} %, JP ${dec(coef('ja') * 100, 0)} %).`); }
-  else if (!J && lang !== 'en') { lvl = Math.min(lvl, 1); why.push(`Cardmarket nemá zvlášť cenu pro ${langOf(lang).c} karty, takže počítám anglickou cenu × ${dec(coef(lang) * 100, 0)} %. Skutečnou cenu uvidíš na Cardmarketu, když si u karty vybereš jazyk ${langOf(lang).c}. Poměr změníš v Nastavení.`); }
+  else if (!J && lang !== 'en') { lvl = Math.min(lvl, 1); why.push(`Je to odhad pro ${LANG_ADJ[lang]} karty: ${dec(coef(lang) * 100, 0)} % ceny, kterou má Cardmarket pro všechny jazyky dohromady. Poměr změníš v Nastavení.`); }
   if (lvl === 2) why.push('Trend i průměry z Cardmarketu se shodují.');
   const lo = Math.min(...V) * K * R, hi = Math.max(...V) * K * R;
   return `<div class="ptr p${lvl}"><div><b>${['Jen hrubý odhad', 'Orientační cena', 'Spolehlivá cena'][lvl]}</b>${V.length > 1 && hi - lo >= 1 ? `<span>prodává se za ${kc(lo)} – ${kc(hi)}</span>` : ''}</div><p>${why.join(' ')}</p></div>`;
 }
 // what the user saw on Czech marketplaces: kept as the card's own price, and from all of them how Czech prices differ from Cardmarket
-const CZS = [['vinted', 'Vinted'], ['bazos', 'Bazoš'], ['fb', 'Facebook'], ['jinde', 'jinde']];
+const CZS = [['cm', 'Cardmarket'], ['vinted', 'Vinted'], ['bazos', 'Bazoš'], ['fb', 'Facebook'], ['jinde', 'jinde']];
 const czName = k => (CZS.find(c => c[0] === k) || [0, 'tvoje cena'])[1];
 const czK = () => { const k = Number(settings.czK); return k > 0 && k <= 3 ? k : 1; };
 function czStats() {
-  const R = rate(), L = [], add = (x, lang) => { if (!x || x.override == null || x.override === '' || !CZS.some(c => c[0] === x.ovs)) return; const m = hitEurAdj(x, lang) * R; if (m >= 20) L.push(Number(x.override) / m); };
+  const R = rate(), L = [], add = (x, lang) => { if (!x || x.override == null || x.override === '' || x.ovs === 'cm' || !CZS.some(c => c[0] === x.ovs)) return; const m = hitEurAdj(x, lang) * R; if (m >= 20) L.push(Number(x.override) / m); };
   owned.forEach(x => add(x, x.lang)); openings.forEach(o => (o.hits || []).forEach(h => add(h, o.lang)));
   if (L.length < 3) return {n:L.length, k:null};
   L.sort((a, b) => a - b); return {n:L.length, k:Math.round(L[L.length >> 1] * 100) / 100};
 }
-let czSrc = 'vinted', cardLast = null;
+// what cards in one language really cost, from the Cardmarket prices the user wrote down: share of the common price
+function lgStats(lang) {
+  const R = rate(), L = [], add = (x, l) => { if (l !== lang || !x || x.ovs !== 'cm' || !(Number(x.override) > 0)) return; const m = hitEurAdj(x, l) * R / coef(l); if (m >= 20) L.push(Number(x.override) / m); };
+  owned.forEach(x => add(x, x.lang)); openings.forEach(o => (o.hits || []).forEach(h => add(h, o.lang)));
+  if (L.length < 3) return {n:L.length, k:null}; L.sort((a, b) => a - b); return {n:L.length, k:Math.round(Math.max(0.1, Math.min(2, L[L.length >> 1])) * 100) / 100};
+}
+const CM_LID = {en:1, fr:2, de:3, es:4, it:5, ja:7, pt:8}, LANG_ADJ = {en:'anglické', de:'německé', fr:'francouzské', it:'italské', es:'španělské', pt:'portugalské'};
+// the page of exactly this card (or its version) on Cardmarket, offers in the language of the card
+const cmUrl = (id, lang, vr, q) => { const n = vr && /^\d+$/.test(vr.k) ? vr.k : (cardCache[id] || {}).pid; return n ? `https://www.cardmarket.com/en/Pokemon/Products?idProduct=${n}&language=${CM_LID[lang] || 1}&minCondition=2` : `https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(q)}`; };
+function lgBlock(ref, h, en, lang) {
+  if (!EU(lang) && lang !== 'en' || isJaLoc(h.loc)) return ''; if (lang === 'en') return '';
+  const r = ref && cgRec(ref), x = r && r.x, st = lgStats(lang), k = coef(lang), A = LANG_ADJ[lang];
+  return `<div class="lgb"><b>Kolik stojí ${A} karty</b><p>Cardmarket dává aplikacím jen jednu cenu pro všechny jazyky dohromady. ${A[0].toUpperCase() + A.slice(1)} karty z ní počítám jako <b>${dec(k * 100, 0)} %</b>. Přesnou cenu uvidíš přímo u nabídek, stačí filtr na jazyk.</p>
+    <a class="btn sm" href="${esc(cmUrl(h.id, lang, h.vr, en + ' ' + (h.localId || '')))}" target="_blank" rel="noopener">Ukázat ${A} nabídky</a>${x ? '<p class="mute">Zapiš ji pak níž do „Za kolik jsi ji viděl“ a počítám s ní.</p>' : ''}
+    ${st.k && Math.abs(st.k - k) >= 0.02 ? `<div class="czhas"><span>Podle ${st.n} cen, které jsi zapsal z Cardmarketu, stojí ${A} karty asi <b>${dec(st.k * 100, 0)} %</b> společné ceny.</span><button type="button" class="btn sm" data-lgon="${lang}|${st.k}">Počítat s tím</button></div>` : ''}</div>`;
+}
+let czSrc = 'vinted', czPick = false, cardLast = null; // czPick = the place was chosen by hand
 function czBlock(ref, h, en, lang, now) {
+  if (EU(lang) && !czPick) czSrc = 'cm'; else if (!czPick) czSrc = 'vinted';
   const r = ref && cgRec(ref), x = r && r.x, q = `${en} ${h.localId || ''}`.trim(), k = czK(), st = x ? czStats() : null;
   const has = x && x.override != null && x.override !== '' && CZS.some(c => c[0] === x.ovs);
   const tip = st && st.k && !(settings.czK > 0) ? `<div class="czhas"><span>Podle ${st.n} tvých cen se karty v Česku prodávají asi za <b>${dec(st.k * 100, 0)} %</b> ceny z Cardmarketu.</span><button type="button" class="btn sm" data-czon="${st.k}">Počítat sbírku v českých cenách</button></div>` : '';
   return `<div id="czB"><h3 style="font-size:16px;margin:18px 0 0">Kolik stojí v Česku</h3>
     <p class="note" style="margin:6px 0 0">Ceny nahoře jsou z Cardmarketu. Na Vintedu a Bazoši bývají jiné, podívej se:</p>
-    <div class="links"><a href="https://www.vinted.cz/catalog?search_text=${encodeURIComponent(q)}&order=price_low_to_high" target="_blank" rel="noopener">Vinted</a><a href="https://www.bazos.cz/search.php?hledat=${encodeURIComponent(q)}" target="_blank" rel="noopener">Bazoš</a><a href="https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(en)}" target="_blank" rel="noopener">Cardmarket</a></div>
+    <div class="links"><a href="https://www.vinted.cz/catalog?search_text=${encodeURIComponent(q)}&order=price_low_to_high" target="_blank" rel="noopener">Vinted</a><a href="https://www.bazos.cz/search.php?hledat=${encodeURIComponent(q)}" target="_blank" rel="noopener">Bazoš</a><a href="${esc(isJaLoc(h.loc) ? `https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(en)}` : cmUrl(h.id, lang, h.vr, en))}" target="_blank" rel="noopener">Cardmarket</a></div>
     ${k !== 1 && !has && now ? `<p class="note" style="margin:8px 0 0">Ve sbírce ji počítám v českých cenách (${dec(k * 100, 0)} % Cardmarketu): <b>${kc(now * k)}</b>. Změníš v Nastavení.</p>` : ''}
     ${!x ? '' : has ? `<div class="czhas"><span>Počítám s tvou cenou <b>${kc(Number(x.override))}</b> (${esc(czName(x.ovs))}${x.ovt ? ', ' + esc(fmtDate(x.ovt)) : ''}).</span><button type="button" class="btn sm ghost" data-czdel="${esc(ref)}">Zrušit</button></div>${tip}` :
     `<p class="note" style="margin:10px 0 0">Viděl jsi ji někde nabízenou nebo prodanou? Zapiš cenu a aplikace bude počítat s ní.</p>
@@ -619,7 +636,8 @@ function p10Block(ref, en, no, g) {
 }
 function cardAgain() { if (!cardLast || !$('dlg').open) return; const b = document.querySelector('#dlg .sbd'), y = b ? b.scrollTop : 0; openCard(cardLast.h, cardLast.lang, cardLast.ctx); const b2 = document.querySelector('#dlg .sbd'); if (b2) b2.scrollTop = y; }
 function czDo(d) {
-  if (d.czs) { czSrc = d.czs; document.querySelectorAll('[data-czs]').forEach(b => b.setAttribute('aria-pressed', b.dataset.czs === czSrc)); return true; }
+  if (d.czs) { czSrc = d.czs; czPick = true; document.querySelectorAll('[data-czs]').forEach(b => b.setAttribute('aria-pressed', b.dataset.czs === czSrc)); return true; }
+  if (d.lgon) { const [l, k] = d.lgon.split('|'); settings.coef = Object.assign({}, settings.coef, {[l]:Number(k)}); save(LS.set, settings); cardAgain(); render(); toast(`${LANG_ADJ[l][0].toUpperCase() + LANG_ADJ[l].slice(1)} karty teď počítám jako ${dec(k * 100, 0)} % společné ceny.`); return true; }
   if (d.czon) { settings.czK = Number(d.czon); save(LS.set, settings); cardAgain(); render(); return true; }
   const ref = d.czsave || d.czdel || d.p10save || d.p10del; if (!ref) return false;
   const r = cgRec(ref); if (!r) return true; const x = r.x;
@@ -769,7 +787,7 @@ function evaluate(o) {
     why[one ? 'unshift' : 'push']({k:best >= 5 ? 'p' : 'n', t:`Nejlepší karta: ${n}${star.rarity ? ` (${rarL(star.rarity)})` : ''}${v ? ` za ${kc(v)}` : ''}.${one ? ' Už jenom s ní je to dobrý opening.' : ''}`});
   }
   why.push({k:'n', t:`Karty mají dnes hodnotu ${kc(value)}${bulkV > 0 ? ` i s bulkem za ${kc(bulkV)}` : ''}. ${gift ? 'Byl to dárek, takže se nepočítá do útraty ani do zisku.' : 'Kolik jsi zaplatil, hodnocení nemění.'}`});
-  if (o.lang !== 'en') why.push({k:'n', t:`${langOf(o.lang).n}: ${o.lang === 'ja' ? 'ceny jsou z Cardmarketu (JP), kde chybí, tak' : 'ceny jsou odhad –'} ${dec(coef(o.lang), 2)}× anglická cena${o.lang === 'ja' ? '' : ' na Cardmarketu'}.`});
+  if (o.lang !== 'en') why.push({k:'n', t:`${langOf(o.lang).n}: ${o.lang === 'ja' ? 'ceny jsou z Cardmarketu (JP), kde chybí, tak' : 'ceny jsou odhad –'} ${dec(coef(o.lang) * 100, 0)} % ${o.lang === 'ja' ? 'anglické ceny' : 'ceny z Cardmarketu'}.`});
   if (hits.some(h => (h.override == null || h.override === '') && !h.eur)) why.push({k:'n', t:'U některých karet chybí cena na Cardmarketu – doplň ji ručně.'});
   return {value, hitsV, bulkV, extra, price, gift, assumed, profit:gift ? 0 : value - price, score:Math.round(Math.max(1, Math.min(10, s)) * 2) / 2, why, nHits, nNew, top};
 }
@@ -1242,7 +1260,7 @@ async function openCard(h, lang, ctx) {
          ${ctx && ctx.ed1 != null ? `<p class="note"><b>1. edice: ${kc(ctx.ed1)}</b><br>Tahle cena je z USA. Ceny níž patří běžnému vydání stejné karty.</p>` : ''}
          ${eurRaw ? trustBox(info, lang, J, est, K, adj * R) : ''}
          <div class="kv" style="margin-top:14px">
-           <div><span>${est ? `Raw (${esc(langOf(lang).c)}) – odhad z anglické` : J ? (lang === 'ja' ? 'Raw (JP) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – odhad z JP`) : lang === 'en' ? 'Raw (EN) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – odhad z anglické`}</span><b>${eurRaw ? kc(adj * R) : '—'}</b></div>
+           <div><span>${est ? `Raw (${esc(langOf(lang).c)}) – odhad z anglické` : J ? (lang === 'ja' ? 'Raw (JP) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – odhad z JP`) : lang === 'en' ? 'Raw (EN) – Cardmarket' : `Raw (${esc(langOf(lang).c)}) – odhad`}</span><b>${eurRaw ? kc(adj * R) : '—'}</b></div>
            ${info && info.tr ? `<div><span>Trend</span><b>${kc(info.tr * K * R)}</b></div>` : ''}
            <div><span>Průměr 7 dní</span><b>${info && info.e7 ? kc(info.e7 * K * R) : '—'}</b></div>
            <div><span>Průměr 30 dní</span><b>${info && info.e30 ? kc(info.e30 * K * R) : '—'}</b></div>
@@ -1251,6 +1269,7 @@ async function openCard(h, lang, ctx) {
          <div class="lc" id="cardCh"></div>
          ${ch != null ? `<p style="margin:10px 0 0;font-size:14px">Trend za týden: <b class="${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${dec(Math.abs(ch))} %</b> proti 30dennímu průměru</p>` : ''}
          ${slabBlock(ref)}
+         ${lgBlock(ref, h, enName, lang)}
          ${czBlock(ref, h, enName, lang, adj * R)}
          ${cgBlock(ref, adj, h.setId || setIdOf(h.id))}
          ${g ? `<h3 style="font-size:16px;margin-top:18px">Gradované (odhad)</h3>
@@ -1273,7 +1292,8 @@ async function openCard(h, lang, ctx) {
     return;
   }
   draw(cardCache[h.id]);
-  if (h.id && (!cardCache[h.id] || !('vs' in cardCache[h.id]) || Date.now() - cardCache[h.id].t >= TTL)) { try { const i = await cardInfo(h.id); if ($('dlg').open) draw(i); } catch {} }
+  const noPid = EU(lang) && cardCache[h.id] && !('pid' in cardCache[h.id]);
+  if (h.id && (noPid || !cardCache[h.id] || !('vs' in cardCache[h.id]) || Date.now() - cardCache[h.id].t >= TTL)) { try { const i = await cardInfo(h.id, noPid); if ($('dlg').open) draw(i); } catch {} }
 }
 // the record whose version can be chosen: own card, hit of an opening, card being added to an opening, wishlist
 function verRec(ctx) {
@@ -1366,12 +1386,38 @@ function translateQ(q) {
     if (r) return r[0] + ' ' + q.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g, ' ');
   }
   const k = kk(q); if (!k) return q;
+  if (EU(ownLang)) {
+    if (!localN[ownLang]) loadLocal(ownLang).then(() => { if ($('addRes')) renderAddRes(); }).catch(() => {});
+    else { let b = null, n = 0; for (const en in localN[ownLang]) { const a = kk(localN[ownLang][en]); if (a.length > n && (k === a || k.startsWith(a + ' '))) { b = en; n = a.length; } } if (b) return b + k.slice(n); }
+  }
   for (const r of nameRows) for (let i = 1; i <= 4; i++) { const a = kk(r[i]); if (a && a !== kk(r[0]) && (k === a || k.startsWith(a + ' '))) return r[0] + k.slice(a.length); }
   return q;
 }
+// words that say which version it is, not which card
+const Q_SKIP = new Set('fur sir ir sar ar ur mur holo reverse karta karty card cards karte nemecky nemecka nemecke nemecky anglicky anglicka deutsch de en fr it es pt'.split(' '));
+// "Mewtu ex 157", "Sniebel classic collection", "Psiana ex promo": words of the name and of the set together
+// the local name can stand anywhere: "classic Sniebel"
+function translateIn(q) {
+  const t = ' ' + q + ' '; let b = null, f = ''; const see = (a, en) => { if (a.length > f.length && a !== kk(en) && t.includes(' ' + a + ' ')) { f = a; b = en; } };
+  if (EU(ownLang) && localN[ownLang]) for (const en in localN[ownLang]) see(kk(localN[ownLang][en]), en);
+  if (!b && nameRows) nameRows.forEach(r => { for (let i = 1; i <= 4; i++) see(kk(r[i]), r[0]); });
+  return b ? t.replace(' ' + f + ' ', ' ' + kk(b) + ' ').trim() : q;
+}
+function searchLoose(q, setId) {
+  const q0 = kk(q).split(' ').filter(w => w && !Q_SKIP.has(w)).join(' '), L = [q0, translateIn(q0)].map(t => t.split(' ')), R = setRank(), sn = new Map(), pre = (h, w) => h.includes(' ' + w);
+  for (const W of L[0].join() === L[1].join() ? [L[0]] : L.reverse()) {
+    if (W.length < 2 && W[0] === kk(q)) continue;
+    const l = cardIdx.cards.filter(c => { if (setId && c.sid !== setId) return false; let h = sn.get(c.sid); if (h == null) sn.set(c.sid, h = ' ' + kk(setNm(c.sid)) + (/p$|^basep/.test(c.sid) ? ' promos' : '') + ' ' + kk(c.sid)); const n = ' ' + c.k; let name = 0; return W.every(w => pre(n, w) ? ++name : /^\d{1,3}$/.test(w) && c.num.replace(/^[A-Z]+/, '') === String(+w) || pre(h, w)) && name; });
+    if (l.length) return l.sort((a, b) => (R[a.sid] ?? 999) - (R[b.sid] ?? 999) || a.k.length - b.k.length);
+  }
+  return [];
+}
 function searchIdx(q, setId, tr) {
+  const l = searchIdx0(q, setId, tr); return l.length || tr || /[^\x00-\u024f]/.test(q) ? l : searchLoose(q, setId);
+}
+function searchIdx0(q, setId, tr) {
   const {name, num, total} = parseQ(q);
-  if (!tr && (name && !cardIdx.cards.some(c => c.k.includes(name)) || cjkNorm(q).length >= 2)) { const t = translateQ(q); if (t !== q) return searchIdx(t, setId, 1); }
+  if (!tr && (name && !cardIdx.cards.some(c => c.k.includes(name)) || cjkNorm(q).length >= 2)) { const t = translateQ(q); if (t !== q) return searchIdx0(t, setId, 1); }
   let l = cardIdx.cards;
   if (setId) l = l.filter(c => c.sid === setId || PARENT[c.sid] === setId);
   if (name) l = l.filter(c => c.k.includes(name));
@@ -1482,6 +1528,41 @@ function openAddSheet(q) {
   renderAddRes();
   if (matchMedia('(pointer:fine)').matches) setTimeout(() => { const i = $('addQ'); if (i) i.focus(); }, 60);
 }
+// several cards at once: a list with commas in the search ("Mewtu ex 157, Sniebel classic collection") or a link #pridat=de:30th-157,mep-108~svp-175
+let bat = null;
+const batSplit = q => q.split(/[,;\n]+/).map(t => t.trim()).filter(t => kk(t).length >= 2);
+async function openBatch(rows, lang) {
+  bat = {lang, rows:null}; batDraw();
+  try { await Promise.all([loadIndex(), loadNames().catch(() => null), EU(lang) ? loadLocal(lang).catch(() => null) : null]); } catch { if (bat && $('batL')) $('batL').innerHTML = '<div class="err">Databázi karet se nepodařilo načíst. Zkontroluj internet a zkus to znovu.</div>'; return; }
+  if (!bat || !$('batL')) return;
+  bat.rows = rows.map(r => { const L = r.ids ? r.ids.map(i => cardIdx.byId.get(i)).filter(Boolean) : searchIdx(r.q, ''), ok = L.length, one = L.length === 1 && !r.ask; return {q:r.q, ids:L.slice(0, 12).map(c => c.id), n:ok, sel:one ? L[0].id : null}; }).filter(r => r.q || r.ids.length);
+  batDraw(); const all = [...new Set(bat.rows.flatMap(r => r.ids))], b = bat; let t = null; const later = () => { clearTimeout(t); t = setTimeout(() => { if (bat === b) batDraw(); }, 250); };
+  all.forEach(id => cardInfo(id).then(later).catch(() => {})); if (EU(lang)) [...new Set(all.map(setIdOf))].forEach(sid => locSet(lang, sid).then(later).catch(() => {}));
+}
+const batOk = () => bat && bat.rows ? bat.rows.filter(r => r.sel) : [];
+function batDraw() {
+  if (!bat) return; const R = bat.rows, lang = bat.lang, n = batOk().length, C = id => withLoc(fromIdx(cardIdx.byId.get(id) || {id}), lang);
+  const pic = (r, i, id) => { const c = C(id), l = c.loc || {}, e = hitEurAdj(c, lang), have = ownedQty(id, lang); return `<button type="button" class="batc" data-batsel="${i}|${esc(id)}" aria-pressed="${r.sel === id}">${imgOf(c) ? `<img src="${esc(imgSrc(imgOf(c)))}" data-cid="${esc(id)}" alt="" loading="lazy">` : '<span class="ph"></span>'}<b>${esc(l.n || c.name)}</b><small>${esc(l.sn || c.setName)} · #${esc(c.localId)}</small><em>${e ? kc(e * rate()) : cardCache[id] ? '—' : '…'}${have ? ` · máš ${have}×` : ''}</em></button>`; };
+  const list = !R ? '<div class="load"><span class="spin"></span>Hledám karty…</div>' : R.map((r, i) => `<div class="batr${r.sel ? ' ok' : ''}"><div class="bath"><b>${esc(r.q || (c => (c.loc && c.loc.n) || c.name)(C(r.ids[0])))}</b><span class="${r.sel ? 'pos' : 'mute'}">${r.sel ? '✓ Přidám' : !r.ids.length ? 'Nenašel jsem' : r.ids.length > 1 ? 'Vyber tu svoji' : 'Je to ona? Klepni na ni.'}</span></div>${r.ids.length ? `<div class="batp">${r.ids.map(id => pic(r, i, id)).join('')}</div>${r.n > r.ids.length ? `<p class="note">Ukazuju ${r.ids.length} z ${r.n}. Přidej číslo karty nebo název sady.</p>` : ''}` : '<p class="note">Zkus jméno a číslo karty, třeba „Mewtu ex 157“.</p>'}</div>`).join('');
+  if ($('batL')) { const y = [...document.querySelectorAll('.batp')].map(e => e.scrollLeft); $('batL').innerHTML = list; document.querySelectorAll('.batp').forEach((e, i) => { e.scrollLeft = y[i] || 0; }); }
+  else sheet(`<div class="shd"><span class="grab"></span><h3>Přidat víc karet</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
+    <div class="sbd"><div class="field"><label for="batLang">Jazyk karet</label><select id="batLang">${LANGS.filter(l => !CJK(l.k)).map(l => `<option value="${l.k}"${l.k === lang ? ' selected' : ''}>${l.c} – ${l.n}</option>`).join('')}</select></div><div id="batL">${list}</div></div>
+    <div class="sft"><span class="sp"></span><button type="button" class="btn fire" id="batGo" data-batgo></button></div>`);
+  const g = $('batGo'); if (g) { g.disabled = !n; g.textContent = n ? `Přidat ${n} ${plural(n, 'kartu', 'karty', 'karet')} do sbírky` : 'Vyber karty'; }
+}
+function batClick(d) {
+  if (d.bat !== undefined) { const L = batSplit(addQ); if (L.length > 1) openBatch(L.slice(0, 60).map(q => ({q})), CJK(ownLang) ? 'en' : ownLang); return true; }
+  if (d.batsel) { const i = d.batsel.indexOf('|'), r = bat && bat.rows && bat.rows[+d.batsel.slice(0, i)], id = d.batsel.slice(i + 1); if (r) { r.sel = r.sel === id ? null : id; batDraw(); } return true; }
+  if (d.batgo !== undefined) {
+    const R = batOk(); if (!R.length) return true; const lang = bat.lang, U = R.map(r => addOwned(r.sel, lang, 'manual').uid); bat = null; addQ = ''; closeSheet(); if (view !== 'sbirka') location.hash = 'sbirka'; else render();
+    toast(`${U.length === 1 ? 'Přidána' : U.length < 5 ? 'Přidány' : 'Přidáno'} ${U.length} ${plural(U.length, 'karta', 'karty', 'karet')} (${langOf(lang).c}).`, () => { U.forEach(undoAdd); render(); }); return true;
+  }
+  return false;
+}
+function batLink(v) {
+  const m = /^(en|de|fr|it|es|pt):(.+)$/.exec(v); if (!m) return; const rows = m[2].split(',').slice(0, 60).map(t => ({ids:t.replace(/!$/, '').split('~').filter(i => /^[\w.-]{3,24}$/.test(i)), ask:/!$/.test(t)})).filter(r => r.ids.length);
+  if (rows.length) openBatch(rows, m[1]);
+}
 let addT = null, addJaOff = false;
 function renderAddRes() {
   const g = $('addRes'); if (!g) return;
@@ -1509,7 +1590,9 @@ function renderAddRes() {
     loadIndex().then(renderAddRes).catch(() => { if ($('addRes')) $('addRes').innerHTML = '<div class="err" style="grid-column:1/-1">Databázi karet se nepodařilo načíst. Zkontroluj internet.</div>'; });
     return;
   }
-  if (kk(addQ).length < 2 && cjkNorm(addQ).length < 2 && !addSet && !parseQ(addQ).num) { g.innerHTML = '<div class="empty">Napiš jméno Pokémona (stačí část), případně i číslo karty. Nebo vyber sadu.</div>'; return; }
+  if (kk(addQ).length < 2 && cjkNorm(addQ).length < 2 && !addSet && !parseQ(addQ).num) { g.innerHTML = '<div class="empty">Napiš jméno Pokémona (stačí část), případně i číslo karty. Nebo vyber sadu. Víc karet najednou odděl čárkou.</div>'; return; }
+  const many = picking() || wishing() ? [] : batSplit(addQ);
+  if (many.length > 1) { g.innerHTML = `<div class="empty">Je to seznam ${many.length} karet.<div style="margin-top:12px"><button type="button" class="btn fire" data-bat>Najít všech ${many.length} najednou</button></div></div>`; return; }
   const list = searchIdx(addQ, addSet);
   const jaBack = CJK(ownLang) ? line(`Anglické karty · <button type="button" class="lnk" data-aen>Zpět na ${ASIA_ADJ[ownLang].toLowerCase()}</button>`) : '';
   if (!list.length) { g.innerHTML = jaBack + `<div class="empty">Nic nenalezeno${addSet ? ' v téhle sadě' : ''}.</div>`; return; }
@@ -1546,18 +1629,22 @@ function locSet(lang, sid) {
     return locSets[k] = d;
   })();
 }
+// names of all cards in the other languages (data/local_xx.json, English → local): for cards the database does not have in that language yet, and for searching
+const localN = {}, localNP = {};
+const loadLocal = lang => localN[lang] ? Promise.resolve(localN[lang]) : localNP[lang] = localNP[lang] || getJSON(`data/local_${lang}.json`).then(d => { delete aliasCache[lang]; return localN[lang] = d; }).catch(e => { delete localNP[lang]; throw e; });
 function euLoc(h, lang) {
   if (!EU(lang) || !h || !h.id || /^ja:/.test(h.id)) return null;
   const sid = h.setId || setIdOf(h.id), d = locSets[lang + ':' + sid];
   if (!d) { locSet(lang, sid).then(locRefresh).catch(() => {}); return null; }
-  const x = d.c[h.id]; if (!x) return null;
+  const x = d.c[h.id];
+  if (!x) { if (!localN[lang]) { loadLocal(lang).then(locRefresh).catch(() => {}); return null; } const n = localN[lang][h.name]; return n ? {id:h.id, n, img:null, sn:d.sn || null, l:h.localId} : null; }
   return {id:h.id, n:x[0], img:x[1] || null, sn:d.sn || null, l:h.localId};
 }
 const withLoc = (h, lang) => { if (!h || h.loc || !EU(lang)) return h; const l = euLoc(h, lang); return l ? Object.assign({}, h, {loc:l}) : h; };
 // fill in the local version for cards saved before (or before the set was loaded)
 function locBackfill() {
   let a = false, b = false, c = false;
-  owned.forEach(x => { if (!x.loc && EU(x.lang)) { const l = euLoc(x, x.lang); if (l) { x.loc = l; a = true; } } });
+  owned.forEach(x => { if (EU(x.lang) && (!x.loc || !x.loc.img && !isJaLoc(x.loc))) { const l = euLoc(x, x.lang); if (l && (!x.loc || l.img || l.n !== x.loc.n)) { x.loc = l; a = true; } } });
   openings.forEach(o => { if (EU(o.lang)) (o.hits || []).forEach(h => { if (!h.loc) { const l = euLoc(h, o.lang); if (l) { h.loc = l; b = true; } } }); });
   if (EU(draft.lang)) draft.hits.forEach(h => { if (!h.loc) { const l = euLoc(h, draft.lang); if (l) { h.loc = l; c = true; } } });
   if (a) persistOwned(); if (b) persistOpenings(); if (c) saveDraft();
@@ -1945,6 +2032,7 @@ function aliasesFor(lang) {
       else { const k = kk(loc); if (k && k !== to) out.push({k, w:k.split(' ').length, c:k.replace(/ /g, ''), to}); }
     }));
   });
+  if (localN[lang]) { const seen = new Set(out.map(a => a.k)); for (const en in localN[lang]) { const to = kk(en), k = kk(localN[lang][en]); if (k.length >= 4 && k !== to && !seen.has(k) && (!have || have.has(to) && !have.has(k))) { seen.add(k); out.push({k, w:k.split(' ').length, c:k.replace(/ /g, ''), to}); } } }
   return aliasCache[lang] = out;
 }
 // Japanese / Korean / Chinese name line: find the species name inside the read characters
@@ -2000,7 +2088,7 @@ const torchBtn = () => '<button type="button" class="torch" id="torchB" aria-lab
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { camPaused = !!camStream; const b = $('torchB'), c = $('cam'); stopCam(); if (b) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); } if (c) c.classList.remove('on'); } else if (camPaused && $('camV')) { camPaused = false; if (camMode === 'grade') startCam(3840, 2160); else if (camMode === 'slab') startCam(2560, 1920); else startCam(); } });
 addEventListener('pagehide', () => stopCam());
 function openScanner(keep, serKeep) {
-  camMode = 'scan'; if (!keep) liveLast = null; liveWeak = false; if (!serKeep && !keep) { ser.L = []; ser.last = null; }
+  camMode = 'scan'; if (scanAutoL) { scanLang = ownLang; scanAutoL = false; } if (!keep) liveLast = null; liveWeak = false; if (!serKeep && !keep) { ser.L = []; ser.last = null; }
   sheet(`<div class="shd"><span class="grab"></span><h3>Skenovat kartu</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div>
    <div class="sbd">
      <div class="cam" id="cam"><video id="camV" playsinline muted autoplay></video><div class="frame"><i></i></div>
@@ -2060,23 +2148,37 @@ const mkCv = (w, h) => { const c = document.createElement('canvas'); if (w) { c.
 // fingerprint of a photo: the card and the whole picture
 function liveSig(cv, q) { const im = cvData(cv), k = [[0, 0], [im.w - 1, 0], [im.w - 1, im.h - 1], [0, im.h - 1]], all = Vision.look(im, k).sig; return {q:q ? Vision.look(im, q).sig : all, all}; }
 function liveStart() {
+  if (livePause === 'auto') livePause = ''; liveMiss = 0; pauseDraw();
   if (camMode === 'slab') { slabLive(); return; }
   const o = $('scanOut'), shown = camMode === 'scan' && o && o.innerHTML.trim();
   lvC = {tok:camTok, m:LV[camMode], grade:camMode === 'grade', state:'look', work:mkCv(), sm:mkCv(), pt:mkCv(LV_P * 3, LV_P * 2), w:null, retry:0, t0:performance.now(), seen:performance.now()};
   if (shown) liveHold(); else liveSay(lvC, 'Namiř na kartu', '');
   setTimeout(liveTick, 120);
 }
+// the user can stop taking pictures; the camera stays on and the round button still works. After several misses in a row it stops by itself
+let livePause = '', liveMiss = 0; // '' | 'user' | 'auto'
+const PAUSE_T = {user:'Focení je pozastavené', auto:'Nedaří se mi kartu poznat, tak jsem přestal fotit'};
+function pauseDraw() {
+  const b = $('lvZ'), c = $('cam'); if (!b || !c) return; c.classList.toggle('paused', !!livePause); b.setAttribute('aria-pressed', String(!!livePause));
+  b.innerHTML = livePause ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>Pokračovat' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 4.5h4v15H6zM14 4.5h4v15h-4z"/></svg>Pozastavit';
+}
+function pauseSet(v) {
+  livePause = v; liveMiss = 0; const L = lvC;
+  if (v === 'user' && scanBusy && L && !L.slab && camMode === 'scan') { scanStop(); const o = $('scanOut'); if (o) o.innerHTML = ''; L.state = 'look'; }
+  if (L && L.state !== 'hold') { if (v) { liveOutline(null, null); if (!L.slab) liveDrop(L); liveSay(L, '', '', true); } else { liveLast = null; liveResume(false); } }
+  pauseDraw();
+}
 async function liveTick() {
   const L = lvC, v = $('camV'); if (!L || L.tok !== camTok || !camStream || !v) return;
   const t = performance.now();
   if (v.currentTime !== L.ct) L.ctT = t; // some browsers do not move the clock of a camera picture: then go by the time
-  if (L.state === 'look' && !scanBusy && v.videoWidth && (v.currentTime !== L.ct || t - (L.ctT || 0) > 600)) { L.ct = v.currentTime; try { await liveLook(L, t); } catch (e) { if (lvC === L && location.hostname === 'localhost') console.error(e); } }
+  if (livePause) {} else if (L.state === 'look' && !scanBusy && v.videoWidth && (v.currentTime !== L.ct || t - (L.ctT || 0) > 600)) { L.ct = v.currentTime; try { await liveLook(L, t); } catch (e) { if (lvC === L && location.hostname === 'localhost') console.error(e); } }
   else if (L.state === 'busy' && L.guess && scanBusy && v.videoWidth) try { await livePeek(L); } catch {}
   // at least half of the time is left for everything else, the phone does not heat up
   const d = performance.now() - t; if (lvC === L) setTimeout(liveTick, eye.bad ? Math.max(120, d * 1.5) : Math.max(40, 140 - d, Math.min(400, d * 0.5)));
 }
 function liveSay(L, txt, cls, now) {
-  const c = $('cam'), p = $('lvP'), t = performance.now(); if (!c || !p) return;
+  const c = $('cam'), p = $('lvP'), t = performance.now(); if (!c || !p) return; if (livePause && L.state === 'look') { txt = PAUSE_T[livePause]; cls = ''; now = true; }
   c.classList.toggle('seen', cls === 'seen'); c.classList.toggle('lock', cls === 'lock');
   if (L.txt === txt || (!now && t - (L.sayT || 0) < 550)) return;
   L.txt = txt; L.sayT = t; p.textContent = txt;
@@ -2167,9 +2269,11 @@ function liveResume(clear) {
   L.state = 'look'; L.w = null; L.q = null; L.still = 0; L.pause = L.weakAt = L.retry = 0; L.lost = L.none = false; L.seen = performance.now(); L.txt = null; if (L.slab) { L.V = []; gs = slEd = null; scanStop(); const t = $('slTips'); if (t) t.hidden = false; } liveSay(L, L.slab ? 'Zarovnej krabičku do rámečku' : 'Namiř na kartu', '', true);
   const sb = document.querySelector('#dlg .sbd'); if (sb) sb.scrollTo({top:0, behavior:'smooth'});
 }
+function nextBtn() { const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); }
 function liveAfterScan() {
   const L = lvC; if (!L || L.tok !== camTok || !$('camV')) return;
-  if (scanFound) { L.retry = 0; L.lost = false; if (serAuto()) return; liveHold(); const o = $('scanOut'); if (o && o.firstElementChild) o.firstElementChild.insertAdjacentHTML('afterend', '<button type="button" class="btn sm ghost" style="margin:0 0 14px;width:100%" data-lvnext>Skenovat další</button>'); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
+  if (scanFound) liveMiss = 0; else if (!livePause && ++liveMiss >= 4) { L.state = 'look'; L.w = null; scanNone = false; pauseSet('auto'); return; }
+  if (scanFound) { L.retry = 0; L.lost = false; if (serAuto()) return; liveHold(); const o = $('scanOut'); nextBtn(); if (o) o.scrollIntoView({block:'start', behavior:'smooth'}); return; }
   // the picture held no card at all: go on looking, only not at the same table every second
   L.none = scanNone; if (scanNone) { scanNone = false; L.state = 'look'; L.w = null; L.still = 0; L.weakAt = performance.now() + 3000; liveSay(L, 'Namiř na kartu', '', true); return; }
   // not recognised: one more try at once, two after a pause, then wait for a different picture (nobody has to tap; the same view is not scanned for ever, that only heats the phone)
@@ -2242,7 +2346,7 @@ function serClick(d) {
   else return false;
   return true;
 }
-const liveUi = () => '<svg class="lvq" id="lvQ" aria-hidden="true"><polygon points=""/></svg><div class="lvp" id="lvP" role="status"></div><button type="button" class="btn fire lvn" id="lvN" data-lvnext hidden>Skenovat další</button>';
+const liveUi = () => '<button type="button" class="lvz" id="lvZ" data-lvpause aria-pressed="false"></button><svg class="lvq" id="lvQ" aria-hidden="true"><polygon points=""/></svg><div class="lvp" id="lvP" role="status"></div><button type="button" class="btn fire lvn" id="lvN" data-lvnext hidden>Skenovat další</button>';
 async function fileCanvas(f, max = 2200) {
   const url = URL.createObjectURL(f);
   try {
@@ -2599,10 +2703,10 @@ async function pickCrop(cv, det, detRect, cropped, vis, on) {
 }
 const thumbOf = src => { const k = Math.min(1, 300 / src.width), c = mkCv(Math.round(src.width * k), Math.round(src.height * k)); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.75); };
 // a running scan can be stopped any time: closing the window, a new photo
-let scanRun = 0, scanNone = false;
+let scanRun = 0, scanNone = false, scanAutoL = false; // scanAutoL = the language was read from this card, the chosen one stays for the next
 function scanStop() { scanRun++; scanBusy = false; ocrLog = null; }
 async function scanCanvas(cv, cropped, quad) {
-  scanStop(); scanCn = scanVr = null; scanSure = scanNone = false; const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak, auto = liveAuto; liveWeak = liveAuto = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
+  scanStop(); scanCn = scanVr = null; scanSure = scanNone = false; if (scanAutoL) { scanLang = ownLang; scanAutoL = false; } const run = scanRun, on = () => { if (run !== scanRun || !$('scanOut')) throw new Error('stop'); }; scanBusy = true; camRest(); scanFound = false; scanArgs = [cv, cropped, quad]; const weak = liveWeak, auto = liveAuto; liveWeak = liveAuto = false; if (lvC) { lvC.state = 'busy'; liveOutline(null, null); liveSay(lvC, 'Mám ji, hledám kartu…', 'lock', true); }
   let slow = null;
   // taken without clear edges and neither the picture nor the text says "card": it was only a table, no need for a message
   const table = (N, U) => { if (!weak || U.length || [...N.values()].some(v => v >= 0.75)) return false; scanNone = true; const o = $('scanOut'); if (o) o.innerHTML = ''; return true; };
@@ -2617,11 +2721,11 @@ async function scanCanvas(cv, cropped, quad) {
   const stage = t => { const o = $('scanOut'); if (o) o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><span class="spin"></span><b>${t}</b><div class="pbar"><i id="ocrP"></i></div></div></div>`; };
   stage('Připravuji čtení karty…');
   ocrLog = m => { const b = $('ocrP'); if (b && m && typeof m.progress === 'number') b.style.width = Math.round(m.progress * 100) + '%'; if (m && /loading|initializ/i.test(m.status || '') && $('scanOut')) { const s = $('scanOut').querySelector('b'); if (s && m.progress < 1) s.textContent = `Stahuji čtení textu${scanLang !== 'en' ? ' pro ' + langOf(scanLang).n.toLowerCase() : ''} (jen poprvé, ${CJK(scanLang) ? '~10' : '~4'} MB)…`; } };
-    const lang = scanLang, asian = CJK(lang);
+    let lang = scanLang; const asian = CJK(lang);
     stage(`Připravuji čtení${asian ? ' pro ' + ({ja:'japonštinu', zh:'čínštinu', ko:'korejštinu'})[lang] : ' textu'} (poprvé se stahuje)…`);
     slow = setTimeout(() => { const b = run === scanRun && $('scanOut') && $('scanOut').querySelector('.scanst b'); if (b && /poprvé/.test(b.textContent)) b.textContent = 'Pořád stahuji čtení textu, máš pomalejší internet…'; }, 9000);
     const P = await loadPaddle(lang).catch(() => null); on();
-    const [w, , , vis] = await Promise.all([P ? null : loadOCR(lang), loadIndex(), lang !== 'en' ? loadNames().catch(() => null) : null, (asian ? loadVisA(lang) : loadVis('en')).catch(() => null), asian ? loadAsia(lang) : null]); clearTimeout(slow); on();
+    const [w, , , vis] = await Promise.all([P ? null : loadOCR(lang), loadIndex(), loadNames().catch(() => null), (asian ? loadVisA(lang) : loadVis('en')).catch(() => null), asian ? loadAsia(lang) : null]); clearTimeout(slow); on();
     if (vis && !exact) {
       stage('Hledám kartu na fotce…');
       const p = await pickCrop(cv, det, detOk ? det._r : null, cropped || !det, vis, on); on();
@@ -2723,10 +2827,17 @@ async function scanCanvas(cv, cropped, quad) {
     // (promos have no total: "MEP 101" – a lone number only supports a name that was read)
     const numsOf = () => { if (asian) return []; const n = parseNums(texts.join('\n')); return n.length ? n : [...new Set(lone)].map(x => ({num:numKey(x), total:null})); };
     const promoUp = l => { const want = new Set(promo); want.forEach(id => { const c = cardIdx.byId.get(id); if (!c) return; let x = l.find(y => y.c === c); if (!x) l.push(x = {c, s:0}); x.s += x.s > 1.5 ? 4.5 : 2; x.n = true; }); return want.size ? l.sort((a, b) => b.s - a.s) : l; };
+    // German, French… card while another language is chosen: read it from the card, so the name and the price are right
+    const findLang = async () => {
+      if (asian || !P) return; stage('Zjišťuji jazyk karty…'); const l = await cardLang(P, card, texts, on); if (location.hostname === 'localhost') window.__lastLang = l;
+      if (!l || l === lang) return; lang = scanLang = l; scanAutoL = l !== ownLang; const e = $('scanLang'); if (e) e.value = l; if (l !== 'en') await Promise.race([loadLocal(l).catch(() => null), sleep(2500)]); on();
+    };
+    const locReady = async c => { if (EU(lang) && c) await Promise.race([locSet(lang, c.sid).catch(() => null), sleep(2000)]); on(); };
+    await findLang();
     if (quick) {
       const L = quick.map((x, i) => ({c:x.c, v:x.v, n:!i, s:i ? Math.max(0, x.v) * 2 : 9}));
       if (location.hostname === 'localhost') window.__lastScan = {fast:true, texts, cropped:true, lang, names:[], best:L.slice(0, 5).map(x => [x.c.id, x.s, +x.v.toFixed(2)])};
-      if (!asian) await stamped(L[0]);
+      if (!asian) { await stamped(L[0]); await locReady(L[0].c); }
       scanFound = true; if (asian) scanResultAsia(thumb, L, lang); else scanResult(thumb, L, new Map(quickName ? [[quickName, 1]] : []), numsOf());
       return;
     }
@@ -2807,7 +2918,7 @@ async function scanCanvas(cv, cropped, quad) {
     // taken by itself, nothing legible, and several different cards fit equally well: a plain surface, not a card (a wooden table looks like a gold card)
     if (auto && !(deep && (deep.text >= 4 || best[0].f >= 0.68)) && best[0] && !nums.length && ![...names.values()].some(v => v >= 0.75)) { const x = best.find(y => y.c.k !== best[0].c.k && y.v != null); if (best[0].v == null || (x && best[0].v - x.v < 0.08)) best = []; }
     scanFound = !!best[0]; if (!scanFound && table(names, nums)) return;
-    await stamped(best[0]);
+    await stamped(best[0]); if (best[0]) await locReady(best[0].c);
     scanResult(thumb, best, names, nums);
   } catch (e) {
     if (run !== scanRun) return;
@@ -2815,6 +2926,31 @@ async function scanCanvas(cv, cropped, quad) {
   } finally { clearTimeout(slow); if (run === scanRun) { scanBusy = false; ocrLog = null; liveAfterScan(); } }
 }
 if (location.hostname === 'localhost') window.__scanCanvas = (c, k, q) => scanCanvas(c, k, q);
+// The language of a Western card: new cards print it before the number ("PRE DE 012/131"), on the others the words at the bottom tell (Schwäche, Faiblesse, Debolezza…)
+const LANG_W = {en:['weakness', 'retreat', 'evolvesfrom'], de:['schwache', 'ruckzug', 'entwickeltsich', 'unterstutzer'], fr:['faiblesse', 'retraite', 'evolutionde', 'dresseur'], it:['debolezza', 'ritirata', 'sievolveda', 'allenatore'], es:['debilidad', 'retirada', 'evolucionade', 'entrenador', 'partidario'], pt:['fraqueza', 'custoderecuo', 'evoluide', 'treinador', 'apoiador']};
+// the rules text, for trainers and cards without that line
+const LANG_T = {en:['yourdeck', 'youropponent', 'shuffle', 'discard', 'yourhand', 'duringyour'], de:['deine', 'gegner', 'mische', 'ablagestapel', 'zuges', 'handkarten'], fr:['votre', 'pioche', 'defausse', 'adversaire', 'vouspouvez'], it:['mazzo', 'avversario', 'scarta', 'aggiungi', 'puoi'], es:['baraja', 'turival', 'descarta', 'tuturno', 'puedes', 'enbanca'], pt:['baralho', 'oponente', 'descarte', 'voce', 'suamao', 'seuturno']};
+const flatT = t => norm(t).replace(/[^a-z]/g, '');
+function langCode(texts) {
+  const n = {};
+  for (const t of texts) {
+    const m = /^[^A-Z0-9]?[A-Z]?[A-Z0-9]{2,4}(EN|DE|FR|IT|ES|PT)[^A-Z0-9]{0,2}([0-9OIZ]{3})(\/?)/.exec(String(t).toUpperCase().replace(/\s+/g, ''));
+    if (m && (m[3] || !/0$/.test(m[2]))) n[m[1]] = (n[m[1]] || 0) + 1; // "Lichen 120" is a name with HP
+  }
+  const a = Object.entries(n).sort((x, y) => y[1] - x[1]); return a[0] && (!a[1] || a[1][1] < a[0][1]) ? a[0][0].toLowerCase() : null;
+}
+function langWords(texts, D = LANG_W) {
+  const n = {}; for (const t of texts) { const f = flatT(t); if (f.length < 5) continue; for (const l in D) for (const w of D[l]) { let v = f.includes(w) ? 1 : 0; if (!v && w.length >= 8 && pop(bits(w) & ~bits(f)) <= 1) for (let i = 0; i + w.length <= f.length && !v; i++) if (lev(f.substr(i, w.length), w) <= 1) v = 0.8; if (v) n[l + w] = Math.max(n[l + w] || 0, v); } }
+  const s = {}; for (const k in n) { const l = k.slice(0, 2); s[l] = (s[l] || 0) + n[k]; } const a = Object.entries(s).sort((x, y) => y[1] - x[1]);
+  return a[0] && (!a[1] || a[0][1] - a[1][1] >= 0.2) ? a[0] : null;
+}
+async function cardLang(P, src, texts, on) {
+  let l = langCode(texts) || (langWords(texts) || [])[0]; if (l || !P || !src) return l || null;
+  const T = [], see = async (L, x, w, h, D, min) => { for (const y of L) { const r = await padRead(P, src, x, y, w, h); on(); if (r.t && r.c > 0.4) { T.push(r.t); const f = langWords(T, D); if (f && f[1] >= min) return f[0]; } } return null; };
+  return await see([0.85, 0.865, 0.835, 0.88], 0.03, 0.5, 0.034, LANG_W, 0.8) || await see([0.02, 0.035], 0.02, 0.96, 0.05, LANG_W, 0.8) || await see([0.82, 0.8, 0.785, 0.895], 0.03, 0.5, 0.034, LANG_W, 0.8)
+    || await see([0.655, 0.69, 0.72, 0.625, 0.59, 0.75, 0.56, 0.67, 0.705, 0.9, 0.92], 0.05, 0.92, 0.033, LANG_T, 1.8) || ((langWords(T, LANG_T) || [])[0] || null);
+}
+if (location.hostname === 'localhost') window.__lang = {cardLang, langCode, langWords};
 const tapT = () => picking() ? 'Našel jsem ji, klepni na ni.' : 'Našel jsem ji – klepni pro přidání.';
 let scanCn = null, scanCands = [], scanJa = [], scanShot = null, scanArgs = null;
 // same photo, another language
@@ -2839,9 +2975,13 @@ function scanMiss(thumb, lang, names, nums) {
   const k = [...names.entries()].sort((a, b) => b[1] - a[1])[0], nm = k && k[1] >= 0.75 ? (cardIdx.byK.get(k[0]) || [{name:k[0]}])[0].name : '', read = [nm, nums[0] ? nums[0].num + '/' + nums[0].total : ''].filter(Boolean).join(' · ');
   o.innerHTML = `<div class="scanst"><img src="${thumb}" alt=""><div><b>V ${ASIA_LOC[lang]} kartách jsem ji nepoznal</b><p class="mute" style="margin:4px 0 0;font-size:14px">${read ? `Přečetl jsem jen „${esc(read)}“. ` : ''}Zkus víc světla a kartu rovně, nebo ji najdi podle jména.</p><button type="button" class="btn sm ghost" style="margin-top:10px" data-addopen="${esc(nm)}">Najít podle jména</button></div></div>${langChips(lang, 'Je karta v jiném jazyce?')}`;
 }
-const langHint = () => langChips(scanLang, 'Je karta v jiném jazyce?');
+const langHint = () => `<div class="lchips"><span>${scanAutoL ? `Na kartě jsem poznal ${LANG_ACC[scanLang]}. Nesedí?` : 'Jazyk karty'}</span>${LANGS.filter(l => !CJK(l.k)).map(l => `<button type="button" class="chip" data-reslang="${l.k}" aria-pressed="${l.k === scanLang}">${l.c}</button>`).join('')}${['ja', 'ko', 'zh'].map(l => `<button type="button" class="chip" data-rescan="${l}">${langOf(l).c}</button>`).join('')}</div>`;
+const LANG_ACC = {en:'angličtinu', de:'němčinu', fr:'francouzštinu', it:'italštinu', es:'španělštinu', pt:'portugalštinu'};
+let scanAgain = null;
 function scanResult(thumb, best, names, nums) {
   const o = $('scanOut'); if (!o) return;
+  scanAgain = () => { scanResult(thumb, best, names, nums); if (lvC && lvC.state === 'hold' && !ser.on) nextBtn(); };
+  scanRerender = () => { if (scanTop && EU(scanLang) && !scanTop.h.loc && !scanBusy) scanAgain(); }; // the names in the language of the card came later
   const top = best[0], sure = top && top.s >= 5 && (!best[1] || best[1].s < top.s - 1.2); scanSure = !!sure; const nameK = [...names.entries()].sort((a, b) => b[1] - a[1])[0];
   const read = [nameK ? (cardIdx.byK.get(nameK[0]) || [{name:nameK[0]}])[0].name : null, nums[0] ? nums[0].num + (nums[0].total ? '/' + nums[0].total : '') : null].filter(Boolean).join(' · ');
   scanCands = best.slice(0, 12).map(x => x.c);
@@ -2852,7 +2992,7 @@ function scanResult(thumb, best, names, nums) {
   const vrOf = c => { if (!scanVr || scanVr.id !== c.id) return {}; const v = ((cardCache[c.id] || {}).vs || []).find(q => q.k === scanVr.vr.k); if (v) scanVr.vr = {k:v.k, n:v.n, e:v.e}; return {vr:scanVr.vr}; };
   scanTop = {h:Object.assign({}, withLoc(fromIdx(top.c), scanLang), vrOf(top.c)), lang:scanLang};
   const tile = (c, i) => cardTile(Object.assign({}, withLoc(fromIdx(c), scanLang), vrOf(c)), {lang:scanLang, act:'sadd', info:true, picked:ownedQty(c.id, scanLang), setLabel:setNm(c.sid), loading:!cardCache[c.id], extra:i === 0 && sure ? '<span class="sure">Jistá shoda</span>' : ''});
-  o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc(top.c.name)}</b><span class="mute" style="font-size:13px">${esc(setNm(top.c.sid))} · #${esc(top.c.localId)}${read ? ` · přečteno „${esc(read)}“` : ''}${scanVr && scanVr.id === top.c.id ? ' · s razítkem sady' : ''}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? tapT() : best.length > 1 ? 'Klepni na tu správnou verzi.' : picking() ? 'Je to ona? Klepni na ni.' : 'Je to ona? Klepni pro přidání.'}</span></div></div>
+  o.innerHTML = `<div class="scanhd"><img src="${thumb}" alt=""><div><small>${sure ? 'Našel jsem' : 'Nejspíš'}</small><b>${esc((scanTop.h.loc && scanTop.h.loc.n) || top.c.name)}</b><span class="mute" style="font-size:13px">${esc((scanTop.h.loc && scanTop.h.loc.sn) || setNm(top.c.sid))} · #${esc(top.c.localId)}${read ? ` · přečteno „${esc(read)}“` : ''}${scanVr && scanVr.id === top.c.id ? ' · s razítkem sady' : ''}</span><span class="${sure ? 'pos' : 'mute'}">${sure ? tapT() : best.length > 1 ? 'Klepni na tu správnou verzi.' : picking() ? 'Je to ona? Klepni na ni.' : 'Je to ona? Klepni pro přidání.'}</span></div></div>
     <div class="cgrid">${scanCands.map(tile).join('')}</div>
     <button type="button" class="btn sm ghost" style="margin:12px 0;width:100%" data-cgscan>Změřit centering z téhle fotky</button>
     <p class="note">Není mezi nimi? <button type="button" class="lnk" data-addopen="${esc(nameK ? (cardIdx.byK.get(nameK[0]) || [{name:''}])[0].name : '')}">Hledat podle jména</button></p>${langHint()}`;
@@ -3959,7 +4099,9 @@ document.addEventListener('click', async ev => {
   else if (d.csrc) { colSrc = d.csrc; renderCollection(); }
   else if (d.addopen !== undefined) openAddSheet(d.addopen || null);
   else if (d.scan !== undefined) openScanner();
-  else if (d.lvnext !== undefined) liveResume(true);
+  else if (batClick(d)) {}
+  else if (d.lvnext !== undefined) { if (livePause) pauseSet(''); liveResume(true); }
+  else if (d.lvpause !== undefined) pauseSet(livePause ? '' : 'user');
   else if (d.cgdone !== undefined) closeSheet();
   else if (wishing() && (d.oadd || d.jadd)) { const id = d.oadd || d.jadd, c = d.jadd && asiaCard(id, ownLang), h = c ? asiaHit(c, ownLang) : withLoc(fromIdx(cardIdx.byId.get(id) || {id}), ownLang), x = wAdd(h, ownLang), m = $('addMsg'); if (x && $('dlg').classList.contains('watchm')) { const v = hitValue(x, x.lang); if (v > 0) { x.target = Math.round(v * 0.9); x.tb = v; } else x.wpend = true; persistWish(); } if (m) { m.hidden = false; m.innerHTML = `<span>${x ? '♥ ' : ''}<b>${esc((h.loc && h.loc.n) || h.name)}</b> ${x ? ($('dlg').classList.contains('watchm') ? 'je ve wishlistu, hlídám ji' : 'je ve wishlistu') : 'už ve wishlistu je'}</span>`; } }
   else if (picking() && (d.oadd || d.sadd)) { const id = d.oadd || d.sadd, L = d.oadd ? ownLang : scanLang; cgPicked(withLoc(fromIdx(cardIdx.byId.get(id) || {id}), L), L); }
@@ -3971,6 +4113,7 @@ document.addEventListener('click', async ev => {
   }
   else if (d.aen !== undefined) { addJaOff = !addJaOff; fillAddSets(); renderAddRes(); }
   else if (d.allsets !== undefined) { addSet = ''; fillAddSets(); renderAddRes(); }
+  else if (d.reslang) { setCardLang(d.reslang); scanAutoL = false; const go = () => { if ($('scanOut') && !scanBusy && scanAgain) { scanAgain(); } }, c = scanCands && scanCands[0]; go(); if (c && EU(d.reslang)) Promise.all([loadLocal(d.reslang), locSet(d.reslang, c.sid)]).then(() => { if (scanLang === d.reslang) go(); }).catch(() => {}); }
   else if (d.rescan) { setCardLang(d.rescan); if (scanArgs && !scanBusy) scanCanvas(...scanArgs); }
   else if (d.sadd) { const x = addOwned(d.sadd, scanLang, 'scan'); serPush(x); addMsg(x); liveResume(true); }
   else if (d.oundo) { undoAdd(d.oundo); { let i = -1; ser.L.forEach((e, j) => { if (e.uid === d.oundo) i = j; }); if (i >= 0) { ser.L.splice(i, 1); serDraw(); } } const m = $('addMsg') || $('scanMsg'); if (m) m.hidden = true; renderAddRes(); }
@@ -4046,6 +4189,7 @@ document.addEventListener('change', async ev => {
     const r = k && cgRec(ref); if (r) { const L = slabsOf(r.x).slice(), i = L.findIndex(s => s.k === k); if (t.value) { if (i >= 0) L[i] = Object.assign({}, L[i], {g:String(+t.value)}); else L.push({id:uid(), c:'PSA', g:String(+t.value), d:todayStr(), k}); } else if (i >= 0) L.splice(i, 1); if (L.length) r.x.slabs = L; else delete r.x.slabs; r.save(); } }
   else if (t.id === 'histSort') { histSort = t.value; renderHistory(); }
   else if (t.id === 'addSet') { addSet = t.value; renderAddRes(); }
+  else if (t.id === 'batLang') { if (bat && bat.rows) { bat.lang = t.value; const R = bat.rows, b = bat; batDraw(); if (EU(b.lang)) [...new Set(R.flatMap(r => r.ids).map(setIdOf))].forEach(sid => locSet(b.lang, sid).then(() => { if (bat === b) batDraw(); }).catch(() => {})); } }
   else if (t.id === 'addLang' || t.id === 'scanLang') { setCardLang(t.value); renderAddRes(); if (t.id === 'scanLang') { loadPaddle(scanLang).catch(() => {}); if (CJK(scanLang)) loadVisA(scanLang).catch(() => {}); } if (t.id === 'scanLang' && lvC && lvC.state !== 'busy') { liveLast = null; liveResume(true); } }
   else if (t.dataset.wtg) { setTarget(t.dataset.wtg, t.value === '' ? null : Number(t.value)); if (view === 'hlidani' && !$('dlg').open) renderWatch(); }
   else if (t.dataset.wbox) { const [sid, k] = t.dataset.wbox.split('|'); boxWatch(sid, k, t.value === '' ? null : Number(t.value)); }
@@ -4292,8 +4436,8 @@ async function slabLive() {
   let P = null; while (live() && !P) { P = await loadPaddle('en').catch(() => null); if (!P && live()) { camMsg('Nejde stáhnout čtení textu. Zkontroluj internet.'); await sleep(4000); } } if (!live()) return; camMsg('');
   if (L.state === 'look') liveSay(L, 'Zarovnej krabičku do rámečku', '', true);
   while (live()) {
-    if (L.state !== 'look' || !$('camV').videoWidth) { await sleep(250); continue; }
-    const run = scanRun, V = L.V, on = () => { if (!live() || L.state !== 'look' || run !== scanRun || L.V !== V) throw new Error('stop'); };
+    if (livePause || L.state !== 'look' || !$('camV').videoWidth) { await sleep(250); continue; }
+    const run = scanRun, V = L.V, on = () => { if (!live() || livePause || L.state !== 'look' || run !== scanRun || L.V !== V) throw new Error('stop'); };
     try {
       const cv = grabFrame(), T = await slabText(P, cv, SLAB_R(cv), on, 24, 5), r = T.length ? slabParse(T) : null; on();
       if (!r || !(r.c && r.g) || (!r.nums.length && !r.cert)) { liveSay(L, r && (r.c || r.g || r.cert) ? 'Čtu štítek, podrž ho v klidu' : 'Zarovnej krabičku do rámečku', r && (r.c || r.g) ? 'seen' : ''); if (!r) await sleep(200); continue; }
@@ -5118,7 +5262,10 @@ function render() {
   else if (view === 'hlidani') renderWatch();
 }
 let entT = null, ntfWas = 'no';
+// a list copied from notes has lines, a search field would glue them together
+document.addEventListener('paste', e => { const t = e.target, x = t && t.id === 'addQ' && e.clipboardData && e.clipboardData.getData('text'); if (!x || !/\n/.test(x.trim())) return; e.preventDefault(); t.value = addQ = x.trim().split(/\n+/).map(l => l.trim()).filter(Boolean).join(', '); renderAddRes(); });
 function route() {
+  if (/^#pridat=/.test(location.hash)) { let v = location.hash.slice(8); try { v = decodeURIComponent(v); } catch {} history.replaceState(null, '', '#sbirka'); (function go() { if (document.querySelector('.hello[open]')) setTimeout(go, 500); else batLink(v); })(); }
   const h = location.hash.slice(1);
   const [h0, hl, hs] = h.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } }), nv = VIEWS.includes(h0) ? h0 : 'domu', was = setSel;
   const changed = nv !== view; view = nv;

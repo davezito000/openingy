@@ -31,6 +31,7 @@ jobs:
           python scripts/build_vis.py
           python scripts/match_en.py
           python scripts/build_moves.py
+          python scripts/build_local.py
       - name: Obrázky balíčků a boxů nových sad
         continue-on-error: true
         run: python scripts/build_packs.py
@@ -38,7 +39,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/moves_*.json data/stamps.json data/years.json data/sealed.json data/live.json data/ja.json data/ko.json data/zh.json data/ja_vis.json data/ko_vis.json data/zh_vis.json data/en_vis.json data/packs.json img/p img-fallback.js
+          git add data/moves_*.json data/local_*.json data/stamps.json data/years.json data/sealed.json data/live.json data/ja.json data/ko.json data/zh.json data/ja_vis.json data/ko_vis.json data/zh_vis.json data/en_vis.json data/packs.json img/p img-fallback.js
           if git diff --cached --quiet; then echo "Beze změn"; exit 0; fi
           git commit -m "Data: aktualizace $(date -u +%Y-%m-%d)"
           git push
