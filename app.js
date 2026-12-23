@@ -1484,6 +1484,7 @@ function renderCollection() {
   $('v-sbirka').innerHTML = `<div class="hhead"><h1>Moje karty</h1>${any ? `<button type="button" class="btn sm ghost" data-addopen>+ Přidat kartu</button><button type="button" class="btn sm fire" data-scan>${ICON.cam} Skenovat</button>` : ''}</div>
     ${any ? `<div class="panel lcpanel"><h3>Hodnota sbírky</h3><div class="chips" style="margin-bottom:10px">${[['mine', 'Jak rostla'], ['cards', 'Ceny těchto karet']].map(([k, n]) => `<button type="button" class="chip" data-colm="${k}" aria-pressed="${colMode === k}">${n}</button>`).join('')}</div><div class="lc" id="colCh" style="min-height:262px"></div></div>` : ''}
     ${any ? `<div class="kpis" style="margin:0 0 18px"><div class="kpi"><span>Karet</span><b>${cnt(items.reduce((a, x) => a + x.h.qty, 0), 'int')}</b></div><div class="kpi"><span>${SL.length ? 'Hodnota' : 'Hodnota raw'}</span><b>${cnt(tot)}</b></div>${SL.length ? `<div class="kpi"><span>Gradované (${SL.length})</span><b>${cnt(slabTot)}</b></div>` : ''}<div class="kpi"><span>Kdyby vše PSA 10</span><b>${cnt(psa)}</b></div></div>
+    ${dupBar()}
     ${nOpen && nOwn ? `<div class="chips" style="margin-bottom:10px">${[['all', 'Všechno'], ['open', 'Z openingů'], ['own', 'Přidané']].map(([k, n]) => `<button type="button" class="chip" data-csrc="${k}" aria-pressed="${colSrc === k}">${n}</button>`).join('')}</div>` : ''}
     <div class="chips" style="margin-bottom:14px">${[['value', 'Nejcennější'], ...(SL.length ? [['slab', 'Gradované']] : []), ...(anyGr ? [['grade', 'Můj odhad PSA']] : []), ['psa', 'PSA 10'], ['rarity', 'Rarita'], ['date', 'Nejnovější']].map(([k, n]) => `<button type="button" class="chip" data-csort="${k}" aria-pressed="${colSort === k}">${n}</button>`).join('')}</div>
     ${colSort === 'slab' ? `<p class="note" style="margin:0 0 12px">${Object.entries(byCo).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}×`).join(' · ')}</p>` : ''}${items.length ? `<div class="cgrid">${shown.map(x => cardTile(x.h, {lang:x.o.lang, act:x.act, key:x.key, setLabel:x.o.setName + (x.o.lang !== 'en' ? ' · ' + langOf(x.o.lang).c : ''), qty:x.h.qty})).join('')}</div>` : '<div class="empty">Tady zatím nic není.</div>'}` :
@@ -4047,7 +4048,7 @@ const findHit = key => { const [oid, hid] = String(key).split('|'); const o = op
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('button,a,[data-close]'); if (!t) return;
   const d = t.dataset;
-  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d) || budDo(d) || lstDo(d) || czDo(d) || gsDo(d) || slDo(d)) return;
+  if (navClick(d, t) || cgClick(d) || colClick(d, t) || watchClick(d) || serClick(d) || budDo(d) || dupDo(d) || lstDo(d) || czDo(d) || gsDo(d) || slDo(d)) return;
   if (d.cgown != null) { const r = cgRec(d.cgown), x = r ? {h:r.x, lang:r.lang} : cgLast; if (x) openCentering(cgCardOf(x.h, x.lang, r && r.ref)); return; }
   if (d.cgscan != null) { const top = scanTop; openCentering(top && cgCardOf(top.h, top.lang), scanShot); return; }
   if (d.lang) {
@@ -4167,6 +4168,8 @@ document.addEventListener('input', ev => {
   else if (t.dataset.trc) { const x = trades.find(o => o.uid === t.dataset.trc); if (x) { x.cost = t.value === '' ? null : Math.max(0, Number(t.value)); persistTrades(); } }
   else if (t.id === 'bxQ') { bxQ = t.value; renderBoxRows(); }
   else if (t.id === 'ncQ') { ncQ = t.value; renderNcList(); }
+  else if (t.id === 'dupP' && dup) { dup.price = Math.max(0, Number(t.value) || 0); if (!dup.edited) $('dupT').value = dup.txt = dupText(); }
+  else if (t.id === 'dupT' && dup) dup.edited = true;
   else if (lstInput(t)) {}
   else if (t.id === 'sfP' && sale && sale.kind === 'buy') budUpd(Number(t.value) || 0, ($('sfD') || {}).value);
   else if (t.id === 'bxP') { if (bx.mode === 'have' && !bx.rec) budUpd(Number(t.value) || 0, todayStr()); bx.price = t.value === '' ? null : Math.max(0, Number(t.value)); const x = bx.rec && boxes.find(o => o.uid === bx.rec); if (x) { x.buy = bx.price; persistBoxes(); } boxVerdict(); clearTimeout(bxT); bxT = setTimeout(() => { const b = bx && boxCalc(bx.sid, bx.k); if (b && b.ev != null && $('bxO')) loadPool(bx.sid).then(P => { if ($('bxO')) boxOpenInfo(P, b); }).catch(() => {}); }, 350); }
@@ -4263,6 +4266,7 @@ const FN_ACT = [['scan', 'Skenovat kartu', 'Vyfoť kartu a přidej ji do sbírky
   ['addopen', 'Najít kartu podle jména', 'A přidat ji do sbírky', 'najit hledat pridat jmeno rucne karta', 'search'],
   ['buyopen', 'Koupil jsem', 'Kartu, box nebo něco dalšího', 'koupil nakup zaplatil', 'novy'],
   ['sellopen', 'Prodal jsem', 'Kartu nebo box', 'prodal prodej', 'penize'],
+  ['dupopen', 'Duplikáty', 'Karty, které máš víckrát', 'duplikaty duplikat dvakrat vickrat navic vymena vymenit prodat', 'sbirka'],
   ['lstpick', 'Chci prodat', 'Cena a hotový inzerát na Vinted nebo Bazoš', 'prodat prodam inzerat vinted bazos cardmarket facebook marketplace cena kartu karty box', 'penize'],
   ['budset', 'Měsíční rozpočet', 'Kolik chci za měsíc utratit', 'rozpocet limit utrata mesic mesicne utratit kapesne setrit', 'penize'],
   ['wadd', 'Hlídat cenu', 'Až karta nebo box zlevní či zdraží', 'hlidat cenu cena cil alert upozornit zlevni zdrazi etb box karta', 'hlidani'],
@@ -4859,7 +4863,7 @@ function ledger() {
   trades.forEach(t => {
     if (t.t === 'buy') { L.push({d:t.d, czk:-t.czk, n:t.name, s:'Nákup', t:'buy', act:`data-trade="${esc(t.uid)}"`}); return; }
     if (t.cost != null) L.push({d:(t.x && t.x.added) || t.d, czk:-t.cost, n:t.name, s:`${t.kind === 'box' ? t.sub : 'Karta'} · koupeno`, t:'buy', act:`data-trade="${esc(t.uid)}"`, img:t.img, sid:t.sid, k:t.x && t.x.kind});
-    const net = t.czk - (t.fee || 0); L.push({d:t.d, czk:net, n:t.name, s:`Prodej${t.qty > 1 ? ` ${t.qty}×` : ''}${t.from ? ' · z openingu' : ''}`, t:'sell', act:`data-trade="${esc(t.uid)}"`, img:t.img, sid:t.sid, k:t.x && t.x.kind, gain:t.cost != null ? net - t.cost : null, nc:!!t.x && t.cost == null});
+    const net = t.czk - (t.fee || 0); L.push({d:t.d, czk:net, n:t.name, s:`${t.swap ? 'Výměna' : 'Prodej'}${t.qty > 1 ? ` ${t.qty}×` : ''}${t.from ? ' · z openingu' : ''}`, t:'sell', act:`data-trade="${esc(t.uid)}"`, img:t.img, sid:t.sid, k:t.x && t.x.kind, gain:!t.swap && t.cost != null ? net - t.cost : null, nc:!t.swap && !!t.x && t.cost == null});
   });
   return L.sort((a, b) => (b.d || '').localeCompare(a.d || '') || (b.t === 'sell') - (a.t === 'sell'));
 }
@@ -4890,7 +4894,7 @@ function renderMoney() {
 let sellQ = '', sellMode = 'sold';
 function openSell(mode) {
   sellQ = ''; sellMode = mode === 'lst' ? 'lst' : 'sold'; const any = owned.length + boxes.length + allPulls().some(p => left(p.h) > 0);
-  sheet(`<div class="shd"><span class="grab"></span><h3>${sellMode === 'lst' ? 'Co chceš prodat?' : 'Co jsi prodal?'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${any ? `<div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="sellQ" placeholder="Hledej kartu nebo box" autocomplete="off"></div><div id="sellR"></div>` : '<p class="mute">Ve sbírce ani v boxech nic nemáš. Můžeš ale zapsat prodej čehokoli jiného.</p>'}</div>${sellMode === 'lst' ? '' : '<div class="sft"><button type="button" class="btn sm ghost" data-sell="other">Něco jiného</button></div>'}`);
+  sheet(`<div class="shd"><span class="grab"></span><h3>${sellMode === 'lst' ? 'Co chceš prodat?' : 'Co jsi prodal?'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${sellMode === 'lst' ? dupBar() : ''}${any ? `<div class="srch">${ICON.search}<input type="search" autocorrect="off" autocapitalize="off" spellcheck="false" id="sellQ" placeholder="Hledej kartu nebo box" autocomplete="off"></div><div id="sellR"></div>` : '<p class="mute">Ve sbírce ani v boxech nic nemáš. Můžeš ale zapsat prodej čehokoli jiného.</p>'}</div>${sellMode === 'lst' ? '' : '<div class="sft"><button type="button" class="btn sm ghost" data-sell="other">Něco jiného</button></div>'}`);
   if (any) renderSellList();
 }
 function renderSellList() {
@@ -4920,24 +4924,29 @@ function openSellForm(ref, buy) {
 function sellSave() {
   const v = id => { const e = $(id); return e ? e.value.trim() : ''; }, czk = v('sfP') === '' ? NaN : Number(v('sfP')), qty = v('sfQ') === '' ? 1 : Math.round(Number(v('sfQ'))), fee = Math.max(0, Number(v('sfF')) || 0), d = v('sfD') || todayStr(), s = sale, err = t => { $('sfE').textContent = t; $('sfE').hidden = false; };
   if (s.ref === 'other' && !v('sfN')) return err('Napiš, co to bylo.'); if (!(czk >= 0)) return err('Napiš částku.'); if (!(qty >= 1 && qty <= s.max) && s.kind !== 'buy') return err(`Máš jen ${s.max} ${plural(s.max, 'kus', 'kusy', 'kusů')}.`);
-  const t = {uid:uid(), t:s.kind === 'buy' ? 'buy' : 'sell', kind:s.kind === 'buy' ? 'other' : s.kind, name:s.name || v('sfN'), sub:s.sub || '', img:s.img || null, sid:s.sid || null, qty, czk, fee, d, cost:s.buy != null ? s.buy * qty : null, ref:s.ref, from:s.from || undefined}, id = s.ref.slice(4);
-  if (/^own:/.test(s.ref)) { const x = owned.find(o => o.uid === id); if (!x) return; t.x = JSON.parse(JSON.stringify(Object.assign({}, x, {qty}))); delete t.x.ql; if (x.qty > qty) setQty(x, x.qty - qty); else owned.splice(owned.indexOf(x), 1); persistOwned(); }
-  else if (/^hit:/.test(s.ref)) { const f = findHit(id); if (!f || !f.h) return; f.h.sold = (f.h.sold || 0) + qty; persistOpenings(); }
-  else if (/^box:/.test(s.ref)) t.x = boxTake(id, qty);
-  trades.unshift(t); persistTrades(); closeSheet(); render();
+  const t = tradeOut(s.name ? s : Object.assign({}, s, {name:v('sfN')}), qty, czk, fee, d); if (!t) return;
+  persistTrades(); closeSheet(); render();
   if (t.t === 'sell' && t.cost != null && czk - fee > t.cost) confetti();
   toast(t.t === 'buy' ? 'Nákup zapsaný.' : `Prodáno: ${t.name} za ${kc(czk)}${t.cost != null ? `, zisk ${kcs(czk - fee - t.cost)}` : ''}`, () => tradeRemove(t.uid));
 }
-function tradeRemove(u) { // the sold thing comes back
+// takes the thing out of the collection and writes it down; whoever calls it saves the trades and draws
+function tradeOut(s, qty, czk, fee, d, swap) {
+  const t = {uid:uid(), t:s.kind === 'buy' ? 'buy' : 'sell', kind:s.kind === 'buy' ? 'other' : s.kind, name:s.name, sub:s.sub || '', img:s.img || null, sid:s.sid || null, qty, czk, fee, d, cost:s.buy != null ? s.buy * qty : null, ref:s.ref, from:s.from || undefined}, id = s.ref.slice(4); if (swap) t.swap = true;
+  if (/^own:/.test(s.ref)) { const x = owned.find(o => o.uid === id); if (!x) return null; t.x = JSON.parse(JSON.stringify(Object.assign({}, x, {qty}))); delete t.x.ql; if (x.qty > qty) setQty(x, x.qty - qty); else owned.splice(owned.indexOf(x), 1); persistOwned(); }
+  else if (/^hit:/.test(s.ref)) { const f = findHit(id); if (!f || !f.h) return null; f.h.sold = (f.h.sold || 0) + qty; persistOpenings(); }
+  else if (/^box:/.test(s.ref)) t.x = boxTake(id, qty);
+  trades.unshift(t); return t;
+}
+function tradeRemove(u, quiet) { // the sold thing comes back
   const i = trades.findIndex(t => t.uid === u); if (i < 0) return null; const [t] = trades.splice(i, 1); persistTrades();
   if (/^own:/.test(t.ref) && t.x) { const x = owned.find(o => o.uid === t.x.uid); if (x) setQty(x, x.qty + t.qty); else owned.unshift(t.x); persistOwned(); }
   else if (/^hit:/.test(t.ref)) { const f = findHit(t.ref.slice(4)); if (f && f.h) { f.h.sold = Math.max(0, (f.h.sold || 0) - t.qty); if (!f.h.sold) delete f.h.sold; persistOpenings(); } }
   else if (/^box:/.test(t.ref) && t.x) boxBack(t.x);
-  render(); return t;
+  if (!quiet) render(); return t;
 }
 function openTrade(u) {
   const t = trades.find(x => x.uid === u); if (!t) return; const net = t.czk - (t.fee || 0);
-  sheet(`<div class="shd"><span class="grab"></span><h3>${esc(t.name)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd"><p class="mute" style="margin:0 0 12px">${t.t === 'buy' ? 'Nákup' : 'Prodej'} · ${esc(fmtDate(t.d))}${t.sub ? ' · ' + esc(t.sub) : ''}${t.qty > 1 ? ` · ${t.qty} kusů` : ''}</p><div class="kv"><div><span>${t.t === 'buy' ? 'Zaplaceno' : 'Prodáno za'}</span><b>${kc(t.czk)}</b></div>${t.fee ? `<div><span>Poplatky</span><b>${kc(t.fee)}</b></div>` : ''}${t.cost != null ? `<div><span>Koupeno za</span><b>${kc(t.cost)}</b></div><div><span>Zisk</span><b class="${net >= t.cost ? 'pos' : 'neg'}">${kcs(net - t.cost)}</b></div>` : ''}</div>${t.x ? `<div class="frow"><div class="field money"><label for="trC">Za kolik jsi ${t.qty > 1 ? 'je koupil celkem' : 'to koupil'}</label><input type="number" id="trC" data-trc="${esc(t.uid)}" min="0" step="1" inputmode="numeric" placeholder="nevyplněno" value="${t.cost ?? ''}"></div></div>` : ''}${t.t === 'sell' && t.ref !== 'other' ? '<p class="note">Když záznam smažeš, věc se ti vrátí do sbírky.</p>' : ''}</div><div class="sft"><button type="button" class="btn sm ghost" data-trrm="${esc(t.uid)}" style="color:var(--bad)">Smazat záznam</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>`);
+  sheet(`<div class="shd"><span class="grab"></span><h3>${esc(t.name)}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd"><p class="mute" style="margin:0 0 12px">${t.t === 'buy' ? 'Nákup' : t.swap ? 'Výměna' : 'Prodej'} · ${esc(fmtDate(t.d))}${t.sub ? ' · ' + esc(t.sub) : ''}${t.qty > 1 ? ` · ${t.qty} kusů` : ''}</p><div class="kv"${t.swap ? ' hidden' : ''}><div><span>${t.t === 'buy' ? 'Zaplaceno' : 'Prodáno za'}</span><b>${kc(t.czk)}</b></div>${t.fee ? `<div><span>Poplatky</span><b>${kc(t.fee)}</b></div>` : ''}${t.cost != null ? `<div><span>Koupeno za</span><b>${kc(t.cost)}</b></div><div><span>Zisk</span><b class="${net >= t.cost ? 'pos' : 'neg'}">${kcs(net - t.cost)}</b></div>` : ''}</div>${t.x && !t.swap ? `<div class="frow"><div class="field money"><label for="trC">Za kolik jsi ${t.qty > 1 ? 'je koupil celkem' : 'to koupil'}</label><input type="number" id="trC" data-trc="${esc(t.uid)}" min="0" step="1" inputmode="numeric" placeholder="nevyplněno" value="${t.cost ?? ''}"></div></div>` : ''}${t.t === 'sell' && t.ref !== 'other' ? '<p class="note">Když záznam smažeš, věc se ti vrátí do sbírky.</p>' : ''}</div><div class="sft"><button type="button" class="btn sm ghost" data-trrm="${esc(t.uid)}" style="color:var(--bad)">Smazat záznam</button><span class="sp"></span><button type="button" class="btn sm fire" data-close>Hotovo</button></div>`);
 }
 function openBuy() {
   const row = (act, ico, n, s, c) => `<button type="button" class="qa" ${act} style="--ac:${c}"><i>${ico}</i><span><b>${n}</b><small>${s}</small></span></button>`;
@@ -5000,6 +5009,12 @@ function lstDraw() {
     ${cm ? `<div class="lbl2">Na Cardmarketu</div><ol class="lsteps"><li><a href="https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${q}" target="_blank" rel="noopener">Najdi ${o.kind === 'box' ? 'produkt' : 'kartu'} na Cardmarketu</a>${o.kind === 'box' ? '' : ` (${esc(o.set)}${o.num ? ' #' + esc(o.num) : ''})`}</li><li>Klepni na <b>Sell</b></li>${o.kind === 'box' ? '' : `<li>Language: <b>${CM_LANG[o.lang] || 'English'}</b></li><li>Condition: <b>${cmName}</b></li>`}<li>Price: <b>${eurF(L.price / rate())}</b></li></ol>`
     : `<div class="lbl2">Hotový inzerát <span class="mute">(můžeš ho upravit)</span></div><textarea id="lpT" rows="9" spellcheck="false">${esc(L.txt)}</textarea>`}`;
 }
+// a sheet covers toasts, so the button itself says it worked
+function copyBtn(btn, txt, ta) {
+  if (!btn) return; const lab = btn.dataset.lab = btn.dataset.lab || btn.textContent, say = (t, ok) => { btn.textContent = t; btn.classList.toggle('ok', !!ok); clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = lab; btn.classList.remove('ok'); }, 2200); };
+  const manual = () => { if (!ta) return say('Zkopíruj ručně'); ta.focus(); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} say(ok ? '✓ Zkopírováno' : 'Označ text a zkopíruj', ok); };
+  (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => say('✓ Zkopírováno', true)).catch(manual);
+}
 function lstDo(d) {
   if (!lst) return false;
   if (d.lpf) { lst.pf = settings.lpf = d.lpf; save(LS.set, settings); lstDraw(); return true; }
@@ -5008,10 +5023,7 @@ function lstDo(d) {
   if (d.lpcopy !== undefined || d.lpshare !== undefined) {
     const txt = lst.pf === 'cm' ? `${lst.o.name}${lst.o.num ? ' #' + lst.o.num : ''} · ${eurF(lst.price / rate())}` : ($('lpT') ? $('lpT').value : lst.txt);
     if (d.lpshare !== undefined) { navigator.share({text:txt}).catch(() => {}); return true; }
-    // the sheet covers toasts, so the button itself says it worked
-    const btn = document.querySelector('[data-lpcopy]'), say = (t, ok) => { if (!btn) return; btn.textContent = t; btn.classList.toggle('ok', !!ok); clearTimeout(lst.ct); lst.ct = setTimeout(() => { if (btn.isConnected) { btn.textContent = 'Zkopírovat inzerát'; btn.classList.remove('ok'); } }, 2200); };
-    const manual = () => { const t = $('lpT'); if (t) { t.focus(); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} say(ok ? '✓ Zkopírováno' : 'Označ text a zkopíruj', ok); } else say('Zkopíruj ručně'); };
-    (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => say('✓ Zkopírováno', true)).catch(manual);
+    copyBtn(document.querySelector('[data-lpcopy]'), txt, $('lpT'));
     return true;
   }
   if (d.lpsold !== undefined) { const L = lst, N = lstNet(); openSellForm(L.ref); const p = $('sfP'), f = $('sfF'); if (p && L.price) p.value = L.price; if (f && (N.fee || L.ship)) f.value = N.fee + (L.ship || 0); return true; }
@@ -5026,6 +5038,92 @@ function lstInput(t) {
 }
 // typing a price must not rebuild the fields being typed into
 function lstPart() { const b = $('lstB'); if (!b) return; const keep = document.activeElement && document.activeElement.id, pos = keep && document.activeElement.selectionStart; lstDraw(); const e = keep && $(keep); if (e) { e.focus(); try { e.setSelectionRange(pos, pos); } catch {} } }
+
+// ---------------- DUPLICATES: what is there more than once, a text for selling or swapping all of it ----------------
+let dup = null; // {G groups, off: groups that stay, min, mode, cond, price, txt}
+function dupGroups() {
+  const M = new Map();
+  allRecs().forEach(r => { if (r.q <= 0) return; const id = jaKey(r.x) || r.x.id; if (!id) return; const k = `${r.lang}|${id}|${r.x.vr ? r.x.vr.k : ''}`, g = M.get(k) || {k, lang:r.lang, R:[], n:0}; g.R.push(Object.assign({}, r, {free:Math.max(0, r.q - slabsOf(r.x).length)})); g.n += r.q; M.set(k, g); });
+  return [...M.values()].map(g => {
+    g.spare = Math.min(g.n - 1, g.R.reduce((a, r) => a + r.free, 0)); // one always stays, a graded card is never a spare
+    // goes away first: added by hand before a hit of an opening, a card without a measured centering before a measured one
+    g.R.sort((a, b) => (cgList(a.x).length > 0) - (cgList(b.x).length > 0) || b.own - a.own); const r = g.R.find(r => r.free) || g.R[0]; g.x = withLoc(r.x, g.lang); g.sn = (g.x.loc && g.x.loc.sn) || r.sn; g.v = hitValue(slabsOf(r.x).length ? Object.assign({}, r.x, {slabs:[]}) : r.x, g.lang); return g;
+  }).filter(g => g.spare > 0).sort((a, b) => b.v * b.spare - a.v * a.spare);
+}
+const dupN = L => L.reduce((a, g) => a + g.spare, 0), dupV = L => L.reduce((a, g) => a + g.v * g.spare, 0), dupNm = g => (g.x.loc && g.x.loc.n) || g.x.name, kart = n => `${n} ${plural(n, 'karta', 'karty', 'karet')}`;
+const dupSeen = () => dup.G.filter(g => g.v >= dup.min), dupSel = () => dupSeen().filter(g => !dup.off.has(g.k));
+function dupBar() { const G = dupGroups(); return G.length ? `<button type="button" class="dupb" data-dupopen><span><b>Duplikáty</b><small>${kart(dupN(G))} navíc za ${kc(dupV(G))}</small></span>${ICON.arrow}</button>` : ''; }
+function openDup() { dup = {G:dupGroups(), off:new Set(), min:0, mode:'sell', cond:LCOND.card.some(c => c[0] === settings.lcond) ? settings.lcond : 'nm', price:null, txt:null}; dupList();
+  const D = dup; [...new Set(D.G.filter(g => EU(g.lang) && !g.x.loc).map(g => g.lang + '|' + setIdOf(g.x.id)))].forEach(k => { const [l, sid] = k.split('|'); locSet(l, sid).then(() => { if (dup !== D) return; D.G = dupGroups(); dupRows(); }).catch(() => {}); }); // names in the language of the card
+}
+function dupList() {
+  const G = dup.G, big = G.filter(g => g.v >= 20).length;
+  sheet(`<div class="shd"><span class="grab"></span><h3>Duplikáty</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">${G.length ? `<p class="mute" style="margin:0 0 12px">Karty, které máš víckrát. Jedna od každé ti vždycky zůstane.</p>
+    ${big && big < G.length ? `<div class="chips" style="margin-bottom:12px">${[[0, `Všechny (${G.length})`], [20, `Od 20 Kč (${big})`]].map(([v, n]) => `<button type="button" class="chip" data-dupmin="${v}" aria-pressed="${dup.min === v}">${n}</button>`).join('')}</div>` : ''}<div class="grl" id="dupL"></div>` : '<div class="empty">Žádnou kartu nemáš dvakrát. Až ti nějaká padne znovu, najdeš ji tady.</div>'}</div>
+    ${G.length ? '<div class="sft"><span id="dupS" class="dups"></span><span class="sp"></span><button type="button" class="btn sm fire" id="dupN" data-dupnext>Připravit text</button></div>' : ''}`);
+  dupRows();
+}
+function dupRows() {
+  const el = $('dupL'); if (!el) return; const S = dupSel();
+  el.innerHTML = dupSeen().map(g => { const on = !dup.off.has(g.k), num = (g.x.loc && g.x.loc.l) || g.x.localId || ''; return `<div class="grw dupr"><button type="button" class="gcard" data-duptog="${esc(g.k)}" aria-pressed="${on}"><i class="tick" aria-hidden="true">${on ? '✓' : ''}</i>${wPic(g.x)}<span><b>${esc(dupNm(g))}</b><small>${esc(g.sn)}${num ? ' · #' + esc(num) : ''} · ${langOf(g.lang).c}${g.x.vr ? ' · ' + esc(g.x.vr.n) : ''}</small></span></button><div class="ga"><b>${g.v ? kc(g.v * g.spare) : '—'}</b><small class="mute">${g.spare}× navíc</small></div></div>`; }).join('');
+  $('dupS').innerHTML = `<b>${kart(dupN(S))}</b><small>${kc(dupV(S))}</small>`; $('dupN').disabled = !S.length;
+}
+function dupText() {
+  const S = dupSel(), sell = dup.mode === 'sell', c = LCOND.card.find(x => x[0] === dup.cond), nm = (n, en) => en && en !== n ? `${n} (${en})` : n;
+  const line = g => { const num = (g.x.loc && g.x.loc.l) || g.x.localId, p = g.v >= 5 ? kc(niceP(g.v)) : ''; return `• ${nm(dupNm(g), g.x.name)}${num ? ' ' + num : ''}, ${g.sn} (${langOf(g.lang).c}${g.x.vr ? ', ' + g.x.vr.n : ''})${g.spare > 1 ? ` – ${g.spare} ks` : ''}${p ? ` – ${sell ? '' : 'kolem '}${p}${g.spare > 1 ? '/ks' : ''}` : ''}`; };
+  const L = S.map(line).join('\n'), st = `Stav: ${c[1].toLowerCase()} (${c[2]}), ${c[3]}.`;
+  if (sell) return `Pokémon karty – ${kart(dupN(S))}\n\nProdám Pokémon karty, které mám dvakrát:\n${L}\n\n${st}\n${dup.price > 0 ? `Všechno dohromady: ${kc(dup.price)}.\n` : ''}Pošlu dobře zabalené přes Zásilkovnu nebo Balíkovnu, poštovné platí kupující. Osobní předání po domluvě.`;
+  const W = wish.slice(0, 15).map(w => `• ${nm((w.loc && w.loc.n) || w.name, w.en || w.name)}${w.localId ? ' ' + ((w.loc && w.loc.l) || w.localId) : ''}, ${(w.loc && w.loc.sn) || w.setName || ''} (${langOf(w.lang).c})`).join('\n');
+  return `Vyměním Pokémon karty\n\nMám navíc:\n${L}\n\n${W ? `Hledám:\n${W}\n\n` : ''}${st}\nCeny jsou orientační podle Cardmarketu, aby výměna byla férová. Napiš, co nabízíš.`;
+}
+function dupOffer() {
+  const S = dupSel(); if (!S.length) return; if (dup.price == null) dup.price = niceP(dupV(S));
+  sheet(`<div class="shd"><span class="grab"></span><h3>${kart(dupN(S))} navíc</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd" id="dupO"></div>
+    <div class="sft"><button type="button" class="btn sm ghost" data-dupback aria-label="Zpět na výběr">${ICON.back}</button><button type="button" class="btn sm" id="dupR" data-duprec></button><span class="sp"></span>${navigator.share ? '<button type="button" class="btn sm" data-dupshare>Sdílet</button>' : ''}<button type="button" class="btn sm fire" data-dupcopy>Zkopírovat</button></div>`);
+  dupDraw();
+}
+function dupDraw() {
+  const el = $('dupO'); if (!el) return; const sell = dup.mode === 'sell', v = dupV(dupSel()); dup.txt = dupText(); dup.edited = false;
+  el.innerHTML = `<div class="seg gseg" role="group" aria-label="Co s nimi">${[['sell', 'Prodat'], ['swap', 'Vyměnit']].map(([k, n]) => `<button type="button" data-dupmode="${k}" aria-pressed="${dup.mode === k}">${n}</button>`).join('')}</div>
+    ${sell ? `<div class="field money"><label for="dupP">Cena za všechno dohromady</label><input type="number" id="dupP" min="0" step="1" inputmode="numeric" value="${dup.price || ''}"></div><p class="note" style="margin:8px 0 0">Na Cardmarketu stojí dohromady kolem ${kc(v)}. Za celý balík lidi většinou čekají slevu.</p>` : wish.length ? '' : '<p class="note" style="margin:0">Do textu umím přidat i karty, které hledáš. Stačí je mít ve wishlistu.</p>'}
+    <div class="lbl2">Stav karet</div><div class="chips">${LCOND.card.map(([k, n]) => `<button type="button" class="chip" data-dupcond="${k}" aria-pressed="${dup.cond === k}">${n}</button>`).join('')}</div>
+    <div class="lbl2">Hotový text <span class="mute">(můžeš ho upravit)</span></div><textarea id="dupT" rows="12" spellcheck="false">${esc(dup.txt)}</textarea>`;
+  $('dupR').textContent = sell ? 'Prodal jsem' : 'Vyměnil jsem';
+}
+function dupRecord() {
+  const S = dupSel(), sell = dup.mode === 'sell', n = dupN(S); if (!n) return;
+  sheet(`<div class="shd"><span class="grab"></span><h3>${sell ? 'Zapsat prodej' : 'Zapsat výměnu'}</h3><button type="button" class="ib" data-close aria-label="Zavřít">✕</button></div><div class="sbd">
+    <p class="mute" style="margin:0 0 12px">${kart(n)} zmizí ze sbírky. Jedna od každé ti zůstane.${sell ? '' : ' Karty, které jsi dostal, si pak přidej skenerem.'}</p>
+    <div class="frow" style="margin-top:0">${sell ? `<div class="field money"><label for="dsP">Za kolik dohromady</label><input type="number" id="dsP" min="0" step="1" inputmode="numeric" value="${dup.price || ''}"></div><div class="field money"><label for="dsF">Poplatky a poštovné</label><input type="number" id="dsF" min="0" step="1" inputmode="numeric" placeholder="0"></div>` : ''}<div class="field"><label for="dsD">Datum</label><input type="date" id="dsD" value="${todayStr()}" max="${todayStr()}"></div></div>
+    <p class="note">${S.slice(0, 6).map(g => esc(dupNm(g)) + (g.spare > 1 ? ` ${g.spare}×` : '')).join(', ')}${S.length > 6 ? ` a ${S.length - 6} ${plural(S.length - 6, 'další', 'další', 'dalších')}` : ''}</p><p class="err" id="dsE" hidden></p></div>
+    <div class="sft"><button type="button" class="btn sm ghost" data-dupnext>Zpět</button><span class="sp"></span><button type="button" class="btn sm fire" data-dupsave>${sell ? 'Uložit prodej' : 'Uložit výměnu'}</button></div>`);
+}
+function dupSave() {
+  const sell = dup.mode === 'sell', S = dupSel(), P = $('dsP') ? $('dsP').value : '0', tot = P === '' ? NaN : Number(P), fee = Math.max(0, Number(($('dsF') || {}).value) || 0), d = $('dsD').value || todayStr();
+  if (!(tot >= 0)) { $('dsE').textContent = 'Napiš částku.'; $('dsE').hidden = false; return; }
+  // from which records the cards go
+  const J = []; S.forEach(g => { let n = g.spare; for (const r of g.R) { const q = Math.min(n, r.free); if (q > 0) { J.push({ref:r.ref, q, w:Math.max(g.v, .01) * q}); n -= q; } } });
+  // the price is shared by value, whole crowns, the first one takes the rest
+  const W = J.reduce((a, j) => a + j.w, 0), part = t => { const L = J.map(j => Math.floor(t * j.w / W)); L[0] += Math.round((t - L.reduce((a, x) => a + x, 0)) * 100) / 100; return L; }, C = part(tot), F = part(fee);
+  const T = J.map((j, i) => { const s = sellInfo(j.ref); return s && tradeOut(s, j.q, C[i], F[i], d, !sell); }).filter(Boolean), n = T.reduce((a, t) => a + t.qty, 0);
+  persistTrades(); dup = null; closeSheet(); render(); toast(sell ? `Prodáno: ${kart(n)} za ${kc(tot)}.` : `Vyměněno: ${kart(n)}.`, () => { T.forEach(t => tradeRemove(t.uid, true)); render(); });
+}
+function dupDo(d) {
+  if (d.dupopen !== undefined) { openDup(); return true; }
+  if (!dup) return false;
+  if (d.duptog) { if (!dup.off.delete(d.duptog)) dup.off.add(d.duptog); dup.price = null; dupRows(); }
+  else if (d.dupmin) { dup.min = +d.dupmin; dup.price = null; document.querySelectorAll('[data-dupmin]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.dupmin === dup.min))); dupRows(); }
+  else if (d.dupnext !== undefined) dupOffer();
+  else if (d.dupback !== undefined) dupList();
+  else if (d.dupmode) { dup.mode = d.dupmode; dupDraw(); }
+  else if (d.dupcond) { dup.cond = settings.lcond = d.dupcond; save(LS.set, settings); dupDraw(); }
+  else if (d.dupcopy !== undefined) copyBtn(document.querySelector('[data-dupcopy]'), $('dupT').value, $('dupT'));
+  else if (d.dupshare !== undefined) navigator.share({text:$('dupT').value}).catch(() => {});
+  else if (d.duprec !== undefined) dupRecord();
+  else if (d.dupsave !== undefined) dupSave();
+  else return false;
+  return true;
+}
 
 // ---------------- BUDGET: how much to spend on Pokémon in a month ----------------
 const monthNow = () => todayStr().slice(0, 7);

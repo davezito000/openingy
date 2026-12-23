@@ -936,8 +936,8 @@ dialog.menu::backdrop{background:none}
 .lpr>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.lpr>div small{font-size:13px;color:var(--mute);font-weight:700}.lpr>div b{font:800 26px/1.1 Unbounded,sans-serif}
 .lpr p{margin:6px 0;font-size:14px;color:var(--mute);line-height:1.45}.lpr>small{display:block;font-size:12.5px;line-height:1.4}
 .lsteps{margin:0;padding-left:22px;font-size:15px;line-height:1.7}.lsteps a{color:var(--cyan);font-weight:700}
-#lpT{width:100%;background:var(--s2);border:2px solid transparent;border-radius:14px;padding:12px 14px;font:15px/1.5 inherit;color:var(--ink);resize:vertical;min-height:200px}
-#lpT:focus{outline:none;border-color:var(--org)}
+#lpT,#dupT{width:100%;background:var(--s2);border:2px solid transparent;border-radius:14px;padding:12px 14px;font:15px/1.5 inherit;color:var(--ink);resize:vertical;min-height:200px}
+#lpT:focus,#dupT:focus{outline:none;border-color:var(--org)}
 .wrw .wsl{grid-column:1/-1;justify-self:start}
 #lstB .chips{flex-wrap:wrap}
 @media (max-width:480px){.lpt{gap:6px}.lpt button{padding:9px 8px}.lpt b{font:800 15px/1.25 Inter,system-ui,sans-serif;overflow:visible;text-overflow:clip}.lpt em{display:none}}
@@ -1070,3 +1070,6 @@ dialog.menu::backdrop{background:none}
 .batc[aria-pressed=true]{border-color:var(--good);background:color-mix(in srgb,var(--good) 14%,var(--s2))}
 .serop p{margin:0;font-size:14px;line-height:1.45}.serop .btn{width:100%;margin-top:14px}
 .sbd>.serbar{background:color-mix(in srgb,var(--good) 16%,var(--s1));position:sticky;bottom:0;z-index:4;margin-top:12px;box-shadow:0 -10px 24px rgb(0 0 0/.35)}
+.dupb{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;margin:0 0 18px;padding:14px 16px;border-radius:16px;background:var(--s1);color:inherit;font:inherit}.dupb b{display:block;font-size:16px}.dupb small{color:var(--mute);font-size:14px}.dupb svg{width:20px;height:20px;flex:none;color:var(--org)}.sbd .dupb{background:var(--s2);margin-bottom:14px}
+.dupr .tick{width:24px!important;height:24px;aspect-ratio:auto!important;border-radius:8px!important;display:grid;place-items:center;font:800 14px/1 inherit;font-style:normal;color:#0c1a12;background:var(--s3)}.dupr [aria-pressed=true] .tick{background:var(--good)!important}.dupr:has([aria-pressed=false])>*{opacity:.5}.dupr .ga{gap:2px}.dupr .ga small{font-size:13px}
+.dups{display:grid;line-height:1.3}.dups small{color:var(--mute);font-size:13px}
