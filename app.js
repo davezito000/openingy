@@ -728,13 +728,21 @@ function slDo(d) {
 }
 const isGift = o => !!o.gift || (o.price === 0 && !!o.priceTouched); // 0 typed in the form means a present too
 // ---- rating: how good the cards are for a collector. What it cost has no say in it, only the cards have. ----
+// An opening is good in two ways: one great card (bestPts), or many hits (haul in evaluate). The better way decides, the other one adds a little.
 const OLD_HOLO = /^(base|gym|neo|lc|ecard|ex\d|dp|pl|hgss|col)/; // before 2011 the holo itself was the hit
 const isHit = h => rarT(h.rarity) >= 2 || (/^(Holo Rare|Rare Holo)$/.test(h.rarity || '') && OLD_HOLO.test(h.setId || setIdOf(h.id)));
 // hits in one pack on average (scripts/pull_rates.json and old_sets.json)
 const HPP = {'30th':.61, 'sv04.5':.66, 'sv10.5b':.45, 'sv10.5w':.45, 'swsh4.5':.59, 'swsh12.5':.61, cel25:.86, sm115:.55, bw11:1.18, g1:1.17};
 const hitsPer = (sid, lang) => HPP[sid] || (lang === 'ja' ? .3 : OLD_HOLO.test(sid || '') ? .4 : /^(sm|xy|bw|swsh[1-8]$)/.test(sid || '') ? .21 : .37);
-// points of one card: by its rarity, or by its value when that says more (an old holo, an expensive promo)
-const hitPts = (h, v) => Math.max([.15, .35, 1, 1.6, 2.2, 4, 6][rarT(h.rarity)] ?? .35, isHit(h) ? 1 : 0, v >= 5000 ? 5 : v >= 1500 ? 3 : v >= 500 ? 1.6 : 0);
+// points of one card for the haul: by its rarity, an expensive plain card (an old holo, a promo) counts as a better hit
+const hitPts = (h, v) => Math.max([.15, .35, 1, 1.6, 2.2, 4, 6][rarT(h.rarity)] ?? .35, isHit(h) ? 1 : 0, v >= 500 ? 1.6 : 0);
+// how good the best card is, 0 to 10: by its value, or by its rarity when that says more. The same card is a bigger joy from one pack than from a box of 36.
+const BEST = [[0, 1], [50, 3], [150, 4], [400, 5.3], [800, 6.6], [1500, 7.6], [3000, 8.6], [7000, 9.4], [20000, 10]];
+function bestPts(h, v, packs) {
+  const k = Math.log2(9 / Math.max(1, Math.min(72, packs || 9))), x = v * 2 ** (k * (k > 0 ? .25 : .45)); let i = 1; while (i < BEST.length - 1 && x > BEST[i][0]) i++;
+  const [a, p] = BEST[i - 1], [b, q] = BEST[i], t = Math.min(1, i === 1 ? x / b : Math.log(x / a) / Math.log(b / a)), r = [1, 2.5, 3.6, 4.3, 5, 5.8, 8][rarT(h.rarity)] ?? 2.5;
+  return Math.max(p + (q - p) * t, Math.min(10, Math.max(r, isHit(h) ? 3.6 : 0) + k * .2));
+}
 // when each card came for the first time: Map of card and language -> [day, order within the day, opening]
 let firstC = null;
 function firstSeen() {
@@ -748,17 +756,17 @@ function evaluate(o) {
   let price = gift ? 0 : Number(o.price) || 0, assumed = false; // money is only information
   if (!gift && !price) { price = prodDefaults(o.product, o.lang, o.setId).cz || packs * 130; assumed = true; }
   const pts = new Map(hits.map(h => [h, hitPts(h, hitValue(h, o.lang))])), nHits = sum(hits.filter(isHit), q), P = sum(hits, h => pts.get(h) * (1 + (q(h) - 1) / 2)); // the second copy is half the joy
-  const per = hitsPer(o.setId, o.lang), E = (packs || Math.max(1, nHits * 2.5)) * .45 * Math.min(1, per / .33), r = (P + .9) / (E + .9);
-  let s = 1.6 + 7.9 * (1 - Math.exp(-.6 * r));
+  const per = hitsPer(o.setId, o.lang), E = (packs || Math.max(1, nHits * 2.5)) * .45 * (per > .33 ? (per / .33) ** .35 : per / .33), r = (P + .5) / (E + .9);
+  const byV = hits.slice().sort((a, b) => hitValue(b, o.lang) - hitValue(a, o.lang)), top = byV[0], B = new Map(hits.map(h => [h, bestPts(h, hitValue(h, o.lang), packs)])), star = byV.slice().sort((a, b) => B.get(b) - B.get(a))[0];
+  const haul = 1.6 + 7.9 * (1 - Math.exp(-.6 * r)), best = star ? B.get(star) : 0; let s = Math.max(haul, best) + Math.max(0, Math.min(haul, best) - 4) * .15;
   const exp = packs * per, big = `${nHits} ${plural(nHits, 'hit', 'hity', 'hitů')}`;
   if (packs) why.push(nHits ? {k:nHits >= exp - 1 ? 'p' : 'n', t:`${big} z ${packs} ${plural(packs, 'balíčku', 'balíčků', 'balíčků')}. ${exp < 1 ? 'Hit přitom nebývá v každém balíčku.' : `V téhle sadě jich bývá kolem ${Math.round(exp)}.`}`} : {k:exp > 1.5 ? 'm' : 'n', t:exp > 1.5 ? 'Tentokrát bez hitu.' : 'Tentokrát bez hitu. Když otevřeš jen pár balíčků, stává se to často.'});
   else if (nHits) why.push({k:'p', t:`${big}.`});
   const F = firstSeen(), me = [o.date || '', o.createdAt || Infinity], fresh = hits.filter(h => { const w = F.get(h.id + '|' + o.lang); return !w || w[2] === (o.id || null) || w[0] > me[0] || (w[0] === me[0] && w[1] >= me[1]); }), nNew = fresh.length;
-  if (hits.length) { s += Math.min(.5, sum(fresh, h => isHit(h) ? .1 : .03)); why.push(nNew ? {k:'p', t:hits.length === 1 ? 'Tuhle kartu máš ve sbírce poprvé.' : nNew === hits.length ? 'Všechny zapsané karty máš ve sbírce poprvé.' : `Z ${hits.length} zapsaných karet ${plural(nNew, 'je', 'jsou', 'je')} ve sbírce ${nNew} ${plural(nNew, 'nová', 'nové', 'nových')}.`} : {k:'n', t:'Tyhle karty už jsi měl. Hodí se třeba na výměnu.'}); }
-  const byV = hits.slice().sort((a, b) => hitValue(b, o.lang) - hitValue(a, o.lang)), top = byV[0], star = byV.slice().sort((a, b) => pts.get(b) - pts.get(a))[0];
+  if (hits.length) { s += Math.min(.3, sum(fresh, h => isHit(h) ? .06 : .02)); why.push(nNew ? {k:'p', t:hits.length === 1 ? 'Tuhle kartu máš ve sbírce poprvé.' : nNew === hits.length ? 'Všechny zapsané karty máš ve sbírce poprvé.' : `Z ${hits.length} zapsaných karet ${plural(nNew, 'je', 'jsou', 'je')} ve sbírce ${nNew} ${plural(nNew, 'nová', 'nové', 'nových')}.`} : {k:'n', t:'Tyhle karty už jsi měl. Hodí se třeba na výměnu.'}); }
   if (star) {
-    const p = pts.get(star), n = (star.loc && star.loc.n) || star.name, floor = p >= 5 ? 8 : p >= 3 ? 6.5 : 0; // one great card makes the opening, however many packs there were
-    why.push({k:p >= 1.6 ? 'p' : 'n', t:`Největší úlovek: ${n}${star.rarity ? ` (${rarL(star.rarity)})` : ''}.${floor ? ' Taková karta padne málokdy.' : ''}`}); s = Math.max(s, floor);
+    const v = hitValue(star, o.lang), n = (star.loc && star.loc.n) || star.name, one = best >= 6.5 && best >= haul;
+    why[one ? 'unshift' : 'push']({k:best >= 5 ? 'p' : 'n', t:`Nejlepší karta: ${n}${star.rarity ? ` (${rarL(star.rarity)})` : ''}${v ? ` za ${kc(v)}` : ''}.${one ? ' Už jenom s ní je to dobrý opening.' : ''}`});
   }
   why.push({k:'n', t:`Karty mají dnes hodnotu ${kc(value)}${bulkV > 0 ? ` i s bulkem za ${kc(bulkV)}` : ''}. ${gift ? 'Byl to dárek, takže se nepočítá do útraty ani do zisku.' : 'Kolik jsi zaplatil, hodnocení nemění.'}`});
   if (o.lang !== 'en') why.push({k:'n', t:`${langOf(o.lang).n}: ${o.lang === 'ja' ? 'ceny jsou z Cardmarketu (JP), kde chybí, tak' : 'ceny jsou odhad –'} ${dec(coef(o.lang), 2)}× anglická cena${o.lang === 'ja' ? '' : ' na Cardmarketu'}.`});
