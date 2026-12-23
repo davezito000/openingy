@@ -1062,3 +1062,6 @@ dialog.menu::backdrop{background:none}
 .lowr{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:560px}.lowr span{position:relative;width:clamp(48px,14.5vw,66px);animation:fan .5s var(--spring) both;animation-delay:calc(var(--i)*45ms)}.lowr img,.lowr .ph{display:block;width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:5px}.lowr .ph{font-size:10px;background:var(--s3);padding:4px;width:auto}.lowr .ed1{display:none}.lowr em{position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);font:700 10.5px/1 Inter,system-ui,sans-serif;padding:3px 5px;border-radius:6px;background:rgb(11 10 16/.92);white-space:nowrap}
 .nchero i.btn{font-style:normal}.nctl{margin-top:16px;flex-wrap:nowrap}.nctl .srch{flex:1 1 0;min-width:0}.nctl select{flex:none;width:auto;max-width:47%}
 .nct.lng div{padding-inline:10px}.nct.lng b{font-size:clamp(11.5px,3.3vw,20px)}
+
+/* presents */
+.gft svg,.gseg svg,.gnote svg,[data-giftof] svg{width:1.05em;height:1.05em;flex:none;vertical-align:-.15em;margin-right:5px;color:#ffc400}.gseg button{display:flex;align-items:center;justify-content:center}.gnote{display:flex;align-items:center;gap:4px}
