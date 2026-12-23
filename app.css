@@ -1025,24 +1025,17 @@ dialog.menu::backdrop{background:none}
 /* sparks under the finger */
 .spk{position:fixed;z-index:9999;width:0;height:0;pointer-events:none}.spk i{position:absolute;left:0;top:-1.5px;width:16px;height:3px;border-radius:3px;transform-origin:0 50%}
 /* an expensive card */
-.hitd,.hello{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:24px;overflow:hidden;color:#fff;text-align:center;place-items:center;align-content:center;background:radial-gradient(90% 70% at 50% 42%,#4a1230,#170a1f 55%,#08070c)}
-.hitd[open],.hello[open]{display:grid}.hitd::backdrop,.hello::backdrop{background:#08070c}
-.hitd canvas,.hello canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.hitd .hcf{z-index:5}
-.hitd .ray,.hello .ray{position:absolute;left:50%;top:42%;width:1500px;height:1500px;margin:-750px;background:repeating-conic-gradient(rgb(255 196 0/.16) 0 7deg,transparent 7deg 18deg);-webkit-mask:radial-gradient(circle,#000 4%,transparent 55%);mask:radial-gradient(circle,#000 4%,transparent 55%);animation:spin 30s linear infinite}
-.hitd{gap:10px;animation:hin .25s both}.hitd.out,.hello.out{animation:hout .26s both}@keyframes hin{from{opacity:0}}@keyframes hout{to{opacity:0;transform:scale(1.12)}}
+.hitd{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:24px;overflow:hidden;color:#fff;text-align:center;place-items:center;align-content:center;background:radial-gradient(90% 70% at 50% 42%,#4a1230,#170a1f 55%,#08070c)}
+.hitd[open]{display:grid}.hitd::backdrop{background:#08070c}
+.hitd canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.hitd .hcf{z-index:5}
+.hitd .ray{position:absolute;left:50%;top:42%;width:1500px;height:1500px;margin:-750px;background:repeating-conic-gradient(rgb(255 196 0/.16) 0 7deg,transparent 7deg 18deg);-webkit-mask:radial-gradient(circle,#000 4%,transparent 55%);mask:radial-gradient(circle,#000 4%,transparent 55%);animation:spin 30s linear infinite}
+.hitd{gap:10px;animation:hin .25s both}.hitd.out{animation:hout .26s both}@keyframes hin{from{opacity:0}}@keyframes hout{to{opacity:0;transform:scale(1.12)}}
 .hitd .hc{position:relative;width:min(56vw,250px,34vh);aspect-ratio:63/88;border-radius:14px;overflow:hidden;box-shadow:0 30px 80px rgb(0 0 0/.7),0 0 70px rgb(255 170 0/.5);animation:hcin 1.1s cubic-bezier(.16,.9,.3,1) both}.hitd .hc img{width:100%;height:100%;object-fit:cover;display:block}
 @keyframes hcin{0%{opacity:0;transform:perspective(900px) translateY(60vh) rotateY(-900deg) scale(.3)}25%{opacity:1}}
 .hitd .ht{position:relative;font:800 clamp(38px,12vw,84px)/1 Unbounded,sans-serif;margin-top:16px;color:#ffd23f;text-shadow:0 4px 0 #a33a00,0 14px 40px rgb(255 122 26/.7);animation:slam .5s .5s cubic-bezier(.2,1.6,.4,1) both}
 @keyframes slam{from{opacity:0;transform:scale(3.4) rotate(-9deg)}}
 .hitd .hn{position:relative;font-size:17px;font-weight:600}.hitd .hp{position:relative;font:800 clamp(28px,8vw,52px)/1.1 Unbounded,sans-serif;font-variant-numeric:tabular-nums}
 /* once for everybody */
-.hello{gap:44px;z-index:1;animation:hin .3s both}.hello.out{animation-duration:.42s}
-.hello h2{position:relative;margin:0;display:grid;gap:.12em;font:800 clamp(40px,min(13.2vw,15vh),150px)/1.02 Unbounded,sans-serif;letter-spacing:-.03em;text-shadow:0 10px 50px rgb(255 45 85/.7)}
-.hello h2 span{display:block;animation:slam .55s cubic-bezier(.2,1.5,.4,1) both;animation-delay:calc(.15s + var(--i)*.28s);background:linear-gradient(100deg,#fff 20%,#ffd23f 45%,#ff7a1a 60%,#fff 85%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent}
-.hello h2 span{animation:slam .55s cubic-bezier(.2,1.5,.4,1) both,shine 4s 1.5s linear infinite;animation-delay:calc(.15s + var(--i)*.28s),1.6s}
-.hello .btn{position:relative;justify-self:center;min-width:168px;min-height:60px;font-size:20px;display:inline-flex;align-items:center;justify-content:center;gap:10px}.hello .btn:disabled{opacity:1;background:rgb(255 255 255/.12);color:#fff;box-shadow:none}
-.hello .btn svg{width:30px;height:30px;transform:rotate(-90deg)}.hello .btn circle{fill:none;stroke:#ffc400;stroke-width:4;stroke-dasharray:94.3;animation:ring 3s linear both}@keyframes ring{from{stroke-dashoffset:94.3}to{stroke-dashoffset:0}}
-.hello .btn.go svg{display:none}.hello .btn.go{animation:pop3 .5s var(--spring)}@keyframes pop3{from{transform:scale(.7)}60%{transform:scale(1.12)}}
 @media(prefers-reduced-motion:reduce){.foil{display:none}.c3{opacity:1;transform:translate(-50%,-50%)}}
 .bn p b{white-space:nowrap}@media(max-width:700px){.bsp{padding-right:12px}}
 

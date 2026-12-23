@@ -3648,17 +3648,6 @@ async function bigHit(h, lang, v0, note) {
   if (navigator.vibrate) try { navigator.vibrate([30, 40, 80]); } catch {}
 }
 if (location.hostname === 'localhost') { window.__hit = bigHit; window.__ev = evaluate; }
-// ---- once for everybody: a message over the whole screen, OK works after three seconds ----
-const HELLO = {k:'pot.hello1', t:'bystro cakovicky u hriste'};
-function hello() {
-  if (!HELLO.t) return; try { if (localStorage.getItem(HELLO.k)) return; localStorage.setItem(HELLO.k + '.t', '1'); localStorage.removeItem(HELLO.k + '.t'); } catch { return; } // nowhere to remember it: better never than every time
-  const d = document.createElement('dialog'); d.className = 'hello'; d.setAttribute('aria-labelledby', 'heT'); let ready = false, n = 3;
-  d.innerHTML = `<canvas aria-hidden="true"></canvas><div class="ray" aria-hidden="true"></div><h2 id="heT" aria-label="${esc(HELLO.t)}">${HELLO.t.split(' ').map((w, i) => `<span aria-hidden="true" style="--i:${i}">${esc(w)}</span>`).join(' ')}</h2><button type="button" class="btn fire" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"/></svg><span>${n}</span></button>`;
-  const b = d.querySelector('button'); document.body.append(d); d.addEventListener('cancel', e => e.preventDefault()); d.addEventListener('close', () => { if (d.isConnected && !d.classList.contains('out')) d.showModal(); }); // Esc does not skip it
-  d.showModal(); fxRun(d.querySelector('canvas'), {kind:() => 'bolt', cx:.5});
-  const iv = setInterval(() => { if (--n > 0) { b.lastElementChild.textContent = n; return; } clearInterval(iv); ready = true; b.disabled = false; b.classList.add('go'); b.lastElementChild.textContent = 'OK'; b.focus(); }, 1000);
-  b.addEventListener('click', () => { if (!ready) return; store(HELLO.k, '1'); d.classList.add('out'); setTimeout(() => { d.close(); d.remove(); confetti(); }, 420); });
-}
 
 // the hero cards and banners lean after the phone (Android gives the tilt without asking) or the mouse
 if (!RM.matches) {
@@ -5265,7 +5254,7 @@ let entT = null, ntfWas = 'no';
 // a list copied from notes has lines, a search field would glue them together
 document.addEventListener('paste', e => { const t = e.target, x = t && t.id === 'addQ' && e.clipboardData && e.clipboardData.getData('text'); if (!x || !/\n/.test(x.trim())) return; e.preventDefault(); t.value = addQ = x.trim().split(/\n+/).map(l => l.trim()).filter(Boolean).join(', '); renderAddRes(); });
 function route() {
-  if (/^#pridat=/.test(location.hash)) { let v = location.hash.slice(8); try { v = decodeURIComponent(v); } catch {} history.replaceState(null, '', '#sbirka'); (function go() { if (document.querySelector('.hello[open]')) setTimeout(go, 500); else batLink(v); })(); }
+  if (/^#pridat=/.test(location.hash)) { let v = location.hash.slice(8); try { v = decodeURIComponent(v); } catch {} history.replaceState(null, '', '#sbirka'); batLink(v); }
   const h = location.hash.slice(1);
   const [h0, hl, hs] = h.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } }), nv = VIEWS.includes(h0) ? h0 : 'domu', was = setSel;
   const changed = nv !== view; view = nv;
@@ -5310,7 +5299,6 @@ document.addEventListener('keydown', e => {
 drawNav();
 view = '';
 route();
-hello();
 loadSets(); loadRate(); loadSealed(); setTimeout(asiaBackfill, 2500); setTimeout(freshPrices, 3500); setTimeout(watchSave, 9000); setTimeout(() => { if (!freshP) watchCheck(); }, 12000);
 if (hasSess() || /[?&](code|error_description)=/.test(location.search)) loadSB().catch(() => {});
 Promise.resolve(window.IMG_FALLBACK || {}).then(d => {
