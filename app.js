@@ -749,15 +749,15 @@ function evaluate(o) {
   if (!gift && !price) { price = prodDefaults(o.product, o.lang, o.setId).cz || packs * 130; assumed = true; }
   const pts = new Map(hits.map(h => [h, hitPts(h, hitValue(h, o.lang))])), nHits = sum(hits.filter(isHit), q), P = sum(hits, h => pts.get(h) * (1 + (q(h) - 1) / 2)); // the second copy is half the joy
   const per = hitsPer(o.setId, o.lang), E = (packs || Math.max(1, nHits * 2.5)) * .45 * Math.min(1, per / .33), r = (P + .9) / (E + .9);
-  let s = 2.3 + 7.2 * (1 - Math.exp(-.75 * r));
+  let s = 1.6 + 7.9 * (1 - Math.exp(-.6 * r));
   const exp = packs * per, big = `${nHits} ${plural(nHits, 'hit', 'hity', 'hitů')}`;
   if (packs) why.push(nHits ? {k:nHits >= exp - 1 ? 'p' : 'n', t:`${big} z ${packs} ${plural(packs, 'balíčku', 'balíčků', 'balíčků')}. ${exp < 1 ? 'Hit přitom nebývá v každém balíčku.' : `V téhle sadě jich bývá kolem ${Math.round(exp)}.`}`} : {k:exp > 1.5 ? 'm' : 'n', t:exp > 1.5 ? 'Tentokrát bez hitu.' : 'Tentokrát bez hitu. Když otevřeš jen pár balíčků, stává se to často.'});
   else if (nHits) why.push({k:'p', t:`${big}.`});
   const F = firstSeen(), me = [o.date || '', o.createdAt || Infinity], fresh = hits.filter(h => { const w = F.get(h.id + '|' + o.lang); return !w || w[2] === (o.id || null) || w[0] > me[0] || (w[0] === me[0] && w[1] >= me[1]); }), nNew = fresh.length;
-  if (hits.length) { s += Math.min(.8, sum(fresh, h => isHit(h) ? .15 : .05)); why.push(nNew ? {k:'p', t:hits.length === 1 ? 'Tuhle kartu máš ve sbírce poprvé.' : nNew === hits.length ? 'Všechny zapsané karty máš ve sbírce poprvé.' : `Z ${hits.length} zapsaných karet ${plural(nNew, 'je', 'jsou', 'je')} ve sbírce ${nNew} ${plural(nNew, 'nová', 'nové', 'nových')}.`} : {k:'n', t:'Tyhle karty už jsi měl. Hodí se třeba na výměnu.'}); }
+  if (hits.length) { s += Math.min(.5, sum(fresh, h => isHit(h) ? .1 : .03)); why.push(nNew ? {k:'p', t:hits.length === 1 ? 'Tuhle kartu máš ve sbírce poprvé.' : nNew === hits.length ? 'Všechny zapsané karty máš ve sbírce poprvé.' : `Z ${hits.length} zapsaných karet ${plural(nNew, 'je', 'jsou', 'je')} ve sbírce ${nNew} ${plural(nNew, 'nová', 'nové', 'nových')}.`} : {k:'n', t:'Tyhle karty už jsi měl. Hodí se třeba na výměnu.'}); }
   const byV = hits.slice().sort((a, b) => hitValue(b, o.lang) - hitValue(a, o.lang)), top = byV[0], star = byV.slice().sort((a, b) => pts.get(b) - pts.get(a))[0];
   if (star) {
-    const p = pts.get(star), n = (star.loc && star.loc.n) || star.name, floor = p >= 5 ? 8.5 : p >= 3 ? 7 : 0; // one great card makes the opening, however many packs there were
+    const p = pts.get(star), n = (star.loc && star.loc.n) || star.name, floor = p >= 5 ? 8 : p >= 3 ? 6.5 : 0; // one great card makes the opening, however many packs there were
     why.push({k:p >= 1.6 ? 'p' : 'n', t:`Největší úlovek: ${n}${star.rarity ? ` (${rarL(star.rarity)})` : ''}.${floor ? ' Taková karta padne málokdy.' : ''}`}); s = Math.max(s, floor);
   }
   why.push({k:'n', t:`Karty mají dnes hodnotu ${kc(value)}${bulkV > 0 ? ` i s bulkem za ${kc(bulkV)}` : ''}. ${gift ? 'Byl to dárek, takže se nepočítá do útraty ani do zisku.' : 'Kolik jsi zaplatil, hodnocení nemění.'}`});
