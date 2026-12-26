@@ -317,7 +317,7 @@ dialog.sheet::backdrop{background:rgb(5 4 8/.65);backdrop-filter:blur(4px);-webk
 .emptyb{background:var(--s1);border-radius:var(--r);padding:44px 20px;text-align:center;border:1px dashed var(--line)}
 .emptyb h3{font-size:22px;margin-bottom:8px}
 .emptyb p{color:var(--mute);margin:0 0 18px}
-.settings .frow{margin-top:10px}
+.settings .frow{margin-top:10px;align-items:end}
 .install{display:flex;gap:14px;align-items:center;background:var(--s1);border-radius:18px;padding:14px 16px;margin-top:14px;border:1px solid rgb(255 255 255/.06)}
 .install svg{width:36px;height:36px;flex:none}.install .btn,.bud.off .btn{flex:none}
 .install p{margin:0;font-size:14px;color:var(--mute);flex:1}

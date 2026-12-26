@@ -64,8 +64,11 @@ const VINTAGE_SER = new Set(['base', 'gym', 'neo', 'lc', 'ecard', 'ex', 'pop', '
 const STEPS = ['Jazyk', 'Kolekce', 'Produkt', 'Hity', 'Výsledek'];
 
 // ---------------- state ----------------
-const DEF_SETTINGS = {bulk:6, coef:{}, rateManual:null, gradeCost:25, gradeShip:150};
-let settings = Object.assign({}, DEF_SETTINGS, load(LS.set, {}));
+const DEF_SETTINGS = {bulk:6, coef:{}, rateManual:null, gradeCost:49, gradeShip:150, gv:2};
+// Grading through a Czech shop, December 2026: PSA Value EU at Zardo Cards 1 199 Kč with the way to Frankfurt and back; postage to the shop and back comes on top.
+// Settings saved before (without gv) still hold the old price of 25 €, also in the account or a backup; a price the person typed in stays.
+const setUp = s => !s || s.gv ? s || {} : Object.assign({}, s, {gv:2}, Number(s.gradeCost) === 25 ? {gradeCost:49} : {});
+let settings = Object.assign({}, DEF_SETTINGS, setUp(load(LS.set, {})));
 let openings = load(LS.open, []);
 let rateInfo = load(LS.rate, {rate:24.5, date:null});
 let cardCache = load(LS.cache, {});
@@ -131,7 +134,7 @@ function accPark(who) {
 function accUnpark(who) {
   const D = load(ACC_PARK + who, null); if (!D) return false;
   openings = D.openings || []; owned = D.owned || []; wish = D.wish || []; boxes = D.boxes || []; trades = D.trades || [];
-  settings = Object.assign({}, DEF_SETTINGS, D.settings || {}); draft = Object.assign(blankDraft(), D.draft || {}); wseen = D.wseen || [];
+  settings = Object.assign({}, DEF_SETTINGS, setUp(D.settings)); draft = Object.assign(blankDraft(), D.draft || {}); wseen = D.wseen || [];
   quietSave = true; save(LS.open, openings); save(LS.owned, owned); save(LS.wish, wish); save(LS.boxes, boxes); save(LS.trades, trades); save(LS.set, settings); save(LS.draft, draft); save('pot.wseen.v1', wseen); quietSave = false;
   if (D.sync) save(LS.sync, D.sync); else try { localStorage.removeItem(LS.sync); } catch {}
   try { localStorage.removeItem(ACC_PARK + who); } catch {}
@@ -196,7 +199,7 @@ async function sync(first) {
     const before = hashOf([openings, owned, wish, boxes, trades, settings]), nLocal = openings.length;
     const mo = mergeList(openings, R.openings || [], 'id', del), mc = mergeList(owned, R.owned || [], 'uid', del), mw = mergeList(wish, R.wish || [], 'uid', del), mb = mergeList(boxes, R.boxes || [], 'uid', del), mt = mergeList(trades, R.trades || [], 'uid', del);
     let ms = settings;
-    if ((R.sT || 0) > sT && R.settings) { ms = Object.assign({}, DEF_SETTINGS, R.settings); sT = R.sT; }
+    if ((R.sT || 0) > sT && R.settings) { ms = Object.assign({}, DEF_SETTINGS, setUp(R.settings)); sT = R.sT; }
     // what goes to the cloud, remembered now: cards added while it is being sent must not disappear
     const rk = (O, U) => { const h = {}; O.forEach(o => h['id:' + o.id] = hashRec(o)); U.forEach(x => h['uid:' + x.uid] = hashRec(x)); return h; };
     const h = rk(mo, [...mc, ...mw, ...mb, ...mt]), sh = hashOf(ms), h0 = rk(openings, [...owned, ...wish, ...boxes, ...trades]), s0 = hashOf(settings);
@@ -326,7 +329,7 @@ addEventListener('online', () => scheduleSync(500));
 // the app is open in two windows: take over what the other one saved, otherwise the older copy would overwrite it
 addEventListener('storage', e => {
   const g = d => { try { return e.newValue ? JSON.parse(e.newValue) : d; } catch { return d; } };
-  if (e.key === LS.open) openings = g([]); else if (e.key === LS.owned) owned = g([]); else if (e.key === LS.wish) wish = g([]); else if (e.key === LS.boxes) boxes = g([]); else if (e.key === LS.trades) trades = g([]); else if (e.key === LS.set) settings = Object.assign({}, DEF_SETTINGS, g({})); else return;
+  if (e.key === LS.open) openings = g([]); else if (e.key === LS.owned) owned = g([]); else if (e.key === LS.wish) wish = g([]); else if (e.key === LS.boxes) boxes = g([]); else if (e.key === LS.trades) trades = g([]); else if (e.key === LS.set) settings = Object.assign({}, DEF_SETTINGS, setUp(g({}))); else return;
   clearTimeout(tabT); tabT = setTimeout(() => { if (!$('dlg').open && view !== 'novy') render(); }, 150);
 });
 let tabT = null;
@@ -847,7 +850,7 @@ function psaPanel(eur, setId, ref, lang) {
   return `<div class="psav ${c}"><b>${c === 'y' ? 'Vyplatí se poslat na PSA' : few ? 'Vyplatí se, jen když je opravdu bez vad' : c === 'm' ? 'Vyplatí se, jen když dostane PSA 10' : 'Na PSA se nevyplatí'}</b>
     <p>${c === 'y' ? 'I s PSA 9 jsi po odečtení poplatku a poštovného v plusu.' : few ? `Devítku nebo desítku dostane z takhle starých karet jen malá část, odhadem ${Math.round(g.clean * 100)} ze 100 zachovalých. Změř centering a prohlédni rohy, hrany a povrch.` : c === 'm' ? 'S PSA 9 bys prodělal. Pošli ji, jen když nemá žádnou vadu – změř centering a prohlédni rohy a hrany.' : 'Ani PSA 10 nepokryje poplatek a poštovné. Prodej ji, jak je.'}</p>
     <div class="psag">${row('Bez známky', eur)}${row('PSA 10', g.psa10, p10, g.r10)}${row('PSA 9', g.psa9, p9, g.r9)}<div><span>Grading a poštovné</span><b>−${kc(fee * R)}</b></div></div>
-    ${g.psa10 > 460 ? '<p class="note" style="margin:8px 0 0">Po gradingu by stála přes 500 $, takže ji PSA nevezme v nejlevnější úrovni a poplatek bude vyšší.</p>' : ''}<p class="note" style="margin:6px 0 0">Zisk je po odečtení ceny karty bez známky. Poplatek a poštovné změníš v Nastavení.</p></div>`;
+    ${g.psa10 > 450 ? '<p class="note" style="margin:8px 0 0">S PSA 10 by stála přes 450 €, takže nejlevnější služba PSA na ni nestačí a poplatek bude vyšší.</p>' : ''}<p class="note" style="margin:6px 0 0">Zisk je po odečtení ceny karty bez známky. Poplatek a poštovné změníš v Nastavení.</p></div>`;
 }
 function gradeWorth(psa, eur, setId, ref, lang) {
   const {val, cost, ev, best} = gradeCalc(psa, eur, setId, ref, lang), R = rate();
@@ -3741,11 +3744,12 @@ function openSettings() {
     <div class="frow">
       <div class="field money"><label for="sBulk">Bulk za balíček</label><input type="number" id="sBulk" min="0" step="1" value="${settings.bulk}"></div>
       <div class="field"><label for="sGrade">Cena gradingu za kartu (EUR)</label><input type="number" id="sGrade" min="0" step="1" value="${settings.gradeCost}"></div>
-      <div class="field money"><label for="sShip">Poštovné a pojištění na PSA za kartu</label><input type="number" id="sShip" min="0" step="10" value="${settings.gradeShip ?? 150}"></div>
+      <div class="field money"><label for="sShip">Poštovné za kartu, tam i zpátky</label><input type="number" id="sShip" min="0" step="10" value="${settings.gradeShip ?? 150}"></div>
       <div class="field money"><label for="sBud">Měsíční rozpočet (prázdné = vypnuto)</label><input type="number" id="sBud" min="0" step="50" value="${budget() || ''}"></div>
       <div class="field"><label for="sCz">České ceny v % Cardmarketu (prázdné = vypnuto)</label><input type="number" id="sCz" min="10" max="300" step="1" inputmode="numeric" value="${settings.czK > 0 ? Math.round(settings.czK * 100) : ''}" placeholder="${(czStats().k && Math.round(czStats().k * 100)) || 'třeba 85'}"></div>
       <div class="field"><label for="sRate">Kurz Kč/EUR (prázdné = ECB ${dec(rateInfo.rate, 3)})</label><input type="number" id="sRate" min="0" step="0.01" value="${settings.rateManual || ''}"></div>
     </div>
+    <p class="note">Grading: 49 € odpovídá službě <a href="https://www.zardo.cards/p/psa-value-eu-asistovany-grading" target="_blank" rel="noopener">PSA Value EU přes Zardo Cards</a> (1 199 Kč i s cestou do Frankfurtu a zpět, prosinec 2026). Poštovné je balík k nim a od nich.</p>
     <p class="note">${(st => st.k ? `České ceny: podle ${st.n} cen z Vintedu a Bazoše, které jsi u karet zapsal, se karty v Česku prodávají asi za ${dec(st.k * 100, 0)} % ceny z Cardmarketu.` : `České ceny: u karty v části „Kolik stojí v Česku“ zapiš, za kolik ji vidíš na Vintedu nebo Bazoši. Od tří cen ti aplikace spočítá, jak se české ceny liší od Cardmarketu${st.n ? ` (zatím ${st.n})` : ''}.`)(czStats())} Karty, u kterých máš vlastní cenu, se počítají vždy s ní.</p>
     <div id="piB">${piHTML()}</div>
    </div>
@@ -4403,7 +4407,7 @@ document.addEventListener('change', async ev => {
       for (const [L, list, put] of [[d.boxes, boxes, persistBoxes], [d.trades, trades, persistTrades]]) if (Array.isArray(L)) { const us = new Set(list.map(x => x.uid)); L.forEach(x => { if (x && x.uid && !us.has(x.uid)) list.push(x); }); put(); }
       const ids = new Set(openings.map(o => o.id)); let n = 0;
       list.forEach(o => { if (o && o.id && o.setName && !ids.has(o.id)) { o = Object.assign({}, o); if (!Array.isArray(o.hits)) o.hits = []; openings.push(o); n++; } });
-      if (d.settings && typeof d.settings === 'object') { settings = Object.assign({}, DEF_SETTINGS, settings, d.settings); save(LS.set, settings); }
+      if (d.settings && typeof d.settings === 'object') { settings = Object.assign({}, DEF_SETTINGS, settings, setUp(d.settings)); save(LS.set, settings); }
       persistOpenings(); closeSheet(); render(); toast(`Načteno ${n} ${plural(n, 'opening', 'openingy', 'openingů')}${no ? ` a ${no} ${plural(no, 'karta', 'karty', 'karet')} sbírky` : ''} ze zálohy.`);
     } catch { toast('Soubor není platná záloha.'); }
     t.value = '';
